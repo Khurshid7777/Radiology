@@ -1,4 +1,4 @@
-"""D367: current-core codes + D366 P positions (model C, with and without the P-P grid) per record; numbers and codes only.
+"""D367 / D370: current-core codes + D366 P positions (model C, with and without the P-P grid) per record; numbers and codes only.
 
     python tools/avb_bench/resid_feats.py avb|af|ptb --model <c.onnx> --out <file.jsonl> [--shard k/n]
 """
@@ -14,6 +14,26 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools/p_detector"))
 LEADS = ("II", "V1", "III", "aVF")
+HW = 30            # ±60 ms at 500 Hz
+
+
+def p_shape(x, res, p, rp, fs=500):
+    """D370: per P of the row — size in the residual channel (lead minus median beat) and shape correlation with the
+    record's mean conducted P (PR 0.08–0.45 s, raw lead); plus the conducted P's median size in the raw lead."""
+    n = len(x)
+    ok = [t for t in p if HW <= t < n - HW]
+    cond = [t for t in ok if ((rp > t + 0.08 * fs) & (rp < t + 0.45 * fs)).any()]
+    ptp = lambda v, t: float(np.ptp(v[t - HW:t + HW]))
+    tmpl = np.mean([x[t - HW:t + HW] for t in cond], 0) if len(cond) >= 3 else None
+    out = []
+    for t in p:
+        if not (HW <= t < n - HW):
+            out.append(None)
+            continue
+        seg = res[t - HW:t + HW]
+        c = float(np.corrcoef(seg, tmpl)[0, 1]) if tmpl is not None and np.std(seg) > 0 else None
+        out.append([round(ptp(res, t), 3), None if c is None or np.isnan(c) else round(c, 3)])
+    return out, (round(float(np.median([ptp(x, t) for t in cond])), 3) if len(cond) >= 3 else None)
 
 
 def main():
@@ -25,7 +45,7 @@ def main():
     from cardiolens.pipeline import run_pipeline
     from cnn import prep_signal
     ap = argparse.ArgumentParser()
-    ap.add_argument("which", choices=["avb", "af", "ptb"])
+    ap.add_argument("which", choices=["avb", "af", "ptb", "ptbnew"])
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--shard", default="0/1")
@@ -43,8 +63,9 @@ def main():
             recs = [r for r in recs if int("".join(c for c in r["name"] if c.isdigit())) % 2 == want]
         items = [(str(base / r["folder"] / r["name"]), r["name"], r["labels"], r.get("age")) for r in recs]
     else:
-        recs = json.loads((ROOT / "data/ptbxl_rhythm/manifest.json").read_text())["records"]
-        items = [(str(ROOT / "data/ptbxl_rhythm" / r["filename_hr"]), r["ecg_id"], r["labels"], r.get("age")) for r in recs]
+        base = ROOT / ("data/ptbxl_rhythm" if a.which == "ptb" else "data/ptbxl_d370")
+        recs = json.loads((base / "manifest.json").read_text())["records"]
+        items = [(str(base / r["filename_hr"]), r["ecg_id"], r["labels"], r.get("age")) for r in recs]
     with a.out.open("w") as fh:
         for path, ident, labels, age in items[k::n]:
             row = {"id": ident, "labels": labels}
@@ -66,8 +87,11 @@ def main():
                     if ln not in s.lead_names:
                         continue
                     x = prep_signal(np.asarray(s.lead(ln), float), fs)
-                    raw = C.peaks_from_prob(C.predict(sess, C.two(x, rp5)), x, 0.5)
-                    row[ln] = {"p": raw.tolist(), "grid": C.grid_gate(raw, 0.7).tolist() if len(raw) >= 3 else raw.tolist()}
+                    xx = C.two(x, rp5)
+                    raw = C.peaks_from_prob(C.predict(sess, xx), x, 0.5)
+                    grid = C.grid_gate(raw, 0.7) if len(raw) >= 3 else raw
+                    shape, cond_amp = p_shape(x, xx[1], np.asarray(grid, int), rp5)
+                    row[ln] = {"p": raw.tolist(), "grid": np.asarray(grid).tolist(), "shape": shape, "cond_amp": cond_amp}
             except Exception as ex:
                 row["error"] = str(ex)[:80]
             fh.write(json.dumps(row) + "\n")
