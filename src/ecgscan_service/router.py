@@ -42,6 +42,8 @@ from ecgscan_service.store import ScanRow
 KEYS_ENV = "ECGSCAN_API_KEYS"
 RECORD_FULL = "this record already holds as many photos as it may"
 SIZES_HEADER = "X-Miniapp-Sizes"      # SD-147: the sizes of the photos in the bot's answer, in order
+VIA_HEADER = "X-Miniapp-Via"          # SD-173: live / camera / gallery / - per photo, in order
+TURNED_HEADER = "X-Miniapp-Turned"    # SD-173: 1 when the doctor turned that photo
 log = logging.getLogger("ecgscan_service")
 
 router = APIRouter(prefix="/scans", tags=["scanner"])
@@ -267,7 +269,7 @@ def miniapp_capture(lang: str = "ru") -> HTMLResponse:
 
 
 @public_router.post("/upload")
-async def miniapp_upload(request: Request, lang: str = "ru") -> dict:
+async def miniapp_upload(request: Request, lang: str = "ru", via: str | None = None) -> dict:
     """The photo as the phone made it (the raw request body). The ticket, its count of uploads and the
     declared size are checked before a byte of the body is read; the body is read as a stream, cut off
     at the upload limit and dropped at its first bytes if they are not an image the scanner reads."""
@@ -321,7 +323,7 @@ async def miniapp_upload(request: Request, lang: str = "ru") -> dict:
             raise HTTPException(413, "the picture is too large or too small")
         info = await asyncio.get_running_loop().run_in_executor(_hint_pool(), photo_hints, data, _lang(lang))
         try:
-            part = get_inbox().add(tk, data, reserved=allowed)
+            part = get_inbox().add(tk, data, reserved=allowed, via=via)     # SD-173: an unknown via is kept as None
             added = True
         except TooMuch:
             raise HTTPException(413, RECORD_FULL) from None
@@ -601,7 +603,7 @@ def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
     other in the body, their sizes in ``X-Miniapp-Sizes`` (the server forgets them); 204 nothing ready yet; 404 already
     taken. Without a turn a photo is the bytes the phone made; with the doctor's turn (SD-138) a JPEG of the turned
     picture, so every reader sees it upright."""
-    got = get_inbox().take(ticket_id, who, with_turn=True)
+    got = get_inbox().take(ticket_id, who, with_via=True)
     if got is False:
         raise HTTPException(404, "already taken")
     if got is None:
@@ -610,10 +612,10 @@ def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
     file_cap = int(conf["upload"]["max_mb"] * 1024 * 1024)
     # The record must still fit the analysis after the turns (a JPEG at q95 can be larger than the phone's own):
     # the turned photos share what the unturned ones leave of the record's limit, in proportion to their size.
-    budget = int(conf["miniapp"]["max_total_mb"] * 1024 * 1024) - sum(len(d) for d, r in got if not r)
-    turned = sum(len(d) for d, r in got if r) or 1
+    budget = int(conf["miniapp"]["max_total_mb"] * 1024 * 1024) - sum(len(d) for d, r, _ in got if not r)
+    turned = sum(len(d) for d, r, _ in got if r) or 1
     parts = []
-    for data, rotate in got:
+    for data, rotate, _via in got:
         if rotate:
             try:
                 data = turn_photo(data, rotate, int(conf["miniapp"]["turn_jpeg_quality"]),
@@ -622,7 +624,10 @@ def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
                 log.warning("capture page: a photo could not be turned within the record's limit, it goes as it was sent")
         parts.append(data)
     return Response(b"".join(parts), media_type="application/octet-stream",
-                    headers={"Cache-Control": "no-store", SIZES_HEADER: ",".join(str(len(b)) for b in parts)})
+                    headers={"Cache-Control": "no-store", SIZES_HEADER: ",".join(str(len(b)) for b in parts),
+                             # SD-173: what took each part and whether the doctor turned it, for the quality log
+                             VIA_HEADER: ",".join(v or "-" for _, _, v in got),
+                             TURNED_HEADER: ",".join("1" if r else "0" for _, r, _ in got)})
 
 
 @router.get("/{scan_id}")

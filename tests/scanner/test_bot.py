@@ -286,3 +286,58 @@ def test_the_chest_gain_goes_to_the_analysis_as_a_form_field():
     with contextlib.suppress(Exception):                                  # the answer is a refusal; the form is what counts
         api.analyze([("ecg.jpg", b"\xff\xd8\xff")], scale=PaperScale(25.0, 10.0))
     assert "gain_chest_mm_mv" not in sent
+
+
+def test_the_capture_path_and_a_rerun_go_to_the_analysis_as_derived_fields():
+    """SD-173: the form carries ``capture`` and ``recalc`` (JSON, known keys only); without them the form is as before."""
+    import contextlib
+    import json
+
+    from ecgscan_bot.logic import AnalyzeApi, BotConfig, PaperScale, miniapp_capture, recalc_of
+
+    sent = {}
+
+    class Http:
+        def post(self, path, files=None, data=None, headers=None):
+            sent.clear()
+            sent.update(data or {})
+
+            class R:
+                status_code = 400
+                text = "{}"
+
+                def json(self):
+                    return {"detail": "x"}
+            return R()
+
+    api = AnalyzeApi(BotConfig(api_url="http://x", max_mb=25, poll_interval_s=1, poll_timeout_s=1, send_overlay=False,
+                               public_url=None), http=Http())
+    with contextlib.suppress(Exception):
+        api.analyze([("ecg.jpg", b"\xff\xd8\xff")], capture={"via": "miniapp_live", "parts": 2, "file": "a.jpg"},
+                    recalc={"changed": "gain", "from": 10, "to": 5})
+    assert json.loads(sent["capture"]) == {"via": "miniapp_live", "parts": 2}
+    assert json.loads(sent["recalc"]) == {"changed": "gain", "from": 10.0, "to": 5.0}
+    with contextlib.suppress(Exception):
+        api.analyze([("ecg.jpg", b"\xff\xd8\xff")], capture={"via": "fax"})
+    assert "capture" not in sent and "recalc" not in sent
+    assert miniapp_capture({"via": ["live", "live"], "turned": True}, 2) == {"via": "miniapp_live", "parts": 2, "turned": True}
+    assert miniapp_capture({"via": ["live", "gallery"]}, 2)["via"] == "miniapp_mixed"
+    assert miniapp_capture({"via": ["-"]}, 1)["via"] == "miniapp" and miniapp_capture(None, 1)["via"] == "miniapp"
+    assert recalc_of(PaperScale(25.0, 10.0), PaperScale(25.0, 5.0)) == {"changed": "gain", "from": 10.0, "to": 5.0}
+    assert recalc_of(PaperScale(None, 10.0), PaperScale(50.0, 10.0)) == {"changed": "speed", "from": None, "to": 50.0}
+    assert recalc_of(PaperScale(25.0, 10.0, 5.0), PaperScale(25.0, 10.0)) == {"changed": "chest", "from": 5.0, "to": None}
+    assert recalc_of(PaperScale(25.0, 10.0), PaperScale(25.0, 10.0)) is None
+
+
+def test_the_mini_app_headers_tell_the_bot_the_capture_path():
+    from types import SimpleNamespace
+
+    from ecgscan_bot.logic import miniapp_take
+
+    r = SimpleNamespace(status_code=200, content=b"ab",
+                        headers={"X-Miniapp-Sizes": "1,1", "X-Miniapp-Via": "live,camera", "X-Miniapp-Turned": "0,1"})
+    api = SimpleNamespace(headers={}, http=SimpleNamespace(get=lambda *a, **k: r))
+    meta = {}
+    assert miniapp_take(api, "t", meta) == [b"a", b"b"]
+    assert meta == {"via": ["live", "camera"], "turned": True}
+    assert miniapp_take(api, "t") == [b"a", b"b"]                       # without meta, as before

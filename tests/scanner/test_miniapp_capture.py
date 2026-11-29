@@ -785,3 +785,22 @@ def test_a_picture_refused_by_its_pixels_is_told_apart_on_the_page():
     assert "/picture/.test(" in src and "miniapp.bad_size" in src
     for lang in ("ru", "uz"):
         assert strings(lang)["miniapp.bad_size"]
+
+
+def test_the_bot_learns_what_took_each_photo_and_whether_it_was_turned(client):
+    """SD-173: the page says live / camera / gallery; the server keeps only those, the bot gets them in headers."""
+    head, tid = ticket_headers()
+    bot = {"X-API-Key": "k-bot"}
+    for via in ("live", "gallery", "whatsapp"):
+        assert client.post(f"/miniapp/upload?via={via}", content=small_photo(80), headers=head).status_code == 200
+    assert client.post("/miniapp/turn?part=1&rotate=90", headers=head).status_code == 200
+    assert client.post("/miniapp/send", headers=head).json() == {"sent": True}
+    got = client.get(f"/scans/miniapp/inbox/{tid}", headers=bot)
+    assert got.status_code == 200
+    assert got.headers["X-Miniapp-Via"] == "live,gallery,-" and got.headers["X-Miniapp-Turned"] == "0,1,0"
+
+
+def test_the_page_says_what_took_the_photos():
+    src = PAGE.read_text(encoding="utf-8")
+    assert "'&via=' + encodeURIComponent(via)" in src
+    assert "['f_cam', 'camera'], ['f_gal', 'gallery']" in src and "], 'live');" in src
