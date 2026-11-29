@@ -15,16 +15,19 @@ import contextlib
 import io
 import logging
 import os
+import types
 
 from ecgscan.i18n import t
 from ecgscan_bot.access import AccessStore
 from ecgscan_bot.logic import (
+    AGENT_NAMES,
     GROUP_CHAT_TYPES,
     AnalyzeApi,
     BotConfig,
     HourlyLimit,
     PaperScale,
     ScanApi,
+    agent_take,
     allowed,
     analyse,
     apply_choice,
@@ -39,6 +42,7 @@ from ecgscan_bot.logic import (
     lang_of,
     message_link,
     miniapp_button_url,
+    miniapp_capture,
     miniapp_take,
     miniapp_url,
     next_weekly,
@@ -48,6 +52,7 @@ from ecgscan_bot.logic import (
     parse_symptoms,
     patient_answer,
     photo_name,
+    recalc_of,
     render,
     report_text,
     scale_buttons,
@@ -57,6 +62,7 @@ from ecgscan_bot.logic import (
     watched_group,
 )
 from ecgscan_bot.texts import tr
+from ecgscan_service.agent import issue_agent_key, new_agent_id
 
 TOKEN_ENV = "ECGSCAN_BOT_TOKEN"
 ALBUM_WAIT_S = 2.0          # Telegram delivers an album's files one by one; wait this long after the last
@@ -182,7 +188,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     async def send_result(chat_id: int, text: str, aid: str | None, body: dict | None,
                           files: list[tuple[str, bytes]], caption: str | None, lang: str, scale: PaperScale,
                           symptoms: list[str] | None, onset: str | None, note: str | None,
-                          head: str | None = None, overlay: bytes | None = None, pdf: bytes | None = None) -> None:
+                          head: str | None = None, overlay: bytes | None = None, pdf: bytes | None = None,
+                          capture: dict | None = None) -> None:
         """The reply to one chat: the conclusion, what was read drawn over the page (D163 — the doctor
         checks that the coloured lines lie on the curves before trusting it), the PDF, the buttons.
         ``head`` names the group a photo came from (SD-107)."""
@@ -201,21 +208,23 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         sym, ons = (symptoms, onset) if symptoms is not None else parse_symptoms(caption)
         rec = {"files": files, "caption": caption, "scale": scale, "lang": lang, "chat": chat_id,
                "aid": aid, "body": body, "symptoms": list(sym), "onset": ons, "note": note,
-               "patient_given": parse_caption(caption).given, "group": head is not None}
+               "patient_given": parse_caption(caption).given, "group": head is not None, "capture": capture}
         token = keep(rec)
         await bot.send_message(chat_id, t("bot.recalc", lang) + "\n" + tr("actions", lang),
                                reply_markup=actions(token, rec, lang))
 
     async def answer_analysis(message: Message, files: list[tuple[str, bytes]], caption: str | None,
                               lang: str, scale: PaperScale | None = None, symptoms: list[str] | None = None,
-                              onset: str | None = None, note: str | None = None) -> None:
+                              onset: str | None = None, note: str | None = None, capture: dict | None = None,
+                              recalc: dict | None = None) -> None:
         busy = asyncio.create_task(keep_busy(message.chat.id))
         scale = scale if scale is not None else parse_scale(caption)
         try:
             text, aid, body = await asyncio.to_thread(analyse, cfg, api, files, lang, caption, scale,
-                                                      symptoms, onset, note)
+                                                      symptoms, onset, note, capture=capture, recalc=recalc)
             log.info("analysis %s answered (%d file(s))", aid, len(files))
-            await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note)
+            await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note,
+                              capture=capture)
         finally:
             busy.cancel()
 
@@ -277,15 +286,17 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         album = albums.pop(group_id, None)
         if album:
             caption = " ".join(c for c in album["captions"] if c) or None
-            await begin(album["message"], album["files"], caption, album["lang"])
+            await begin(album["message"], album["files"], caption, album["lang"],
+                        capture={"via": album.get("via") or "telegram_file", "parts": len(album["files"])})
 
-    async def begin(message: Message, files: list[tuple[str, bytes]], caption: str | None, lang: str) -> None:
+    async def begin(message: Message, files: list[tuple[str, bytes]], caption: str | None, lang: str,
+                    capture: dict | None = None) -> None:
         """D209: before the analysis, ask what the caption did not say — sex and age, then the
-        doctor's diagnosis or description (both optional: "skip" / "no")."""
+        doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken."""
         now = asyncio.get_running_loop().time()
         stage = first_question(caption)
         pending[message.chat.id] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
-                                    "at": now, "message": message}
+                                    "at": now, "message": message, "capture": capture}
         await ask(message, stage, lang)
 
     async def ask(message: Message, stage: str, lang: str, again: bool = False) -> None:
@@ -303,7 +314,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if p is None:
             return
         await p["message"].answer(tr("analysing", p["lang"]))
-        await answer_analysis(p["message"], p["files"], p["caption"], p["lang"], note=note)
+        await answer_analysis(p["message"], p["files"], p["caption"], p["lang"], note=note, capture=p.get("capture"))
 
     def live_pending(chat_id: int) -> dict | None:
         p = pending.get(chat_id)
@@ -454,10 +465,71 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 with contextlib.suppress(Exception):
                     await send_report(uid, store.lang(uid) or "ru", cfg.report_days)
 
+    class _Chat:
+        """What begin() needs of a message, for a record that came with no message (SD-152: the desk agent)."""
+
+        def __init__(self, chat_id: int):
+            self.chat = types.SimpleNamespace(id=chat_id, type="private")
+
+        async def answer(self, text: str, **kw):
+            return await bot.send_message(self.chat.id, text, **kw)
+
+    async def agent_pull() -> bool:
+        """SD-152: take one record the desk agents sent and answer it in its doctor's chat; False when none."""
+        got = await asyncio.to_thread(agent_take, api)
+        if got is None:
+            return False
+        aid, kind, data = got
+        chat = store.agent_chat(aid)
+        if chat is None or not allowed(cfg, chat, "private", store):
+            log.warning("agent: a record from an agent no chat takes now, dropped")
+            return True
+        lang = store.lang(chat) or "ru"
+        log.info("agent: a %s record of %d bytes", kind, len(data))
+        shim = _Chat(chat)
+        await shim.answer(tr("agent_got", lang))
+        if cfg.mode == "analyze":
+            await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang)
+        return True
+
+    dp["agent_pull"] = agent_pull
+
+    async def agent_loop() -> None:
+        while True:
+            try:
+                while await agent_pull():
+                    pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("agent: a record was not handled")
+            await asyncio.sleep(cfg.agent_poll_s)
+
+    @dp.message(Command("agent"))
+    async def agent_cmd(message: Message, command: CommandObject) -> None:
+        """SD-152: a key for the desk agent (one per call), or ``/agent off`` to stop hearing this chat's agents."""
+        lang = guard(message)             # None outside a private chat too (in a group the bot is silent, SD-107)
+        if lang is None:
+            await message.answer(not_allowed(message))
+            return
+        if (command.args or "").strip().lower() == "off":
+            n = store.revoke_agents(message.chat.id)
+            await message.answer(tr("agent_off", lang, n=n) if n else tr("agent_none", lang))
+            return
+        if not cfg.api_key:
+            await message.answer(tr("agent_unset", lang))
+            return
+        aid = new_agent_id()
+        key, _ = issue_agent_key(cfg.api_key, aid, cfg.agent_key_days)
+        store.add_agent(message.chat.id, aid)
+        await message.answer(tr("agent_key", lang, days=f"{cfg.agent_key_days:g}", agent_key=key), parse_mode="HTML")
+
     @dp.startup()
     async def on_startup() -> None:
         if cfg.report_weekly and cfg.mode == "analyze":
             dp["weekly_reports"] = asyncio.create_task(weekly_reports())
+        if cfg.api_key:
+            dp["agent_loop"] = asyncio.create_task(agent_loop())
 
     async def menu_button(message: Message, lang: str) -> None:
         """SD-142: the chat's menu button opens the site as a Mini App (a private chat of one let in)."""
@@ -532,7 +604,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
 
         try:
             while time.time() < expiry + cfg.miniapp_poll_s:
-                got = await asyncio.to_thread(miniapp_take, api, ticket_id)
+                meta: dict = {}
+                got = await asyncio.to_thread(miniapp_take, api, ticket_id, meta)
                 if got is False:
                     break
                 if got:
@@ -543,7 +616,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                     await message.answer(t("bot.scan_got", lang) if len(got) == 1
                                          else t("bot.scan_got_many", lang, n=len(got)))
                     if cfg.mode == "analyze":
-                        await begin(message, files, None, lang)
+                        await begin(message, files, None, lang, capture=miniapp_capture(meta, len(files)))
                     else:
                         name, data = files[0]
                         text, scan_id = await asyncio.to_thread(handle_file, cfg, api, data, name, lang)
@@ -677,7 +750,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             if group:
                 # The files of one album arrive as separate messages: gather them, answer once.
                 album = albums.setdefault(group, {"files": [], "captions": [], "message": message,
-                                                   "lang": lang, "task": None})
+                                                   "lang": lang, "task": None,
+                                                   "via": "telegram_photo" if message.photo else "telegram_file"})
                 album["files"].append((name, buf.getvalue()))
                 album["captions"].append(message.caption)
                 if album["task"]:
@@ -687,7 +761,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 album["task"] = asyncio.create_task(flush_album(group))
                 return
             await message.answer(t("bot.received", lang))
-            await begin(message, [(name, buf.getvalue())], message.caption, lang)
+            await begin(message, [(name, buf.getvalue())], message.caption, lang,
+                        capture={"via": "telegram_photo" if message.photo else "telegram_file", "parts": 1})
         except Exception:  # Telegram download, a bug: the doctor still gets an answer
             log.exception("upload failed")
             with contextlib.suppress(Exception):
@@ -724,7 +799,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             await query.message.edit_reply_markup(reply_markup=None)
         del recent[token]
         await answer_analysis(query.message, rec["files"], rec["caption"], rec["lang"], scale,
-                              rec["symptoms"], rec["onset"], rec.get("note"))
+                              rec["symptoms"], rec["onset"], rec.get("note"), capture=rec.get("capture"),
+                              recalc=recalc_of(rec["scale"], scale))
 
     @dp.callback_query(F.data.startswith("sy:"))
     async def symptoms_open(query: CallbackQuery) -> None:
@@ -748,7 +824,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 await query.message.edit_reply_markup(reply_markup=None)
             del recent[token]
             await answer_analysis(query.message, rec["files"], rec["caption"], rec["lang"], rec["scale"],
-                                  rec["symptoms"], rec["onset"], rec.get("note"))
+                                  rec["symptoms"], rec["onset"], rec.get("note"), capture=rec.get("capture"))
             return
         rec["symptoms"], rec["onset"] = toggle_symptom(rec["symptoms"], rec["onset"], choice)
         with contextlib.suppress(Exception):

@@ -8,12 +8,14 @@ route as the web page, the scanner first and then the CardioLens readers; ``scan
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
 from dataclasses import dataclass, field
 
 from ecgscan.config import load_yaml
+from ecgscan.contract.journal import capture_fields
 from ecgscan.i18n import t
 
 ALLOWED_ENV = "ECGSCAN_BOT_ALLOWED"
@@ -81,6 +83,8 @@ class BotConfig:
     miniapp_ticket_minutes: float = 10.0     # SD-137
     miniapp_poll_s: float = 2.0
     miniapp_max_buttons: int = 5
+    agent_key_days: float = 180.0    # SD-152
+    agent_poll_s: float = 3.0
 
     @classmethod
     def load(cls) -> BotConfig:
@@ -104,7 +108,9 @@ class BotConfig:
                    report_days=int(rep.get("days", 7)),
                    miniapp_ticket_minutes=float(mini.get("ticket_minutes", 10)),
                    miniapp_poll_s=float(mini.get("poll_s", 2.0)),
-                   miniapp_max_buttons=int(mini.get("max_buttons", 5)))
+                   miniapp_max_buttons=int(mini.get("max_buttons", 5)),
+                   agent_key_days=float((c.get("agent") or {}).get("key_days", 180)),
+                   agent_poll_s=float((c.get("agent") or {}).get("poll_s", 3.0)))
 
 
 # The photo's caption names the patient: "54 м", "ж 7", "erkak 63" (D161).
@@ -377,15 +383,20 @@ def miniapp_button_url(cfg: BotConfig, lang: str, now: float | None = None) -> t
     return f"{base}?lang={lang}&t={ticket}", tid, expiry
 
 
-def miniapp_take(api, ticket_id: str) -> list[bytes] | None | bool:
+def miniapp_take(api, ticket_id: str, meta: dict | None = None) -> list[bytes] | None | bool:
     """Ask the server for the photos of a ticket: their bytes in order (SD-147: a record shot in parts); None: not
-    there yet (or the server did not answer: try again); False: they were already taken."""
+    there yet (or the server did not answer: try again); False: they were already taken. ``meta`` (SD-173), when
+    given, gets what took each photo ("via": [...]) and whether the doctor turned any ("turned")."""
     try:
         r = api.http.get(f"/scans/miniapp/inbox/{ticket_id}", headers=api.headers)
     except Exception:
         return None
     if r.status_code == 200:
-        return split_parts(r.content, (getattr(r, "headers", None) or {}).get("X-Miniapp-Sizes"))
+        headers = getattr(r, "headers", None) or {}
+        if meta is not None:
+            meta["via"] = [v.strip() for v in (headers.get("X-Miniapp-Via") or "").split(",") if v.strip()]
+            meta["turned"] = "1" in (headers.get("X-Miniapp-Turned") or "").split(",")
+        return split_parts(r.content, headers.get("X-Miniapp-Sizes"))
     return False if r.status_code == 404 else None
 
 
@@ -402,6 +413,22 @@ def split_parts(body: bytes, sizes: str | None) -> list[bytes]:
         out.append(body[at:at + k])
         at += k
     return out
+
+
+def agent_take(api) -> tuple[str, str, bytes] | None:
+    """SD-152: the oldest record the desk agents sent: (agent id, kind, bytes); None when none (or no answer)."""
+    try:
+        r = api.http.get("/scans/agent/inbox", headers=api.headers)
+    except Exception:
+        return None
+    if r.status_code != 200:
+        return None
+    h = getattr(r, "headers", None) or {}
+    aid, kind = h.get("X-Agent-Id"), h.get("X-Agent-Kind")
+    return (aid, kind, r.content) if aid and kind else None
+
+
+AGENT_NAMES = {"pdf": "ecg.pdf", "xml": "ecg.xml", "dicom": "ecg.dcm", "jpeg": "ecg.jpg", "png": "ecg.png", "tiff": "ecg.tiff"}
 
 
 def photo_name(data: bytes) -> str:
@@ -499,7 +526,8 @@ class AnalyzeApi:
 
     def analyze(self, files: list[tuple[str, bytes]], *, patient: Patient = Patient(),
                 scale: PaperScale = PaperScale(), symptoms: list[str] | None = None,
-                onset: str | None = None, note: str | None = None) -> dict:
+                onset: str | None = None, note: str | None = None, capture: dict | None = None,
+                recalc: dict | None = None) -> dict:
         """One analysis of one or several files (an album is one record: pages of a device,
         parts of a strip, parts of a page on the capture board — D155)."""
         form = {"mode": "A", "client": "telegram"}
@@ -521,6 +549,11 @@ class AnalyzeApi:
             form["symptom_onset"] = onset
         if note:                                   # D209: the doctor's diagnosis / description
             form["clinical_note"] = note
+        # SD-173: how the photo was taken and a re-run's change, for the quality log (derived values only); the
+        # core's schema (D369) takes the re-run inside ``capture``
+        cap = capture_fields({**(capture or {}), "recalc": recalc}) if capture else None
+        if cap:
+            form["capture"] = json.dumps(cap, separators=(",", ":"))
         r = self.http.post("/api/analyze", files=[("files", (name, data)) for name, data in files],
                            data=form, headers=self.headers)
         if r.status_code == 400:
@@ -651,7 +684,8 @@ def handle_analysis(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, byte
 def analyse(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, bytes]], lang: str,
             caption: str | None = None, scale: PaperScale | None = None,
             symptoms: list[str] | None = None, onset: str | None = None,
-            note: str | None = None) -> tuple[str, str | None, dict | None]:
+            note: str | None = None, capture: dict | None = None,
+            recalc: dict | None = None) -> tuple[str, str | None, dict | None]:
     """``handle_analysis`` plus the response body (to answer again in the other language, D208).
     Symptoms: those given by the buttons, else those written in the caption."""
     patient = parse_caption(caption)
@@ -662,6 +696,10 @@ def analyse(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, bytes]], lan
         extra = {"symptoms": symptoms, "onset": onset} if symptoms else {}   # no symptoms: the call as before
         if note:
             extra["note"] = note
+        if capture:                                # SD-173
+            extra["capture"] = capture
+        if recalc:
+            extra["recalc"] = recalc
         body = api.analyze(files, patient=patient, scale=scale, **extra)
     except AnalyzeRefused as e:
         return str(e), None, None
@@ -720,3 +758,23 @@ def patient_answer(text: str | None) -> Patient | None:
 def first_question(caption: str | None) -> str:
     """'patient' when the caption does not give both age and sex, else 'note'."""
     return "note" if parse_caption(caption).given else "patient"
+
+
+MINIAPP_VIA = {"live": "miniapp_live", "camera": "miniapp_camera", "gallery": "miniapp_gallery"}
+
+
+def miniapp_capture(meta: dict | None, parts: int) -> dict:
+    """SD-173: the capture path of a record from the Mini App: one kind for all its parts, else "mixed"."""
+    vias = {MINIAPP_VIA.get(v) for v in (meta or {}).get("via") or []}
+    vias.discard(None)
+    via = vias.pop() if len(vias) == 1 else "miniapp_mixed" if vias else "miniapp"     # "miniapp": the page did not say
+    return {"via": via, "parts": parts, "turned": bool((meta or {}).get("turned"))}
+
+
+def recalc_of(before: PaperScale, after: PaperScale) -> dict | None:
+    """SD-173: which scale the doctor's button changed, from what to what (None = auto); None when nothing changed."""
+    for key, attr in (("speed", "paper_speed_mm_s"), ("gain", "gain_mm_mv"), ("gain_chest", "gain_chest_mm_mv")):
+        a, b = getattr(before, attr), getattr(after, attr)
+        if a != b:
+            return {"changed": key, "from": a, "to": b}
+    return None

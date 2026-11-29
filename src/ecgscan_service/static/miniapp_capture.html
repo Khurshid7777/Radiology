@@ -94,7 +94,7 @@ const ticket = new URLSearchParams(location.search).get('t');
 const TG_WEB = PAGE.telegram_web;
 const MAX = PAGE.max_files || 10;
 const parts = [];                      // what the server holds, in order: {width, height, mb, hints}
-let busy = false, closed = false, retryFiles = null;
+let busy = false, closed = false, retryFiles = null, retryVia = null;
 const LIVE = PAGE.live || {};
 let live = null;                       // the open camera: {stream, capture, scale, timer, sending, good, thumb}
 
@@ -176,9 +176,10 @@ function askTurn(file) {
     $('b_cw').onclick = () => pick(90); $('b_ccw').onclick = () => pick(270); $('b_keep').onclick = () => pick(0);
   });
 }
-async function uploadAll(files) {
+async function uploadAll(files, via) {
+  // SD-173: via = what took the photos (live / camera / gallery), for the quality log; no file name goes
   if (busy || !files.length) return;
-  busy = true; retryFiles = null; show('b_retry', false); render();
+  busy = true; retryFiles = null; retryVia = via; show('b_retry', false); render();
   let skipped = false;
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
@@ -188,7 +189,7 @@ async function uploadAll(files) {
     const r = await post('upload', file, share => {
       progress(share);
       status(share < 1 ? text('miniapp.uploading', { percent: Math.round(100 * share) }) : text('miniapp.checking'));
-    });
+    }, via ? '&via=' + encodeURIComponent(via) : '');
     if (r.status !== 200 || !r.body) {
       const full = r.status === 413 && r.body && /record/.test(String(r.body.detail || ''));
       if (r.status === 413 && !full) { failure(413, r.body); skipped = true; continue; }   // too big: skip it, go on
@@ -311,7 +312,7 @@ async function shoot() {
   if (!blob) { status(text('miniapp.failed')); return; }
   const inParts = $('c_parts').checked;
   if (!inParts) closeLive();            // one sheet: the camera is done; a strip in parts keeps it open for the next part
-  await uploadAll([new File([blob], 'ecg.jpg', { type: blob.type || 'image/jpeg' })]);
+  await uploadAll([new File([blob], 'ecg.jpg', { type: blob.type || 'image/jpeg' })], 'live');
   if (live && parts.length >= MAX) closeLive();
 }
 async function dropLast() {
@@ -352,12 +353,12 @@ function start() {
   $('b_live').addEventListener('click', openLive); $('b_live_close').addEventListener('click', closeLive);
   $('b_shoot').addEventListener('click', shoot);
   document.addEventListener('visibilitychange', () => { if (document.hidden) closeLive(); });   // the camera is let go
-  for (const id of ['f_cam', 'f_gal']) {
-    $(id).addEventListener('change', ev => { const f = [...(ev.target.files || [])]; ev.target.value = ''; uploadAll(f); });
+  for (const [id, via] of [['f_cam', 'camera'], ['f_gal', 'gallery']]) {
+    $(id).addEventListener('change', ev => { const f = [...(ev.target.files || [])]; ev.target.value = ''; uploadAll(f, via); });
   }
   $('b_send').addEventListener('click', () => { closeLive(); send(); });
   $('b_drop').addEventListener('click', dropLast);
-  $('b_retry').addEventListener('click', () => uploadAll(retryFiles || []));
+  $('b_retry').addEventListener('click', () => uploadAll(retryFiles || [], retryVia));
   if (!ticket) { status(text('miniapp.no_ticket')); closed = true; }
   render();
   tgEvent('web_app_ready'); tgEvent('web_app_expand');

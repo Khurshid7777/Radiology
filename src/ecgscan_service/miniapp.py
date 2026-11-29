@@ -19,7 +19,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 TICKET_HEADER = "X-Miniapp-Ticket"
 _TICKET = re.compile(r"^([0-9a-f]{24})\.([0-9]{1,12})\.([0-9a-f]{64})$")
@@ -131,6 +131,9 @@ class TooMuch(Exception):
     """This ticket already holds as many photos or bytes as one record may have."""
 
 
+VIAS = ("live", "camera", "gallery")    # SD-173: what the capture page says took a part
+
+
 @dataclass
 class _Item:
     owner: str
@@ -138,6 +141,7 @@ class _Item:
     parts: list[bytes]
     turns: list[int]    # the doctor's quarter turn of each part, clockwise (SD-138); applied when the bot takes them
     ready: bool = False
+    vias: list[str | None] = field(default_factory=list)   # SD-173: what took each part (live / camera / gallery)
 
 
 class Inbox:
@@ -228,7 +232,8 @@ class Inbox:
                 del self._flying[tid]
                 self._flying_until.pop(tid, None)
 
-    def add(self, ticket: Ticket, data: bytes, now: float | None = None, reserved: int | None = None) -> int:
+    def add(self, ticket: Ticket, data: bytes, now: float | None = None, reserved: int | None = None,
+            via: str | None = None) -> int:
         """Keep one more photo of the ticket's record; its number (0, 1, ...). KeyError: the ticket is spent;
         TooMuch: the record is full; InboxFull: the store is. ``reserved``: what ``reserve`` kept for it, given back."""
         with self._lock:
@@ -251,6 +256,7 @@ class Inbox:
                 item = self._items[ticket.id] = _Item(ticket.owner, ticket.expiry, [], [])
             item.parts.append(data)
             item.turns.append(0)
+            item.vias.append(via if via in VIAS else None)
             item.ready = False
             return len(item.parts) - 1
 
@@ -259,7 +265,7 @@ class Inbox:
         with self._lock:
             item = self._items.get(ticket.id)
             if item is not None:
-                item.parts, item.turns = [], []
+                item.parts, item.turns, item.vias = [], [], []
         self.add(ticket, data, now)
 
     def turn(self, ticket: Ticket, part: int, rotate: int, now: float | None = None) -> bool:
@@ -277,7 +283,7 @@ class Inbox:
             item = self._items.get(ticket.id)
             if item is None or not 0 <= part < len(item.parts):
                 return False
-            del item.parts[part], item.turns[part]
+            del item.parts[part], item.turns[part], item.vias[part]
             if not item.parts:
                 del self._items[ticket.id]
             return True
@@ -295,7 +301,7 @@ class Inbox:
             item.ready = True
             return True
 
-    def take(self, tid: str, owner: str, now: float | None = None, *, with_turn: bool = False):
+    def take(self, tid: str, owner: str, now: float | None = None, *, with_turn: bool = False, with_via: bool = False):
         """The ready photos of the ticket, once and in order: a list of bytes (with ``with_turn``: of (bytes, turn));
         None: nothing ready yet; False: already taken. Only the key that signed the ticket gets them."""
         with self._lock:
@@ -307,6 +313,8 @@ class Inbox:
                 return None
             del self._items[tid]
             self._used[tid] = item.expiry
+            if with_via:                       # SD-173: (bytes, turn, via) for the quality log's capture path
+                return list(zip(item.parts, item.turns, item.vias, strict=True))
             return list(zip(item.parts, item.turns, strict=True)) if with_turn else list(item.parts)
 
     def __len__(self) -> int:

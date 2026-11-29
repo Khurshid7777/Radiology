@@ -42,6 +42,8 @@ from ecgscan_service.store import ScanRow
 KEYS_ENV = "ECGSCAN_API_KEYS"
 RECORD_FULL = "this record already holds as many photos as it may"
 SIZES_HEADER = "X-Miniapp-Sizes"      # SD-147: the sizes of the photos in the bot's answer, in order
+VIA_HEADER = "X-Miniapp-Via"          # SD-173: live / camera / gallery / - per photo, in order
+TURNED_HEADER = "X-Miniapp-Turned"    # SD-173: 1 when the doctor turned that photo
 log = logging.getLogger("ecgscan_service")
 
 router = APIRouter(prefix="/scans", tags=["scanner"])
@@ -267,7 +269,7 @@ def miniapp_capture(lang: str = "ru") -> HTMLResponse:
 
 
 @public_router.post("/upload")
-async def miniapp_upload(request: Request, lang: str = "ru") -> dict:
+async def miniapp_upload(request: Request, lang: str = "ru", via: str | None = None) -> dict:
     """The photo as the phone made it (the raw request body). The ticket, its count of uploads and the
     declared size are checked before a byte of the body is read; the body is read as a stream, cut off
     at the upload limit and dropped at its first bytes if they are not an image the scanner reads."""
@@ -321,7 +323,7 @@ async def miniapp_upload(request: Request, lang: str = "ru") -> dict:
             raise HTTPException(413, "the picture is too large or too small")
         info = await asyncio.get_running_loop().run_in_executor(_hint_pool(), photo_hints, data, _lang(lang))
         try:
-            part = get_inbox().add(tk, data, reserved=allowed)
+            part = get_inbox().add(tk, data, reserved=allowed, via=via)     # SD-173: an unknown via is kept as None
             added = True
         except TooMuch:
             raise HTTPException(413, RECORD_FULL) from None
@@ -333,6 +335,65 @@ async def miniapp_upload(request: Request, lang: str = "ru") -> dict:
         if not added:
             get_inbox().release(tk, allowed)
     return {**info, "part": part}
+
+
+@lru_cache(maxsize=1)
+def get_agent_queue():
+    from ecgscan_service.agent import AgentQueue
+
+    c = load_yaml("service")["agent"]
+    return AgentQueue(max_items=int(c["max_items"]), max_bytes=int(c["max_store_mb"] * 1024 * 1024),
+                      per_agent=int(c["per_agent"]), keep_s=float(c["keep_minutes"]) * 60)
+
+
+@public_router.post("/agent/upload")
+async def agent_upload(request: Request) -> dict:
+    """SD-152: one record the desk agent found in the recorder program's folder. The agent key, the declared size and
+    the queue's room are checked before the body is read; what the file is, its first bytes say (allowed kinds in
+    service.yaml). The record waits in memory for the bot, which answers in the doctor's chat."""
+    import asyncio
+
+    from ecgscan_service.agent import AGENT_HEADER, kind_of, verify_agent_key
+
+    conf = load_yaml("service")
+    a = conf["agent"]
+    key = verify_agent_key(request.headers.get(AGENT_HEADER), _keys(), max_days=float(a["max_key_days"]))
+    if key is None:
+        raise HTTPException(401, "invalid or expired agent key")
+    cap = int(conf["upload"]["max_mb"] * 1024 * 1024)
+    declared = request.headers.get("content-length")
+    size_said = int(declared) if declared is not None and declared.isdigit() else None
+    if size_said is None:
+        raise HTTPException(411, "Content-Length required")
+    if size_said > cap:
+        raise HTTPException(413, "file too large")
+    if not get_agent_queue().room(key, size_said):
+        raise HTTPException(429, "too many records are waiting")
+    chunks, size, kind = [], 0, None
+    try:
+        async with asyncio.timeout(float(a["body_timeout_s"])):
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > min(cap, size_said):
+                    raise HTTPException(413, "file too large")
+                chunks.append(chunk)
+                if kind is None and size >= 132:
+                    kind = kind_of(b"".join(chunks)[:132], list(a["kinds"]))
+                    if kind is None:
+                        raise HTTPException(415, "not a kind of record the service takes")
+    except TimeoutError:
+        raise HTTPException(408, "the record came too slowly") from None
+    data = b"".join(chunks)
+    if kind is None:
+        kind = kind_of(data[:132], list(a["kinds"]))
+        if not data or kind is None:
+            raise HTTPException(415, "not a kind of record the service takes")
+    try:
+        get_agent_queue().put(key, kind, data)
+    except Exception:
+        raise HTTPException(429, "too many records are waiting") from None
+    log.info("agent: a %s record of %d bytes queued", kind, len(data))
+    return {"queued": True, "kind": kind}
 
 
 @public_router.post("/turn")
@@ -524,13 +585,25 @@ def capture_qc_config(who: str = Depends(actor)) -> dict:
             "frame_advice": {lang: {a: strings(lang)[f"qc.frame_{a}"] for a in FRAME_ADVICE} for lang in LANGS}}
 
 
+@router.get("/agent/inbox")
+def agent_take(who: str = Depends(actor)) -> Response:
+    """SD-152: the oldest record from the agents of this key (the bot's): 200 the bytes with ``X-Agent-Id`` and
+    ``X-Agent-Kind`` (the server forgets it), 204 none waiting."""
+    got = get_agent_queue().take(who)
+    if got is None:
+        return Response(status_code=204)
+    aid, kind, data = got
+    return Response(data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store", "X-Agent-Id": aid, "X-Agent-Kind": kind})
+
+
 @router.get("/miniapp/inbox/{ticket_id}")
 def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
     """The bot takes the photos of a ticket it signed, once (SD-137, SD-147): 200 the photos in order, one after the
     other in the body, their sizes in ``X-Miniapp-Sizes`` (the server forgets them); 204 nothing ready yet; 404 already
     taken. Without a turn a photo is the bytes the phone made; with the doctor's turn (SD-138) a JPEG of the turned
     picture, so every reader sees it upright."""
-    got = get_inbox().take(ticket_id, who, with_turn=True)
+    got = get_inbox().take(ticket_id, who, with_via=True)
     if got is False:
         raise HTTPException(404, "already taken")
     if got is None:
@@ -539,10 +612,10 @@ def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
     file_cap = int(conf["upload"]["max_mb"] * 1024 * 1024)
     # The record must still fit the analysis after the turns (a JPEG at q95 can be larger than the phone's own):
     # the turned photos share what the unturned ones leave of the record's limit, in proportion to their size.
-    budget = int(conf["miniapp"]["max_total_mb"] * 1024 * 1024) - sum(len(d) for d, r in got if not r)
-    turned = sum(len(d) for d, r in got if r) or 1
+    budget = int(conf["miniapp"]["max_total_mb"] * 1024 * 1024) - sum(len(d) for d, r, _ in got if not r)
+    turned = sum(len(d) for d, r, _ in got if r) or 1
     parts = []
-    for data, rotate in got:
+    for data, rotate, _via in got:
         if rotate:
             try:
                 data = turn_photo(data, rotate, int(conf["miniapp"]["turn_jpeg_quality"]),
@@ -551,7 +624,10 @@ def miniapp_take(ticket_id: str, who: str = Depends(actor)) -> Response:
                 log.warning("capture page: a photo could not be turned within the record's limit, it goes as it was sent")
         parts.append(data)
     return Response(b"".join(parts), media_type="application/octet-stream",
-                    headers={"Cache-Control": "no-store", SIZES_HEADER: ",".join(str(len(b)) for b in parts)})
+                    headers={"Cache-Control": "no-store", SIZES_HEADER: ",".join(str(len(b)) for b in parts),
+                             # SD-173: what took each part and whether the doctor turned it, for the quality log
+                             VIA_HEADER: ",".join(v or "-" for _, _, v in got),
+                             TURNED_HEADER: ",".join("1" if r else "0" for _, r, _ in got)})
 
 
 @router.get("/{scan_id}")
