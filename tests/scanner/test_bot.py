@@ -326,7 +326,7 @@ def test_the_capture_path_and_a_rerun_go_to_the_analysis_as_derived_fields():
     assert miniapp_capture({"via": ["-"]}, 1)["via"] == "miniapp" and miniapp_capture(None, 1)["via"] == "miniapp"
     assert recalc_of(PaperScale(25.0, 10.0), PaperScale(25.0, 5.0)) == {"changed": "gain", "from": 10.0, "to": 5.0}
     assert recalc_of(PaperScale(None, 10.0), PaperScale(50.0, 10.0)) == {"changed": "speed", "from": None, "to": 50.0}
-    assert recalc_of(PaperScale(25.0, 10.0, 5.0), PaperScale(25.0, 10.0)) == {"changed": "chest", "from": 5.0, "to": None}
+    assert recalc_of(PaperScale(25.0, 10.0, 5.0), PaperScale(25.0, 10.0)) == {"changed": "gain_chest", "from": 5.0, "to": None}
     assert recalc_of(PaperScale(25.0, 10.0), PaperScale(25.0, 10.0)) is None
 
 

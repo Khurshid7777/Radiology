@@ -13,7 +13,7 @@ from typing import Any
 
 VIA = ("miniapp", "miniapp_live", "miniapp_camera", "miniapp_gallery", "miniapp_mixed", "telegram_photo", "telegram_file", "web",
        "app")
-RECALC_FIELDS = {"speed": (25.0, 50.0), "gain": (5.0, 10.0, 20.0), "chest": (2.5, 5.0, 10.0)}
+RECALC_FIELDS = {"speed": (25.0, 50.0), "gain": (5.0, 10.0, 20.0), "gain_chest": (2.5, 5.0, 10.0)}   # the core's D369 names
 PPM_BUCKETS = ((6.0, "<6"), (8.0, "6-8"), (12.0, "8-12"), (float("inf"), ">=12"))
 MAX_PARTS = 20
 
@@ -45,7 +45,7 @@ def _num(v: Any) -> float | None:
 
 
 def recalc_fields(raw: Any) -> dict | None:
-    """A doctor's re-run with another scale: which one (speed / gain / chest) and from / to (known values or None = auto)."""
+    """A doctor's re-run with another scale: which one (speed / gain / gain_chest) and from / to (known values or None = auto)."""
     if not isinstance(raw, dict) or raw.get("changed") not in RECALC_FIELDS:
         return None
     allowed = RECALC_FIELDS[raw["changed"]]

@@ -773,7 +773,7 @@ def miniapp_capture(meta: dict | None, parts: int) -> dict:
 
 def recalc_of(before: PaperScale, after: PaperScale) -> dict | None:
     """SD-173: which scale the doctor's button changed, from what to what (None = auto); None when nothing changed."""
-    for key, attr in (("speed", "paper_speed_mm_s"), ("gain", "gain_mm_mv"), ("chest", "gain_chest_mm_mv")):
+    for key, attr in (("speed", "paper_speed_mm_s"), ("gain", "gain_mm_mv"), ("gain_chest", "gain_chest_mm_mv")):
         a, b = getattr(before, attr), getattr(after, attr)
         if a != b:
             return {"changed": key, "from": a, "to": b}
