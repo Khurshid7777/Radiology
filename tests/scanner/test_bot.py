@@ -289,7 +289,7 @@ def test_the_chest_gain_goes_to_the_analysis_as_a_form_field():
 
 
 def test_the_capture_path_and_a_rerun_go_to_the_analysis_as_derived_fields():
-    """SD-173: the form carries ``capture`` and ``recalc`` (JSON, known keys only); without them the form is as before."""
+    """SD-173: the form carries ``capture`` (JSON, known keys only, a re-run inside it); without it the form is as before."""
     import contextlib
     import json
 
@@ -315,8 +315,9 @@ def test_the_capture_path_and_a_rerun_go_to_the_analysis_as_derived_fields():
     with contextlib.suppress(Exception):
         api.analyze([("ecg.jpg", b"\xff\xd8\xff")], capture={"via": "miniapp_live", "parts": 2, "file": "a.jpg"},
                     recalc={"changed": "gain", "from": 10, "to": 5})
-    assert json.loads(sent["capture"]) == {"via": "miniapp_live", "parts": 2}
-    assert json.loads(sent["recalc"]) == {"changed": "gain", "from": 10.0, "to": 5.0}
+    assert json.loads(sent["capture"]) == {"via": "miniapp_live", "parts": 2,
+                                           "recalc": {"changed": "gain", "from": 10.0, "to": 5.0}}
+    assert "recalc" not in sent                                          # the core's schema: inside capture (D369)
     with contextlib.suppress(Exception):
         api.analyze([("ecg.jpg", b"\xff\xd8\xff")], capture={"via": "fax"})
     assert "capture" not in sent and "recalc" not in sent

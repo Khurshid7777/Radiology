@@ -19,10 +19,14 @@ MAX_PARTS = 20
 
 
 def capture_fields(raw: Any) -> dict | None:
-    """How the photo was taken, as the bot says it: ``via`` from VIA, ``parts`` 1..20, ``turned`` bool; anything else dropped."""
+    """How the photo was taken, as the bot says it: ``via`` from VIA, ``parts`` 1..20, ``turned`` bool and, for a
+    doctor's re-run, ``recalc`` (the core's D369 schema keeps it inside ``capture``); anything else dropped."""
     if not isinstance(raw, dict) or raw.get("via") not in VIA:
         return None
     out: dict = {"via": raw["via"]}
+    rec = recalc_fields(raw.get("recalc"))
+    if rec:
+        out["recalc"] = rec
     parts = raw.get("parts")
     if isinstance(parts, int) and not isinstance(parts, bool) and 1 <= parts <= MAX_PARTS:
         out["parts"] = parts

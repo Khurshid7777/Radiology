@@ -62,6 +62,9 @@ def test_capture_and_recalc_keep_only_known_keys_and_values():
     assert capture_fields({"via": "whatsapp"}) is None and capture_fields("miniapp_live") is None
     assert capture_fields({"via": "miniapp_live", "parts": 99, "turned": "yes"}) == {"via": "miniapp_live"}
     assert capture_fields({"via": "miniapp_live", "parts": True}) == {"via": "miniapp_live"}
+    assert capture_fields({"via": "telegram_photo", "recalc": {"changed": "speed", "from": 25, "to": 50, "x": 1}}) == \
+        {"via": "telegram_photo", "recalc": {"changed": "speed", "from": 25.0, "to": 50.0}}
+    assert capture_fields({"via": "telegram_photo", "recalc": {"changed": "name"}}) == {"via": "telegram_photo"}
     assert set(VIA) >= {"miniapp", "miniapp_live", "miniapp_camera", "miniapp_gallery", "telegram_photo", "telegram_file"}
     assert recalc_fields({"changed": "gain", "from": 10, "to": "5", "who": "x"}) == {"changed": "gain", "from": 10.0, "to": 5.0}
     assert recalc_fields({"changed": "speed", "from": None, "to": 50}) == {"changed": "speed", "from": None, "to": 50.0}

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 
 from ecgscan.config import load_yaml
-from ecgscan.contract.journal import capture_fields, recalc_fields
+from ecgscan.contract.journal import capture_fields
 from ecgscan.i18n import t
 
 ALLOWED_ENV = "ECGSCAN_BOT_ALLOWED"
@@ -549,12 +549,11 @@ class AnalyzeApi:
             form["symptom_onset"] = onset
         if note:                                   # D209: the doctor's diagnosis / description
             form["clinical_note"] = note
-        # SD-173: how the photo was taken and a re-run's change, for the quality log (derived values only)
-        cap, rec = capture_fields(capture), recalc_fields(recalc)
+        # SD-173: how the photo was taken and a re-run's change, for the quality log (derived values only); the
+        # core's schema (D369) takes the re-run inside ``capture``
+        cap = capture_fields({**(capture or {}), "recalc": recalc}) if capture else None
         if cap:
             form["capture"] = json.dumps(cap, separators=(",", ":"))
-        if rec:
-            form["recalc"] = json.dumps(rec, separators=(",", ":"))
         r = self.http.post("/api/analyze", files=[("files", (name, data)) for name, data in files],
                            data=form, headers=self.headers)
         if r.status_code == 400:
