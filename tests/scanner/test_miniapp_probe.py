@@ -82,4 +82,4 @@ def test_probe_asks_the_camera_as_the_capture_page_and_waits_no_longer_than_it_s
     ask = "width: { ideal: 3840 }, height: { ideal: 2160 }"
     assert ask in src and ask in capture
     assert "px/мм" not in src and src.count("toFixed(") == 1 and ".replace('.', ',')" in src
-    assert src.count("getPhotoCapabilities()") == 2 and src.count("within(") == 3   # both waits are bounded
+    assert src.count("getPhotoCapabilities()") == 2 and src.count("within(") == 4   # every wait is bounded (D372: takePhoto too)

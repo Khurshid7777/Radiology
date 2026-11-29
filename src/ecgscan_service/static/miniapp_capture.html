@@ -299,10 +299,15 @@ async function sendFrame() {
   $('live_msg').textContent = ok ? text('miniapp.live_ready', { ppm: d.px_per_mm ? d.px_per_mm.toFixed(1) : '?' })
     : !still ? text('miniapp.live_moving') : (d.hints && d.hints.length ? d.hints.join(' ') : text('miniapp.live_wait'));
 }
+// D372: takePhoto hangs on some Android phones — wait at most PHOTO_WAIT_MS, then use the video frame.
+const PHOTO_WAIT_MS = 8000;
+function photoWithin(capture, opts) {
+  return Promise.race([capture.takePhoto(opts), new Promise(r => setTimeout(() => r(null), PHOTO_WAIT_MS))]);
+}
 async function shoot() {
   if (!live || busy) return;
   let blob = null;
-  if (live.capture) { try { blob = await live.capture.takePhoto(); } catch (e) { blob = null; } }
+  if (live.capture) { try { blob = await photoWithin(live.capture); } catch (e) { blob = null; } }
   if (!blob) {                          // no full photo from the browser: the video frame at the camera's size
     const v = $('video'), c = document.createElement('canvas');
     c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);

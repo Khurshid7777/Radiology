@@ -995,9 +995,14 @@ function camDraw(d, fw, fh) {
     g.closePath(); g.stroke();
   }
 }
+// D372: takePhoto hangs on some Android phones — wait at most PHOTO_WAIT_MS, then use the video frame.
+const PHOTO_WAIT_MS = 8000;
+function photoWithin(capture, opts) {
+  return Promise.race([capture.takePhoto(opts), new Promise(r => setTimeout(() => r(null), PHOTO_WAIT_MS))]);
+}
 async function camShot() {
   let blob = null;
-  if (cam.capture) { try { blob = await cam.capture.takePhoto(); } catch (e) { blob = null; } }
+  if (cam.capture) { try { blob = await photoWithin(cam.capture); } catch (e) { blob = null; } }
   if (!blob) { const c = camFrame(10000); blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95)); }
   cam.shots.push(new File([blob], `camera_${Date.now()}_${cam.shots.length + 1}.jpg`, { type: 'image/jpeg' }));
   camCount();

@@ -65,6 +65,7 @@ function within(promise, ms) {
   return Promise.race([promise, new Promise(r => setTimeout(() => r(null), ms))]);
 }
 const CAPS_WAIT_MS = 3000;
+const PHOTO_WAIT_MS = 8000;   // D372: takePhoto hangs on some Android phones
 // SD-160: what the live frame will make of a shot this size (docs/scanner/LIVE_FRAME.md: A4 297 mm across 90 % of it).
 function liveVerdict(long, source) {
   const v = long * LIVE_FILL / A4_LONG_MM;
@@ -145,8 +146,9 @@ async function camShot() {
       const caps = (await within(ic.getPhotoCapabilities(), CAPS_WAIT_MS)) || {};
       const mw = caps.imageWidth && caps.imageWidth.max, mh = caps.imageHeight && caps.imageHeight.max;
       say(`  полноразмерный снимок, заявлено до: ${mw || '?'}×${mh || '?'}`);
-      const blob = await ic.takePhoto(mw && mh ? { imageWidth: mw, imageHeight: mh } : undefined);
-      await measure('  полноразмерный снимок', blob);
+      const blob = await within(ic.takePhoto(mw && mh ? { imageWidth: mw, imageHeight: mh } : undefined), PHOTO_WAIT_MS);
+      if (!blob) say('  полноразмерный снимок: камера не ответила за 8 с');
+      else await measure('  полноразмерный снимок', blob);
     } catch (e) { say('  полноразмерный снимок не получился: ' + e.name); }
   } else {
     say('  полноразмерного снимка нет: страница может взять только живой кадр');
