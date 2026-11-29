@@ -428,13 +428,37 @@ def weekly_scanner_text(week: dict, two_weeks: dict | None = None) -> str:
         lines.append(f"Мало данных (меньше {WEEK_MIN_PHOTOS} снимков), выводы не делаем.")
     reasons = _top(s.get("reasons") or {})
     if reasons:
-        lines.append("Главные причины отказа: " + ", ".join(f"{k} — {v}" for k, v in reasons) + ".")
+        lines.append("Главные причины отказа сканера (коды сканера; в т. ч. снимки, которые потом дочитали читатели "
+                     "ядра): " + ", ".join(f"{k} — {v}" for k, v in reasons) + ".")
     cap = s.get("by_capture") or {}
     if cap:
-        lines.append("По способу съёмки: " + "; ".join(
-            f"{CAPTURE_RU.get(k, 'прочее') if v['n'] >= WEEK_OTHER_BELOW else 'прочее'} — {v['read']} из {v['n']}"
-            for k, v in sorted(cap.items(), key=lambda kv: -kv[1]["n"])) + ".")
-    rc = _top(s.get("recalc") or {})
+        parts, other = [], {"n": 0, "read": 0}
+        for k, v in sorted(cap.items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+            if v["n"] >= WEEK_OTHER_BELOW and k in CAPTURE_RU:
+                parts.append(f"{CAPTURE_RU[k]} — {v['read']} из {v['n']}")
+            else:
+                other["n"] += v["n"]
+                other["read"] += v["read"]
+        if other["n"]:
+            parts.append(f"прочее — {other['read']} из {other['n']}")
+        lines.append("Прочитано по способу съёмки: " + "; ".join(parts) + ".")
+    rc = _top({_recalc_ru(k): v for k, v in (s.get("recalc") or {}).items()})
     if rc:
         lines.append("Врач исправлял кнопками: " + ", ".join(f"{k} — {v}" for k, v in rc) + ".")
     return "\n".join(lines)
+
+
+RECALC_RU = {"speed": "скорость", "gain": "усиление", "gain_chest": "усиление грудных"}
+
+
+def _recalc_ru(key: str) -> str:
+    """«gain:10.0>5.0» → «усиление 10 → 5»."""
+    what, _, change = key.partition(":")
+    a, _, b = change.partition(">")
+
+    def n(x: str) -> str:
+        try:
+            return f"{float(x):g}".replace(".", ",")
+        except ValueError:
+            return "?"
+    return f"{RECALC_RU.get(what, what)} {n(a)} → {n(b)}"

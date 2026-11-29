@@ -33,8 +33,22 @@ _CODE = re.compile(r"^[A-Za-z0-9_+.x-]{1,40}$")
 SCAN_SCHEMA = {"scanner_status": "code", "scanner_reasons": "codes", "scanner_warnings": "codes",
                "scan_px_per_mm": "num", "speed_source": "code", "gain_source": "code", "layout": "code",
                "layout_conf": "num", "megapixels": "num", "seconds": "num"}
-CAPTURE_SCHEMA = {"via": "code", "parts": "num", "turned": "bool", "hints": "codes",
-                  "recalc": {"changed": "code", "from": "num", "to": "num"}}
+# What the client sends is held to closed vocabularies (review D369: a free code could carry a file name or an id).
+CAPTURE_VIA = frozenset({"miniapp_live", "miniapp_camera", "miniapp_gallery", "telegram_photo", "telegram_file", "web"})
+RECALC_WHAT = frozenset({"speed", "gain", "gain_chest"})
+SCALE_VALUES = frozenset({2.5, 5.0, 10.0, 12.5, 20.0, 25.0, 40.0, 50.0, 100.0})
+_HINT = re.compile(r"^[a-z_]{1,30}$")
+CAPTURE_SCHEMA = {"via": "via", "parts": "count", "turned": "bool", "hints": "hints",
+                  "recalc": {"changed": "what", "from": "scale", "to": "scale"}}
+_NUM_MAX = 1e6
+
+
+def _num(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, int) and abs(v) > _NUM_MAX:      # before float(): a 400-digit int overflows (review D369)
+        return None
+    return round(float(v), 2) if math.isfinite(v) and abs(v) <= _NUM_MAX else None
 
 
 def _clean_value(v, kind):
@@ -42,13 +56,26 @@ def _clean_value(v, kind):
         return clean_fields(v, kind) or None if isinstance(v, dict) else None
     if kind == "code":
         return v if isinstance(v, str) and _CODE.match(v) else None
+    if kind == "via":
+        return v if isinstance(v, str) and v in CAPTURE_VIA else None
+    if kind == "what":
+        return v if isinstance(v, str) and v in RECALC_WHAT else None
+    if kind == "scale":
+        n = _num(v)
+        return n if n in SCALE_VALUES else None
+    if kind == "count":
+        n = _num(v)
+        return int(n) if n is not None and 0 <= n <= 20 and n == int(n) else None
+    if kind == "hints":
+        h = sorted({x for x in v if isinstance(x, str) and _HINT.match(x)})[:10] if isinstance(v, (list, tuple)) else []
+        return h or None
     if kind == "codes":
         if not isinstance(v, (list, tuple)):
             return None
         out = [x for x in v if isinstance(x, str) and _CODE.match(x)][:20]
         return sorted(set(out))
     if kind == "num":
-        return round(float(v), 2) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+        return _num(v)
     if kind == "bool":
         return v if isinstance(v, bool) else None
     return None
@@ -61,7 +88,10 @@ def clean_fields(d, schema: dict) -> dict:
     out = {}
     for k, kind in schema.items():
         if k in d:
-            v = _clean_value(d[k], kind)
+            try:
+                v = _clean_value(d[k], kind)
+            except Exception:       # a log field never breaks an analysis (D190)
+                v = None
             if v is not None:
                 out[k] = v
     return out
@@ -113,7 +143,7 @@ def capture_fields(raw: str | None) -> dict:
         return {}
     try:
         return clean_fields(json.loads(raw), CAPTURE_SCHEMA)
-    except ValueError:
+    except Exception:           # bad or hostile JSON is dropped, never a 500 (review D369)
         return {}
 
 

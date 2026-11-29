@@ -29,10 +29,14 @@ def test_the_capture_field_is_allow_listed_and_bad_json_is_dropped():
     cap = quality.capture_fields(json.dumps({"via": "miniapp_live", "parts": 2, "turned": False, "chat_id": 42,
                                              "hints": ["closer", "Фамилия"],
                                              "recalc": {"changed": "gain", "from": 10, "to": 5, "user": "x"}}))
-    assert cap == {"via": "miniapp_live", "parts": 2.0, "turned": False, "hints": ["closer"],
+    assert cap == {"via": "miniapp_live", "parts": 2, "turned": False, "hints": ["closer"],
                    "recalc": {"changed": "gain", "from": 10.0, "to": 5.0}}
     assert quality.capture_fields("{not json") == {}
     assert quality.capture_fields(json.dumps({"via": "живая камера"})) == {}
+    # review D369: closed vocabularies — no file name or id passes as a "code"; a huge number is not a 500
+    assert quality.capture_fields(json.dumps({"via": "IMG_2024.jpg", "hints": ["998901234567", "IMG_1.jpg"],
+                                              "recalc": {"changed": "Ivanov", "from": 7, "to": 1e300}})) == {}
+    assert quality.capture_fields('{"parts": ' + "9" * 400 + ', "via": "web"}') == {"via": "web"}
 
 
 def test_a_refusal_keeps_the_scanner_codes_through_re_raised_errors():
@@ -97,6 +101,20 @@ def test_the_weekly_text_says_too_little_data_and_folds_small_categories():
     assert "снимков 12, прочитано 9 (75 %)" in text and "Мало данных" in text
     assert "LAYOUT_UNKNOWN — 3, прочее — 2" in text and "GRID_NOT_FOUND" not in text
     assert "Неделей раньше: снимков 8, прочитано 5" in text
-    assert "живая камера — 8 из 10" in text and "прочее — 1 из 2" in text
+    assert "живая камера — 8 из 10" in text and "прочее — 1 из 2" in text and text.count("прочее — 1 из 2") == 1
+    cap = weekly_scanner_text({"scanner": {"photos": 30, "read": 20, "recalc": {"gain:10.0>5.0": 4},
+                                           "by_capture": {"web": {"n": 2, "read": 1}, "x": {"n": 1, "read": 1},
+                                                          "miniapp_live": {"n": 27, "read": 18}}}})
+    assert "прочее — 2 из 3" in cap and cap.count("прочее") == 1 and "усиление 10 → 5 — 4" in cap
     many = weekly_scanner_text({"scanner": {"photos": 25, "read": 20}})
     assert "Мало данных" not in many
+
+
+def test_an_upload_with_a_hostile_capture_field_is_still_analysed(monkeypatch, tmp_path):
+    import os
+    monkeypatch.setenv("CARDIOLENS_QUALITY_PATH", str(tmp_path / "quality.jsonl"))
+    with open(os.path.join(os.path.dirname(__file__), "..", "data", "samples", "sample_ecg.csv"), "rb") as f:
+        r = client.post("/api/analyze", data={"mode": "A", "sampling_rate_hz": "500", "unit": "uv",
+                                              "capture": '{"parts": ' + "9" * 400 + "}"},
+                        files={"files": ("sample_ecg.csv", f, "text/csv")})
+    assert r.status_code == 200

@@ -435,12 +435,13 @@ def digitize_photos(paths: list[str | Path], *, paper_speed_mm_s: float | None =
             return digitize_photo(list(paths), **scale)
         except Exception as e:
             raise ValueError(error_text(e)) from e
-    sigs, errors = [], []
+    sigs, errors, first = [], [], None
     for p in paths:
         try:
             sigs.append(digitize_photo(p, **scale))
         except Exception as e:
             errors.append((Path(p).name, error_text(e)))
+            first = first or e          # D369: the first refusal's scanner codes go to the quality log
     out, parts = _combine(sigs, combine_screen_signals)
     if out is not None and len(paths) > 1:
         _note_used(out, parts, len(paths), unread=[name for name, _ in errors])
@@ -451,8 +452,8 @@ def digitize_photos(paths: list[str | Path], *, paper_speed_mm_s: float | None =
     if len(reasons) == 1:
         ppm = sorted({t.split(_PPM_NOTE)[1].split()[0] for _, t in errors if _PPM_NOTE in t})
         raise ValueError(reasons.pop() + (f"{_PPM_NOTE}{'–'.join(ppm[::max(1, len(ppm) - 1)])} точки на мм."
-                                          if ppm else ""))
-    raise ValueError("; ".join(f"{name}: {t}" for name, t in errors))
+                                          if ppm else "")) from first
+    raise ValueError("; ".join(f"{name}: {t}" for name, t in errors)) from first
 
 
 PHOTOS_USED_NOTE = "photos used: "     # D351: «photos used: K of N»
