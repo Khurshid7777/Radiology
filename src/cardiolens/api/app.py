@@ -457,6 +457,7 @@ async def analyze(
     paper_speed_mm_s: float | None = Form(default=None),   # D179: printed on the strip, given by the user
     gain_mm_mv: float | None = Form(default=None),
     gain_chest_mm_mv: float | None = Form(default=None),   # D355: the chest leads' own gain (the bot's button, SD-154)
+    capture: str | None = Form(default=None),    # D369: how the photo was taken (JSON, allow-listed), for the log
     files: list[UploadFile] = File(default=[]),
     who: str = Depends(site_actor),
 ) -> JSONResponse:
@@ -493,11 +494,12 @@ async def analyze(
         )
     except ValueError as exc:
         if files:
-            quality.append(_quality_path(), quality.refusal_row(str(exc), client))
+            quality.append(_quality_path(), quality.refusal_row(str(exc), client, quality.journal_of(exc),
+                                                                quality.capture_fields(capture)))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if files:
-        quality.append(_quality_path(), quality.quality_row(result, client))
+        quality.append(_quality_path(), quality.quality_row(result, client, quality.capture_fields(capture)))
     payload = result_to_dict(result)
     payload["analysis_id"] = analysis_id
     payload["conclusion_ru"] = format_conclusion(result, "ru")

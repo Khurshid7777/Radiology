@@ -261,10 +261,18 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
     # the CardioLens readers below do not know mixed gain.
     hints = ScanHints(paper_speed_mm_s=paper_speed_mm_s, gain_mm_mv=gain_mm_mv, gain_chest_mm_mv=gain_chest_mm_mv)
     result, overlay = scan_keeping_overlay(scan, [str(p) for p in path] if in_parts else path, hints)
-    readers = None if in_parts else (lambda: apply_paper_scale(
-        _guard_orientation(path, digitize_auto_to_signal(path)), paper_speed_mm_s, gain_mm_mv))
+    from cardiolens.feedback.quality import scanner_fields
+
+    journal = scanner_fields(result)        # D369: the scanner's codes go to the quality log whatever reads the photo
+
+    def _readers_read():
+        alt = apply_paper_scale(_guard_orientation(path, digitize_auto_to_signal(path)), paper_speed_mm_s, gain_mm_mv)
+        alt.provenance.scan_journal = dict(journal)
+        return alt
+    readers = None if in_parts else _readers_read
     if result.status != "rejected":
         sig = to_signal_representation(result)
+        sig.provenance.scan_journal = dict(journal)
         sig.provenance.overlay_jpeg = overlay      # what was read, for the doctor's eye (D163)
         attach_device_header(sig, result)
         # A compressed photo read in the scanner's coarse mode (D170) stays with the scanner:
@@ -301,8 +309,15 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
     final = [r for r in result.reject_reasons if r in SCANNER_FINAL_REFUSALS]
     if final or readers is None:
         text = "; ".join(scanner_text(f"reject.{r}") for r in (final or result.reject_reasons))
-        raise (ScannerRefusal(text) if final else ValueError(text))
-    return readers()
+        refusal = ScannerRefusal(text) if final else ValueError(text)
+        refusal.scan_journal = dict(journal)
+        raise refusal
+    try:
+        return readers()
+    except ValueError as e:     # the readers' own refusal still carries the scanner's codes (D369)
+        if not hasattr(e, "scan_journal"):
+            e.scan_journal = dict(journal)
+        raise
 
 
 USER_SCALE_NOTE = "scale given by the user"

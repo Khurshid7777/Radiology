@@ -66,6 +66,7 @@ from .logic import (
     split_message,
     task_menu,
     task_ref,
+    weekly_scanner_text,
 )
 from .store import Store
 
@@ -80,6 +81,7 @@ REPORT_ORDER = ("sec", "triage", "news", "dev", "scan", "review", "audit", "coor
 MORNING = REPORT_ORDER
 EVENING_KEYS = ("sec", "triage", "audit", "coord")
 SCHEDULE = tuple((key, hour, 2 * i) for hour, keys in ((9, MORNING), (21, EVENING_KEYS)) for i, key in enumerate(keys))
+SCANNER_WEEK = (0, 9, 20)      # D369: Monday 09:20 Tashkent — the weekly scanner summary, numbers only (no model run)
 # D308 (+review): their planned run is new work every time — the coordinator and news by their job, security and errors
 # because their inputs (the host check, the site's quality summary) change daily and a stale input must be reported.
 ALWAYS_RUN = ("coord", "news", "sec", "triage")
@@ -1160,6 +1162,25 @@ class Agents:
             self.reply_to.pop(r, None)           # a coordinator task is reported in the group
             await self.enqueue(ROLES[r], task, source=f"координатор, задача {n}")
 
+    async def scanner_week(self) -> None:
+        """D369: the week's scanner numbers from the site's summary (the read-only key), told in the scanner's topic and
+        left for the agents as ``scanner_week.json``. Counts only; no model run."""
+        key, url = os.environ.get("AGENTS_SUMMARY_KEY", ""), os.environ.get("AGENTS_SITE_URL", "http://cardiolens:8000")
+        if not key:
+            await self.say(ROLES["scan"], "Недельная сводка сканера: ключ сводки на сервере не задан.")
+            return
+        got = {}
+        async with httpx.AsyncClient(timeout=30) as c:
+            for days in (7, 14):
+                r = await c.get(f"{url}/api/quality/summary", params={"days": days}, headers={"X-API-Key": key})
+                if r.status_code != 200:
+                    await self.say(ROLES["scan"], f"Недельная сводка сканера: сайт ответил {r.status_code}.")
+                    return
+                got[days] = r.json()
+        week = {"scanner": got[7].get("scanner") or {}, "refused": got[7].get("refused") or {}}
+        write_input("scanner_week.json", json.dumps(week, ensure_ascii=False))
+        await self.say(ROLES["scan"], weekly_scanner_text(got[7], got[14]))
+
     # -- schedule ----------------------------------------------------------------------------------------------
     async def scheduler(self) -> None:
         done: set[str] = set()
@@ -1172,8 +1193,13 @@ class Agents:
                     done.add(tag)
                     text = (DAILY_PLAN if h == 9 else EVENING) if key == "coord" else REPORT
                     asyncio.create_task(self.safe(ROLES[key], self.turn(ROLES[key], text, True)))
+            wd, wh, wm = SCANNER_WEEK
+            tag = f"scanweek:{now:%Y-%m-%d}"
+            if now.weekday() == wd and now.hour == wh and now.minute >= wm and tag not in done:
+                done.add(tag)
+                asyncio.create_task(self.safe(ROLES["scan"], self.scanner_week()))
             if len(done) > 200:
-                done = {t for t in done if f":{now:%Y-%m-%d}:" in t}
+                done = {t for t in done if f":{now:%Y-%m-%d}" in t}
             await asyncio.sleep(20)
 
 

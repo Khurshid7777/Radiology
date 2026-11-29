@@ -101,6 +101,9 @@ class Provenance(BaseModel):
     # rectified page, header and footer blanked (SD-050, D136) — as JPEG bytes, for the web
     # page, the bot and the PDF (D163). Never serialised: an image for the eye, not data.
     overlay_jpeg: bytes | None = Field(default=None, exclude=True, repr=False)
+    # D369: the scanner's derived fields for the quality log (codes and numbers through the allow-list of
+    # ``feedback.quality``) — also when the CardioLens readers read the photo after the scanner. Never serialised.
+    scan_journal: dict | None = Field(default=None, exclude=True, repr=False)
 
 
 class SignalRepresentation(BaseModel):

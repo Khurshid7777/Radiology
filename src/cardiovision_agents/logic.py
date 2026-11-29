@@ -395,3 +395,46 @@ def closed_findings(answer: str, known: list[int]) -> list[int]:
 def one_line(text: str, limit: int = 300) -> str:
     """A task text as data inside a prompt: one line, no guillemets to close the quote with."""
     return " ".join((text or "").replace("«", "'").replace("»", "'").split())[:limit]
+
+
+# D369: the weekly scanner summary — numbers only, no LLM.
+WEEK_MIN_PHOTOS = 20
+WEEK_OTHER_BELOW = 3
+CAPTURE_RU = {"miniapp_live": "живая камера", "miniapp_camera": "камера (Mini App)", "miniapp_gallery": "галерея (Mini App)",
+              "telegram_photo": "сжатое фото", "telegram_file": "файл", "web": "сайт", "unknown": "не указано"}
+
+
+def _top(counts: dict, n: int = 3) -> list[tuple[str, int]]:
+    """The n largest; categories under WEEK_OTHER_BELOW go to «прочее»."""
+    big = sorted(((k, v) for k, v in counts.items() if v >= WEEK_OTHER_BELOW), key=lambda kv: (-kv[1], kv[0]))
+    rest = sum(v for v in counts.values() if v < WEEK_OTHER_BELOW) + sum(v for _, v in big[n:])
+    return big[:n] + ([("прочее", rest)] if rest else [])
+
+
+def weekly_scanner_text(week: dict, two_weeks: dict | None = None) -> str:
+    """The owner's short Russian weekly line-up from ``/api/quality/summary`` (``scanner`` section) for 7 days, and
+    for 14 days to compare with the week before."""
+    s = (week or {}).get("scanner") or {}
+    n, read = int(s.get("photos") or 0), int(s.get("read") or 0)
+    lines = [f"Сканер за неделю: снимков {n}, прочитано {read}" + (f" ({100 * read // n} %)" if n else "") + "."]
+    if s.get("readers_after_scanner"):
+        lines.append(f"Из них дочитали запасные читатели ядра после отказа сканера: {s['readers_after_scanner']}.")
+    if two_weeks is not None:
+        p = (two_weeks.get("scanner") or {})
+        pn, pr = int(p.get("photos") or 0) - n, int(p.get("read") or 0) - read
+        if pn > 0:
+            lines.append(f"Неделей раньше: снимков {pn}, прочитано {pr} ({100 * pr // pn} %).")
+    if n < WEEK_MIN_PHOTOS:
+        lines.append(f"Мало данных (меньше {WEEK_MIN_PHOTOS} снимков), выводы не делаем.")
+    reasons = _top(s.get("reasons") or {})
+    if reasons:
+        lines.append("Главные причины отказа: " + ", ".join(f"{k} — {v}" for k, v in reasons) + ".")
+    cap = s.get("by_capture") or {}
+    if cap:
+        lines.append("По способу съёмки: " + "; ".join(
+            f"{CAPTURE_RU.get(k, 'прочее') if v['n'] >= WEEK_OTHER_BELOW else 'прочее'} — {v['read']} из {v['n']}"
+            for k, v in sorted(cap.items(), key=lambda kv: -kv[1]["n"])) + ".")
+    rc = _top(s.get("recalc") or {})
+    if rc:
+        lines.append("Врач исправлял кнопками: " + ", ".join(f"{k} — {v}" for k, v in rc) + ".")
+    return "\n".join(lines)

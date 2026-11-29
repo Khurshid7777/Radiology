@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
 import time
 from pathlib import Path
 
@@ -25,12 +27,102 @@ REFUSAL_KINDS = (("разрешение", "low_resolution"), ("resolution", "low
                  ("не найден", "no_ecg"), ("not an ecg", "no_ecg"), ("формат", "format"))
 
 
+# D369: the scanner's fields in a line pass this allow-list only — known keys, short codes, numbers, short lists.
+# Never a picture, a file name, a scan id, a hash, a chat or user id, header text, a name or a doctor's words.
+_CODE = re.compile(r"^[A-Za-z0-9_+.x-]{1,40}$")
+SCAN_SCHEMA = {"scanner_status": "code", "scanner_reasons": "codes", "scanner_warnings": "codes",
+               "scan_px_per_mm": "num", "speed_source": "code", "gain_source": "code", "layout": "code",
+               "layout_conf": "num", "megapixels": "num", "seconds": "num"}
+CAPTURE_SCHEMA = {"via": "code", "parts": "num", "turned": "bool", "hints": "codes",
+                  "recalc": {"changed": "code", "from": "num", "to": "num"}}
+
+
+def _clean_value(v, kind):
+    if isinstance(kind, dict):
+        return clean_fields(v, kind) or None if isinstance(v, dict) else None
+    if kind == "code":
+        return v if isinstance(v, str) and _CODE.match(v) else None
+    if kind == "codes":
+        if not isinstance(v, (list, tuple)):
+            return None
+        out = [x for x in v if isinstance(x, str) and _CODE.match(x)][:20]
+        return sorted(set(out))
+    if kind == "num":
+        return round(float(v), 2) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    if kind == "bool":
+        return v if isinstance(v, bool) else None
+    return None
+
+
+def clean_fields(d, schema: dict) -> dict:
+    """Only the allowed keys with values of the allowed shape; everything else is dropped (D369)."""
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for k, kind in schema.items():
+        if k in d:
+            v = _clean_value(d[k], kind)
+            if v is not None:
+                out[k] = v
+    return out
+
+
+def _min_scan_fields(result) -> dict:
+    """The core's own minimal reading of a scan result, until the scanner's ``scan_fields`` is there."""
+    cal, lay = getattr(result, "calibration", None), getattr(result, "layout", None)
+    px = getattr(cal, "px_per_mm_x", None)
+    return {"scanner_status": getattr(result, "status", None),
+            "scanner_reasons": list(getattr(result, "reject_reasons", None) or []),
+            "scanner_warnings": list(getattr(result, "warnings", None) or []),
+            "scan_px_per_mm": round(px, 1) if isinstance(px, (int, float)) else None,
+            "speed_source": getattr(cal, "speed_source", None), "gain_source": getattr(cal, "gain_source", None),
+            "layout": getattr(lay, "name", None), "layout_conf": getattr(lay, "confidence", None)}
+
+
+def scanner_fields(result) -> dict:
+    """D369: the scanner's derived fields for the quality line — its ``scan_fields`` when it has one, else the core's
+    minimal reading; always through the core's allow-list. Never raises."""
+    try:
+        try:
+            from ecgscan.contract.journal import scan_fields
+        except ImportError:
+            raw = _min_scan_fields(result)
+        else:
+            raw = scan_fields(result)
+        return clean_fields(raw, SCAN_SCHEMA)
+    except Exception:
+        log.exception("scanner fields not read")
+        return {}
+
+
+def journal_of(exc: BaseException | None) -> dict:
+    """The scanner's fields carried by a refusal (or by the error it was re-raised from)."""
+    for _ in range(8):
+        if exc is None:
+            return {}
+        j = getattr(exc, "scan_journal", None)
+        if isinstance(j, dict):
+            return j
+        exc = exc.__cause__ or exc.__context__
+    return {}
+
+
+def capture_fields(raw: str | None) -> dict:
+    """D369: how the photo was taken (Mini App / bot), a JSON form field, through the allow-list."""
+    if not raw or len(raw) > 2000:
+        return {}
+    try:
+        return clean_fields(json.loads(raw), CAPTURE_SCHEMA)
+    except ValueError:
+        return {}
+
+
 def refusal_kind(message: str) -> str:
     low = (message or "").lower()
     return next((kind for key, kind in REFUSAL_KINDS if key in low), "other")
 
 
-def quality_row(result, client: str | None = None) -> dict:
+def quality_row(result, client: str | None = None, capture: dict | None = None) -> dict:
     """The derived-only line for one finished analysis."""
     from cardiolens.contracts.findings import released_rate
     from cardiolens.pipeline import device_mismatches
@@ -42,7 +134,8 @@ def quality_row(result, client: str | None = None) -> dict:
     warn = next((n[10:] for n in notes if n.startswith("warnings: ")), "")
     codes = sorted(result.findings.codes())
     dev = {k: v for k, v in (prov.device_measurements or {}).items() if isinstance(v, (int, float))}
-    return {
+    journal = clean_fields(getattr(prov, "scan_journal", None), SCAN_SCHEMA)   # D369
+    row = {
         "ts": int(time.time()),
         "client": client or "web",
         "source": sig.source,
@@ -61,10 +154,22 @@ def quality_row(result, client: str | None = None) -> dict:
         "findings": [c for c in codes if c not in GATE_CODES],
         "rate_released": released_rate(result.findings) is not None,     # D189: the rate is shown
     }
+    if journal:
+        row.update(journal)
+        if row["route"] == "scanner" and journal.get("scan_px_per_mm") is not None:
+            row["px_per_mm"] = journal["scan_px_per_mm"]     # the picture's own scale, not the rate / 25
+    if capture:
+        row["capture"] = capture
+    return row
 
 
-def refusal_row(message: str, client: str | None = None) -> dict:
-    return {"ts": int(time.time()), "client": client or "web", "refused": refusal_kind(message)}
+def refusal_row(message: str, client: str | None = None, journal: dict | None = None,
+                capture: dict | None = None) -> dict:
+    row = {"ts": int(time.time()), "client": client or "web", "refused": refusal_kind(message)}
+    row.update(clean_fields(journal, SCAN_SCHEMA))         # D369: the scanner's codes, not its words
+    if capture:
+        row["capture"] = capture
+    return row
 
 
 def append(path: str | Path | None, row: dict) -> None:
@@ -134,4 +239,52 @@ def summarize(rows: list[dict], since_ts: int = 0) -> dict:
     for s in out["device"].values():
         errs = sorted(s.pop("abs_err"))
         s["median_abs_err"] = errs[len(errs) // 2] if errs else None
+    out["scanner"] = scanner_section(rows)
+    return out
+
+
+SCALE_BINS = ((6.0, "<6"), (8.0, "6-8"), (12.0, "8-12"), (float("inf"), ">=12"))   # px per mm of the picture
+
+
+def _count(d: dict, key) -> None:
+    d[key] = d.get(key, 0) + 1
+
+
+def scanner_section(rows: list[dict]) -> dict:
+    """D369: how the scanner did on real pictures — the lines that carry its status (read, refused, or read by the
+    CardioLens readers after it). Counts only."""
+    rows = [r for r in rows if r.get("scanner_status")]
+    out: dict = {"photos": len(rows), "read": 0, "status": {}, "readers_after_scanner": 0, "reasons": {},
+                 "warnings_top": [], "by_capture": {}, "by_scale": {}, "speed_source": {}, "gain_source": {},
+                 "layout": {}, "recalc": {}, "median_seconds": None}
+    warns: dict = {}
+    secs = []
+    for r in rows:
+        read = "refused" not in r
+        out["read"] += read
+        _count(out["status"], r["scanner_status"])
+        out["readers_after_scanner"] += r.get("route") == "readers"
+        for c in r.get("scanner_reasons") or []:
+            _count(out["reasons"], c)
+        for c in r.get("scanner_warnings") or []:
+            _count(warns, c)
+        cap = r.get("capture") or {}
+        b = out["by_capture"].setdefault(cap.get("via") or "unknown", {"n": 0, "read": 0})
+        b["n"] += 1
+        b["read"] += read
+        px = r.get("scan_px_per_mm")
+        if isinstance(px, (int, float)):
+            b = out["by_scale"].setdefault(next(n for hi, n in SCALE_BINS if px < hi), {"n": 0, "read": 0})
+            b["n"] += 1
+            b["read"] += read
+        for k in ("speed_source", "gain_source", "layout"):
+            if r.get(k):
+                _count(out[k], r[k])
+        rc = cap.get("recalc") or {}
+        if rc.get("changed"):
+            _count(out["recalc"], f"{rc['changed']}:{rc.get('from')}>{rc.get('to')}")
+        if isinstance(r.get("seconds"), (int, float)):
+            secs.append(r["seconds"])
+    out["warnings_top"] = sorted(warns.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    out["median_seconds"] = sorted(secs)[len(secs) // 2] if secs else None
     return out
