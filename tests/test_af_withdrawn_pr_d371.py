@@ -61,28 +61,60 @@ def test_the_same_p_withdrawal_names_the_long_pr(sinus, monkeypatch):
     assert any("D371" in a for a in audit)
 
 
-def _d106(monkeypatch, sig):
-    """Force the D106 path: AF named, PVCs found, the RR regular without them."""
-    real = P.detect_findings
+def _d106(monkeypatch, sig, pr=260, second=None):
+    """Force the D106 path: AF named, PVCs found, the RR regular without them; PR measured at ``pr``."""
+    real_find, real_measure = P.detect_findings, P.measure
 
     def with_af(*a, **k):
-        fs = real(*a, **k)
+        fs = real_find(*a, **k)          # as if AF had been named: the PR rule stays silent under it
+        fs.findings = [f for f in fs.findings if f.code not in ("first_degree_av_block", "pr_borderline")]
         fs.findings.append(_af().findings[0])
         return fs
-    calls = []
+
+    def with_pr(*a, **k):
+        return _with_pr(real_measure(*a, **k), pr)
     monkeypatch.setattr(P, "detect_findings", with_af)
+    monkeypatch.setattr(P, "measure", with_pr)
     monkeypatch.setattr(P, "detect_pvc_beats", lambda *a, **k: [3])
     monkeypatch.setattr(P, "_rr_cv_without", lambda *a, **k: 0.01)
-    monkeypatch.setattr(P, "_af_second_path", lambda *a, **k: calls.append(1))
-    res = P.run_pipeline(sig, mode="A")
-    return res, calls
+    monkeypatch.setattr(P, "_af_second_path", second or (lambda *a, **k: None))
+    return P.run_pipeline(sig, mode="A")
 
 
-def test_a_d106_withdrawal_closes_the_second_path(monkeypatch):
+def test_a_d106_withdrawal_names_the_long_pr(monkeypatch):
+    res = _d106(monkeypatch, generate_synthetic_ecg(heart_rate_bpm=70, seed=3))
+    codes = res.findings.codes()
+    assert "atrial_fibrillation" not in codes and "first_degree_av_block" in codes
+    assert any("D106" in a for a in res.audit_log) and any("D371" in a for a in res.audit_log)
+
+
+def test_a_possible_af_from_the_second_path_keeps_the_pr_silent(monkeypatch):
+    """Review D371: the second path stays open after D106 (it was right on PTB-XL) — if it raises a possible AF, no
+    AV block I is named beside it."""
+    def raise_possible(sig, m, findings, audit):
+        findings.findings.append(Finding(code="possible_atrial_fibrillation", group="rhythm", label_ru="x",
+                                         label_uz="x", confidence=0.6))
+    monkeypatch.setattr(P, "_withdraw_af_on_same_p", lambda *a, **k: False)
+    res = _d106(monkeypatch, generate_synthetic_ecg(heart_rate_bpm=70, seed=3), second=raise_possible)
+    codes = res.findings.codes()
+    assert "possible_atrial_fibrillation" in codes and not codes & {"first_degree_av_block", "pr_borderline"}
+
+
+def test_the_scanner_pr_unstable_still_withholds_it(monkeypatch):
     sig = generate_synthetic_ecg(heart_rate_bpm=70, seed=3)
-    res, calls = _d106(monkeypatch, sig)
-    assert "atrial_fibrillation" not in res.findings.codes() and not calls
-    assert any("D106" in a for a in res.audit_log)
-    monkeypatch.setattr(P, "AF_WITHDRAWN_STAYS", False)
-    _, calls = _d106(monkeypatch, sig)
-    assert calls == [1]
+    sig.provenance.notes.append("warnings: PR_UNSTABLE")
+    codes = _d106(monkeypatch, sig).findings.codes()
+    assert "pr_approximate" in codes and "first_degree_av_block" not in codes
+
+
+def test_a_bifascicular_block_gets_the_trifascicular_words(sinus):
+    sig, m = sinus
+    fs = FindingSet(findings=[
+        Finding(code="rbbb", group="interval", label_ru="БПНПГ", label_uz="x", confidence=0.8),
+        Finding(code="left_anterior_fascicular_block", group="interval", confidence=0.8,
+                label_ru="Блокада передней ветви левой ножки (ось -60°) в сочетании с полной БПНПГ — двухпучковая блокада",
+                label_uz="Chap oyoqcha old tarmog'i blokadasi (o'q -60°) to'liq o'ng oyoqcha blokadasi bilan — ikki "
+                         "tutamli blokada")])
+    P._pr_after_af_withdrawn(sig, _with_pr(m, 260), fs, [])
+    lafb = fs.by_code("left_anterior_fascicular_block")
+    assert "трёхпучковая" in lafb.label_ru and "uch tutamli" in lafb.label_uz

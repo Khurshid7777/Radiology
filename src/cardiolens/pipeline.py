@@ -219,7 +219,7 @@ def run_pipeline(
         findings.findings.append(vt_run_finding(runs))
         audit.append(f"[L4] ventricular run(s) (first beat, beats, rate): {runs}")
     pvc_idx = detect_pvc_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz)
-    pvc_withdrew_af = False        # D371: a D106-withdrawn AF is not offered back by the AF model either
+    pvc_withdrew_af = False        # D371: the PR rule runs after the AF second path has had its say
     if pvc_idx and not runs:
         findings.findings.extend(pvc_findings(pvc_idx, len(m.r_peaks_samples)))
         audit.append(f"[L4] 12-lead PVC rule: {len(pvc_idx)} PVC beat(s)")
@@ -233,7 +233,6 @@ def run_pipeline(
             findings.findings = [f for f in findings.findings if f.code != "atrial_fibrillation"]
             audit.append(f"[L4] AF withdrawn: RR CV {cv_left:.3f} without the PVC intervals (D106)")
             _qt_after_af_withdrawn(findings, audit)        # D365
-            _pr_after_af_withdrawn(sig, m, findings, audit, norms)   # D371
             pvc_withdrew_af = True
     # D361: a false AF is withdrawn before the ectopy and sinus-arrhythmia rules, so they name what made the rhythm
     # irregular (and a compensatory pause stays one); again after the AF model's second path below.
@@ -254,9 +253,11 @@ def run_pipeline(
                 if (m.p_onset_ratio or 0) >= SA_SURE_P_ONSET and (m.pr_std_ms or 99) < SA_SURE_PR_STD_MS:
                     findings.findings = [f for f in findings.findings if f.code != "irregular_rhythm"]
                 audit.append("[L4] sinus arrhythmia")
-    if not withdrawn and not (AF_WITHDRAWN_STAYS and pvc_withdrew_af):   # D361 / D371: a withdrawn AF is not offered back
+    if not withdrawn:             # D361: a withdrawn AF is not offered back by the AF model
         _af_second_path(sig, m, findings, audit)
         _withdraw_af_on_same_p(sig, m, findings, audit, same_p)
+    if pvc_withdrew_af:           # D371: a D106-withdrawn AF stays open to the second path (it was right on PTB-XL)
+        _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     _af_wide_note(m, norms, findings, audit)
     # Paced rhythm (TZ §7.1): the spike must be time-locked to the QRS (an artifact
     # spike lands at random), or seen by many leads at once and QRS-locked (D75).
@@ -884,7 +885,6 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
 
 
 AF_WITHDRAWN_PR = True        # D371
-AF_WITHDRAWN_STAYS = True     # D371
 
 
 def _pr_after_af_withdrawn(sig, m, findings: FindingSet, audit: list[str], norms: dict | None = None) -> None:
@@ -898,6 +898,14 @@ def _pr_after_af_withdrawn(sig, m, findings: FindingSet, audit: list[str], norms
         norms = norms_for_patient(sig.patient.age_years, sig.patient.age_days)
     pr_findings(sig, m, norms, findings)
     added = sorted(findings.codes() & set(_PR_CODES))
+    if "first_degree_av_block" in added and "rbbb" in findings.codes():      # D204 wording, as in the regular path
+        for f in findings.findings:
+            if (f.code in ("left_anterior_fascicular_block", "left_posterior_fascicular_block")
+                    and "двухпучковая блокада" in f.label_ru and "трёхпучковая" not in f.label_ru):
+                f.label_ru = f.label_ru.replace("двухпучковая блокада", "двухпучковая блокада и АВ-блокада I степени "
+                                                "(«трёхпучковая» картина — риск полной блокады)", 1)
+                f.label_uz = f.label_uz.replace("ikki tutamli blokada", "ikki tutamli blokada va I darajali AV blokada "
+                                                "(«uch tutamli» ko'rinish)", 1)
     if added:
         audit.append(f"[L4] PR {m.intervals.pr_ms} ms assessed after the AF was withdrawn: {added} (D371)")
 
