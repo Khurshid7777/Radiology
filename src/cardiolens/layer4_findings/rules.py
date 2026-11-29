@@ -273,34 +273,7 @@ def detect_findings(
         ))
 
     iv = m.intervals
-    _, pr_hi = _interval_norms(norms, sig.patient).get("pr", [None, None])
-    # A PR interval needs P waves: organised P (AF gate) or a refined P onset on
-    # most beats; and it is meaningless in atrial fibrillation.
-    p_present = (m.p_wave_ratio is None or m.p_wave_ratio >= 0.5
-                 or (m.p_onset_ratio or 0.0) >= 0.5)
-    in_af = "atrial_fibrillation" in fs.codes()
-    if (iv.pr_ms is not None and pr_hi and iv.pr_ms > pr_hi and p_present
-            and not in_af and m.av_dissociation is not True):
-        # Two levels in adults (D150): a PR within the measurement's own spread above the
-        # norm (200-210 ms; PR vs 12SL SD ~9 ms, D111) is named, not diagnosed — 100 of 161
-        # false AV-block-I calls on the PTB-XL development set sat in 200-220 ms.
-        block_from = _interval_norms(norms, sig.patient).get("pr_block_from") if not is_pediatric else None
-        if block_from is not None and iv.pr_ms <= float(block_from):
-            fs.findings.append(Finding(
-                code="pr_borderline", group="interval",
-                label_ru=f"PR {iv.pr_ms} мс: пограничное удлинение, возможна АВ-блокада I степени "
-                         f"(погрешность измерения ±10 мс)",
-                label_uz=f"PR {iv.pr_ms} ms: chegaraviy uzayish, I darajali AV blokada bo'lishi mumkin "
-                         f"(o'lchash xatoligi ±10 ms)",
-                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi, block_from=block_from), confidence=0.6,
-            ))
-        else:
-            fs.findings.append(Finding(
-                code="first_degree_av_block", group="interval",
-                label_ru=f"АВ-блокада I степени (PR {iv.pr_ms} мс)",
-                label_uz=f"I darajali AV blokada (PR {iv.pr_ms} ms)",
-                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi), confidence=0.85,
-            ))
+    pr_findings(sig, m, norms, fs)
 
     _conduction_findings(m, norms, fs, sig.patient)
     _fascicular_findings(m, norms, fs, sig.patient)
@@ -491,6 +464,40 @@ _SVT_FLUTTER_NOTE_UZ = "; 2:1 bo'lmachalar titrashini istisno qiling"
 
 def _near_150(hr) -> bool:
     return hr is not None and SVT_FLUTTER_BAND_BPM[0] <= hr <= SVT_FLUTTER_BAND_BPM[1]
+
+
+def pr_findings(sig: SignalRepresentation, m: Measurements, norms: dict[str, Any], fs: FindingSet) -> None:
+    """The PR rule (AV block I / borderline PR). Also run again after an AF is withdrawn (D371)."""
+    is_pediatric = norms.get("age_group") == "pediatric"
+    iv = m.intervals
+    _, pr_hi = _interval_norms(norms, sig.patient).get("pr", [None, None])
+    # A PR interval needs P waves: organised P (AF gate) or a refined P onset on
+    # most beats; and it is meaningless in atrial fibrillation.
+    p_present = (m.p_wave_ratio is None or m.p_wave_ratio >= 0.5
+                 or (m.p_onset_ratio or 0.0) >= 0.5)
+    in_af = "atrial_fibrillation" in fs.codes()
+    if (iv.pr_ms is not None and pr_hi and iv.pr_ms > pr_hi and p_present
+            and not in_af and m.av_dissociation is not True):
+        # Two levels in adults (D150): a PR within the measurement's own spread above the
+        # norm (200-210 ms; PR vs 12SL SD ~9 ms, D111) is named, not diagnosed — 100 of 161
+        # false AV-block-I calls on the PTB-XL development set sat in 200-220 ms.
+        block_from = _interval_norms(norms, sig.patient).get("pr_block_from") if not is_pediatric else None
+        if block_from is not None and iv.pr_ms <= float(block_from):
+            fs.findings.append(Finding(
+                code="pr_borderline", group="interval",
+                label_ru=f"PR {iv.pr_ms} мс: пограничное удлинение, возможна АВ-блокада I степени "
+                         f"(погрешность измерения ±10 мс)",
+                label_uz=f"PR {iv.pr_ms} ms: chegaraviy uzayish, I darajali AV blokada bo'lishi mumkin "
+                         f"(o'lchash xatoligi ±10 ms)",
+                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi, block_from=block_from), confidence=0.6,
+            ))
+        else:
+            fs.findings.append(Finding(
+                code="first_degree_av_block", group="interval",
+                label_ru=f"АВ-блокада I степени (PR {iv.pr_ms} мс)",
+                label_uz=f"I darajali AV blokada (PR {iv.pr_ms} ms)",
+                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi), confidence=0.85,
+            ))
 
 
 def _v13_delta(m) -> float | None:

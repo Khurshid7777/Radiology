@@ -67,7 +67,7 @@ from cardiolens.layer3_measure.pacing import (
 )
 from cardiolens.layer4_findings import detect_findings
 from cardiolens.layer4_findings.ml import apply_ml_evidence
-from cardiolens.layer4_findings.rules import paced_primary_elevation
+from cardiolens.layer4_findings.rules import paced_primary_elevation, pr_findings
 from cardiolens.layer5_causal import analyze
 from cardiolens.layer6_interpret import InterpretationInput, default_provider, interpret
 from cardiolens.layer6_interpret.provider import LLMProvider
@@ -219,6 +219,7 @@ def run_pipeline(
         findings.findings.append(vt_run_finding(runs))
         audit.append(f"[L4] ventricular run(s) (first beat, beats, rate): {runs}")
     pvc_idx = detect_pvc_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz)
+    pvc_withdrew_af = False        # D371: a D106-withdrawn AF is not offered back by the AF model either
     if pvc_idx and not runs:
         findings.findings.extend(pvc_findings(pvc_idx, len(m.r_peaks_samples)))
         audit.append(f"[L4] 12-lead PVC rule: {len(pvc_idx)} PVC beat(s)")
@@ -232,6 +233,8 @@ def run_pipeline(
             findings.findings = [f for f in findings.findings if f.code != "atrial_fibrillation"]
             audit.append(f"[L4] AF withdrawn: RR CV {cv_left:.3f} without the PVC intervals (D106)")
             _qt_after_af_withdrawn(findings, audit)        # D365
+            _pr_after_af_withdrawn(sig, m, findings, audit, norms)   # D371
+            pvc_withdrew_af = True
     # D361: a false AF is withdrawn before the ectopy and sinus-arrhythmia rules, so they name what made the rhythm
     # irregular (and a compensatory pause stays one); again after the AF model's second path below.
     same_p: dict = {}             # D361: the conducted-P features, computed once for both calls
@@ -251,7 +254,7 @@ def run_pipeline(
                 if (m.p_onset_ratio or 0) >= SA_SURE_P_ONSET and (m.pr_std_ms or 99) < SA_SURE_PR_STD_MS:
                     findings.findings = [f for f in findings.findings if f.code != "irregular_rhythm"]
                 audit.append("[L4] sinus arrhythmia")
-    if not withdrawn:             # D361: a withdrawn AF is not offered back by the AF model
+    if not withdrawn and not (AF_WITHDRAWN_STAYS and pvc_withdrew_af):   # D361 / D371: a withdrawn AF is not offered back
         _af_second_path(sig, m, findings, audit)
         _withdraw_af_on_same_p(sig, m, findings, audit, same_p)
     _af_wide_note(m, norms, findings, audit)
@@ -876,7 +879,27 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
     audit.append(f"[L4] AF withdrawn: same P before {f['share']:.2f} of QRS, PR IQR {f['pr_iqr_s'] * 1000:.0f} ms, "
                  f"shape II {f['shape_ii']:.2f} V1 {f['shape_v1']:.2f} (D358)")
     _qt_after_af_withdrawn(findings, audit)
+    _pr_after_af_withdrawn(sig, m, findings, audit)        # D371
     return True
+
+
+AF_WITHDRAWN_PR = True        # D371
+AF_WITHDRAWN_STAYS = True     # D371
+
+
+def _pr_after_af_withdrawn(sig, m, findings: FindingSet, audit: list[str], norms: dict | None = None) -> None:
+    """D371: the PR rule stayed silent while AF was named — run it again, as for a regular rhythm, once AF is
+    withdrawn. Not over a wide-complex tachycardia (its rule drops the AV-block-I name, rules.py)."""
+    codes = findings.codes()
+    if (not AF_WITHDRAWN_PR or codes & set(_PR_CODES) or codes & _VT_FAMILY
+            or codes & {"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"}):
+        return
+    if norms is None:
+        norms = norms_for_patient(sig.patient.age_years, sig.patient.age_days)
+    pr_findings(sig, m, norms, findings)
+    added = sorted(findings.codes() & set(_PR_CODES))
+    if added:
+        audit.append(f"[L4] PR {m.intervals.pr_ms} ms assessed after the AF was withdrawn: {added} (D371)")
 
 
 def _qt_after_af_withdrawn(findings: FindingSet, audit: list[str]) -> None:
