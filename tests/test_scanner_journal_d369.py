@@ -118,3 +118,15 @@ def test_an_upload_with_a_hostile_capture_field_is_still_analysed(monkeypatch, t
                                               "capture": '{"parts": ' + "9" * 400 + "}"},
                         files={"files": ("sample_ecg.csv", f, "text/csv")})
     assert r.status_code == 200
+
+
+def test_sd173_codes_auto_and_layout_by_doctor():
+    cap = quality.capture_fields(json.dumps({"via": "miniapp_mixed", "recalc": {"changed": "gain", "from": None, "to": 5}}))
+    assert cap == {"via": "miniapp_mixed", "recalc": {"changed": "gain", "from": "auto", "to": 5.0}}
+    assert quality.capture_fields(json.dumps({"via": "miniapp"})) == {"via": "miniapp"}
+    assert quality.clean_fields({"layout_by_doctor": True, "layout": None}, quality.SCAN_SCHEMA) == {"layout_by_doctor": True}
+    s = quality.scanner_section([{"ts": 1, "scanner_status": "ok", "capture": cap}])
+    assert s["recalc"] == {"gain:auto>5.0": 1}
+    text = weekly_scanner_text({"scanner": {"photos": 30, "read": 30, "recalc": {"gain:auto>5.0": 3, "gain:auto>10.0": 4},
+                                            "by_capture": {"miniapp_mixed": {"n": 30, "read": 30}}}})
+    assert "Mini App: разные способы — 30 из 30" in text and "усиление авто → 5" in text

@@ -32,9 +32,10 @@ REFUSAL_KINDS = (("разрешение", "low_resolution"), ("resolution", "low
 _CODE = re.compile(r"^[A-Za-z0-9_+.x-]{1,40}$")
 SCAN_SCHEMA = {"scanner_status": "code", "scanner_reasons": "codes", "scanner_warnings": "codes",
                "scan_px_per_mm": "num", "speed_source": "code", "gain_source": "code", "layout": "code",
-               "layout_conf": "num", "megapixels": "num", "seconds": "num"}
+               "layout_conf": "num", "layout_by_doctor": "bool", "megapixels": "num", "seconds": "num"}
 # What the client sends is held to closed vocabularies (review D369: a free code could carry a file name or an id).
-CAPTURE_VIA = frozenset({"miniapp_live", "miniapp_camera", "miniapp_gallery", "telegram_photo", "telegram_file", "web"})
+CAPTURE_VIA = frozenset({"miniapp_live", "miniapp_camera", "miniapp_gallery", "miniapp_mixed", "miniapp",
+                         "telegram_photo", "telegram_file", "web"})   # SD-173: mixed parts; the old page (way unknown)
 RECALC_WHAT = frozenset({"speed", "gain", "gain_chest"})
 SCALE_VALUES = frozenset({2.5, 5.0, 10.0, 12.5, 20.0, 25.0, 40.0, 50.0, 100.0})
 _HINT = re.compile(r"^[a-z_]{1,30}$")
@@ -61,6 +62,8 @@ def _clean_value(v, kind):
     if kind == "what":
         return v if isinstance(v, str) and v in RECALC_WHAT else None
     if kind == "scale":
+        if v is None:
+            return "auto"       # SD-173: null = the doctor set it back to auto, or no scale was given before
         n = _num(v)
         return n if n in SCALE_VALUES else None
     if kind == "count":
@@ -90,6 +93,8 @@ def clean_fields(d, schema: dict) -> dict:
         if k in d:
             try:
                 v = _clean_value(d[k], kind)
+                if v == "auto" and kind != "scale":
+                    v = None
             except Exception:       # a log field never breaks an analysis (D190)
                 v = None
             if v is not None:

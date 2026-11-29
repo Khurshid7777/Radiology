@@ -401,6 +401,7 @@ def one_line(text: str, limit: int = 300) -> str:
 WEEK_MIN_PHOTOS = 20
 WEEK_OTHER_BELOW = 3
 CAPTURE_RU = {"miniapp_live": "живая камера", "miniapp_camera": "камера (Mini App)", "miniapp_gallery": "галерея (Mini App)",
+              "miniapp_mixed": "Mini App: разные способы", "miniapp": "Mini App",
               "telegram_photo": "сжатое фото", "telegram_file": "файл", "web": "сайт", "unknown": "не указано"}
 
 
@@ -457,6 +458,8 @@ def _recalc_ru(key: str) -> str:
     a, _, b = change.partition(">")
 
     def n(x: str) -> str:
+        if x == "auto":
+            return "авто"
         try:
             return f"{float(x):g}".replace(".", ",")
         except ValueError:
