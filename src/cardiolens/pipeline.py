@@ -244,7 +244,9 @@ def run_pipeline(
     # Supraventricular premature beats and sinus arrhythmia (D204): only over an organised atrial
     # rhythm — in AF or flutter every beat is "early" or "late" by chance.
     pac_idx: list[int] = []
-    if not runs and not findings.codes() & {"atrial_fibrillation", "atrial_flutter"}:
+    # D374: after an AF withdrawn beside a bigeminy the PAC rule stays as silent as under the AF (on even ids it named
+    # supraventricular ectopy in labelled ventricular bigeminy).
+    if not runs and not big_withdrew and not findings.codes() & {"atrial_fibrillation", "atrial_flutter"}:
         pac_idx = detect_pac_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz, skip=pvc_idx)
         if pac_idx:
             findings.findings.extend(pac_findings(pac_idx, len(m.r_peaks_samples)))
@@ -839,7 +841,7 @@ def _hf_amplitude_uv(sig: SignalRepresentation) -> float:
 AF_PVC_RECHECK = True   # D106: accepted on the held-out check (fold 10 + Georgia g6-g11)
 
 # D374: AF beside a ventricular bigeminy whose cycles are regular (D106 cannot judge it: every RR interval touches a PVC).
-AF_BIGEMINY_WITHDRAW = False   # D374: tuning on even ids
+AF_BIGEMINY_WITHDRAW = True    # D374: thresholds from even ids; acceptance in DECISIONS D374
 AF_BIG_BLOCK_SECOND = True     # D374: a withdrawn AF is not offered back by the AF model's second path
 AF_BIG_CYCLE_CV = 0.08
 AF_BIG_COUPL_CV = 0.08
