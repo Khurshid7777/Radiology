@@ -123,6 +123,7 @@ class FrameQC:
     grid_zones: int | None = None               # SD-143: zones in which a grid is seen
     sideways: bool | None = None     # SD-138: the sheet stands on end in the frame (by its corners); None: no sheet found
     scale_spread: float | None = None   # SD-156: the 5-mm period's spread over the sheet's thirds (shot at an angle)
+    sharpness_norm: float | None = None  # SD-183: sharpness x (the frame's px/mm / 5.3)^2: blur in mm, whatever the scale
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -559,7 +560,22 @@ def check_frame(rgb: np.ndarray, *, scale_to_capture: float = 1.0, cfg: dict | N
         hints.append("closer")
     if glare > t["max_glare"]:
         hints.append("glare")
-    if sharp < t["min_sharpness"]:
+    # SD-183: the Laplacian variance falls with the square of the frame's scale at the same blur in mm (a part of a strip
+    # shot close has a quarter of a whole sheet's at the same focus): with a sure grid period it is brought to the whole
+    # sheet's scale and judged by ``min_sharpness_norm``; without one the old absolute threshold stands.
+    frame_ppm = None if period is None else period * k / 5.0
+    # a frame scale under norm_min_px_per_mm is a period read in a multiple (x5 seen on a close frame): not a scale at all
+    # Only for a whole sheet in the frame (the scale between norm_min and norm_max): at a close scale image noise bends the
+    # measure both ways (a 0.25 mm blur unseen at noise 8, a readable 0.17 mm blur flagged on a clean frame), SD-183.
+    sure = (frame_ppm is not None and t.get("norm_min_px_per_mm", 2.5) <= frame_ppm <= t.get("norm_max_px_per_mm", 7.5)
+            and (period_strength(prof, period) or 0.0) >= t.get("norm_min_strength", 0.15))
+    sharp_norm = None
+    if sure:
+        light = roi if roi is not None else bright          # sharpness goes with the square of the contrast, a dark frame has less
+        dark_fix = max(1.0, t.get("norm_ref_brightness", 200.0) / max(light, 1.0)) ** 2
+        sharp_norm = sharp * (frame_ppm / t.get("norm_ref_px_per_mm", 5.3)) ** 2 * dark_fix
+    if (sharp_norm < t["min_sharpness_norm"]) if (sharp_norm is not None and "min_sharpness_norm" in t) \
+            else (sharp < t["min_sharpness"]):
         hints.append("steady")
     if tilt is not None and abs(tilt) > t["max_tilt_deg"]:
         hints.append("level")
@@ -587,5 +603,6 @@ def check_frame(rgb: np.ndarray, *, scale_to_capture: float = 1.0, cfg: dict | N
                    grid_slope=None if geo is None else [round(v, 5) for v in geo["slope"]],
                    grid_zones_agree=None if geo is None or geo["agree"] is None else round(geo["agree"], 4),
                    grid_zones=None if geo is None else geo["zones"],
+                   sharpness_norm=None if sharp_norm is None else round(sharp_norm, 1),
                    scale_spread=scale_spread(q, period, corners_w, band=a["band"], detrend=a["detrend"],
                                              smooth=a["smooth"]) if grid else None)

@@ -22,6 +22,12 @@ thresholds:                # PROVISIONAL until real phone frames (M5 data): see 
   min_px_per_mm: 8.0       # on the captured photo (TZ §6.1: mandatory for auto-capture)
   max_glare: 0.01
   min_sharpness: 15.0      # synthetic: sigma 0.25 mm blur 107-110 / 27 (1280 / 1920 px previews), 0.5 mm 8-9 / 2
+  min_sharpness_norm: 80.0 # SD-183: sharpness x (frame px/mm / 5.3)^2, with a sure grid period: reading breaks at 0.25 mm blur (N ~ 49); readable faded sheets 140+
+  norm_ref_px_per_mm: 5.3  # ... the frame scale of a whole sheet in a 1600-px frame
+  norm_min_strength: 0.15  # ... the grid period must be this sure (SD-141), else min_sharpness (absolute) stands
+  norm_ref_brightness: 200.0  # ... and a sheet darker than this has the ratio (squared) put back: contrast, so sharpness, goes with the light
+  norm_max_px_per_mm: 7.5  # ... and at most this: a closer frame (a part of a strip) is judged by min_sharpness, noise bends the normalised measure there
+  norm_min_px_per_mm: 2.5  # ... and the frame scale at least this (a longer sheet than ~640 mm in a 1600-px frame is a period read in a multiple)
   max_tilt_deg: 5.0
   min_brightness: 90.0
   min_sheet: 0.35         # SD-070: share of the frame covered by the sheet (step 9; good frames 0.42-0.74); was 0.5 of the paper-texture share
