@@ -60,6 +60,27 @@ def _channels(img: np.ndarray) -> dict[str, np.ndarray]:
     return {"chroma": chroma, "gray": 255.0 - total.astype(np.float32) / np.float32(3.0)}
 
 
+def mask_coloured_trace(lines: dict[str, np.ndarray]) -> bool:
+    """SD-180: take a coloured trace out of the chroma channel (in place; True when it did). A blue, green or red stroke is
+    far more saturated than the grid (chroma p99.5 87-133 against a p90 of 29) and its JPEG colour bleeds into the pixels
+    beside it, so the grid's comb was lost in it (the trace's own period won, or none). The trace is the pixels that are
+    both far above the page's usual chroma (``TRACE_TAIL`` x its p90) and dark (mean of B, G, R below ``TRACE_DARK``): the
+    grid's lines, the 5-mm ones of a clean scan too (orange: chroma 120), are saturated but light, and the dark desk beside
+    the sheet is not coloured. Those pixels, widened ``TRACE_PAD_PX`` along the line, get the page's median chroma. A page
+    with fewer than ``TRACE_MIN_PIXELS`` of them (a black trace, a plain grid) is not touched at all."""
+    import cv2
+
+    chroma, darkness = lines["chroma"], lines["gray"]               # gray = 255 - mean(B, G, R)
+    level = TRACE_TAIL * max(float(np.percentile(chroma, 90.0)), 1.0)
+    stroke = (chroma > level) & (darkness > 255.0 - TRACE_DARK)
+    n = int(stroke.sum())
+    if n < TRACE_MIN_PIXELS or not TRACE_SHARE_MIN <= n / stroke.size <= TRACE_SHARE_MAX:
+        return False                         # SD-181: a trace is thin; a big dark coloured area (a desk) is not
+    wide = cv2.dilate(stroke.astype(np.uint8), np.ones((1, 2 * TRACE_PAD_PX + 1), np.uint8)) > 0
+    lines["chroma"] = np.where(wide, np.float32(np.median(chroma)), chroma)
+    return True
+
+
 def _spectrum(ch: np.ndarray, axis: int, max_rows: int = 400) -> np.ndarray:
     """Mean |FFT| of the detrended profiles along ``axis`` (phase-free, perspective-tolerant)."""
     a = ch if axis == 1 else ch.T
@@ -235,15 +256,32 @@ MONO_CHROMA = 8.0
 # synthetic page: 36.9 / 39.2 px/mm for a true 10); a real neutral grid gives equal pitches on both axes (12.0 / 12.0).
 MONO_AGREE = 0.03
 SQUARE_TOL = 0.15             # x and y pitch may differ this much (perspective, non-square pixels)
+TRACE_TAIL = 1.8              # SD-180: a stroke's chroma is above this many times the page's p90 ...
+TRACE_DARK = 150.0            # ... and its mean of B, G, R below this (a grid line, however saturated, is lighter) ...
+TRACE_MIN_PIXELS = 200        # ... at least this many such pixels on the sampled lines: a coloured trace is on the page ...
+TRACE_PAD_PX = 3              # ... and they are widened this much along the line (JPEG colour bleed) and taken out
+TRACE_SHARE_MIN = 0.005       # SD-181: and they are this share of the sampled lines at least (synthetic traces: 0.9-1.8 %) ...
+TRACE_SHARE_MAX = 0.025       # ... and this share at most: real photos' dark coloured areas are 5 % (median) and up, SD-180
+
+
+def _mask_enabled() -> bool:
+    from ecgscan.config import load_yaml
+
+    return bool(load_yaml("pipeline").get("geometry", {}).get("mask_coloured_trace", False))
 
 
 def estimate_grid(img: np.ndarray, *, min_px_per_mm: float = 2.5, max_px_per_mm: float = 40.0,
-                  min_score: float = 0.2, gray_overrules_chroma: bool = True) -> GridEstimate:
-    """Grid pitch along x and y; ``None`` where no lattice is found."""
+                  min_score: float = 0.2, gray_overrules_chroma: bool = True,
+                  mask_trace: bool | None = None) -> GridEstimate:
+    """Grid pitch along x and y; ``None`` where no lattice is found. ``mask_trace``: take a coloured trace out of the
+    chroma channel (SD-180/181); None: ``geometry.mask_coloured_trace`` of the settings."""
     best: GridEstimate | None = None
     chroma_est: GridEstimate | None = None
     lines = {ax: _channels(_sampled(img, ax)) for ax in (1, 0)}     # both as [lines, samples]
     mono = "chroma" in lines[1] and float(np.percentile(lines[1]["chroma"], 99)) < MONO_CHROMA
+    if img.ndim == 3 and not mono and (_mask_enabled() if mask_trace is None else mask_trace):    # SD-180: a coloured trace is not the grid
+        for ax in (1, 0):
+            mask_coloured_trace(lines[ax])
     for name in lines[1]:
         res = []
         for axis in (1, 0):

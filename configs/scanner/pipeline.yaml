@@ -30,6 +30,8 @@ coarse:
 
 geometry:
   working_px_per_mm: 10.0        # the photo is resampled to this before rectification (speed; 5 ms/px at 25 mm/s... 2.5 at 50)
+  mask_coloured_trace: false     # SD-180/181: a coloured trace taken out of the chroma channel before the grid search (synthetic blue trace 0 -> 4 of 5 read);
+                                 # OFF until the PM-ECG-ID control of SD-181 passes (SD-180: 24 % of real photos triggered it, 5 refusals -> weak reads, 1 read -> refusal)
   check_line_period: true       # SD-106: a scale the grid lines' own period (1 or 5 mm) contradicts -> the tiled estimate, if the lines agree with it
   max_upscale: 1.45              # 8..10 px/mm photos are brought up to 10: the M2 (legacy) trace reader
                                  # rounds px/mm to an integer (a 9.3 page would be timed 3 % wrong); M3 lifts this
