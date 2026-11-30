@@ -72,6 +72,25 @@ slices:
   grid_black_photo:  {suite_only: true, render: {grid: black}, degrade: *photo}
   grid_dark_red_photo: {suite_only: true, render: {grid: dark_red}, degrade: *photo}
   grid_brown_photo:  {suite_only: true, render: {grid: brown}, degrade: *photo}
+  # SD-178: colour of the grid and of the trace, one thing changed at a time (the same records, the same shot)
+  col_grid_red:      {suite_only: true, render: {grid: red}, degrade: *photo}
+  col_grid_pink:     {suite_only: true, render: {grid: pink}, degrade: *photo}
+  col_grid_orange:   {suite_only: true, render: {grid: orange}, degrade: *photo}
+  col_grid_green:    {suite_only: true, render: {grid: green}, degrade: *photo}
+  col_grid_gray:     {suite_only: true, render: {grid: gray}, degrade: *photo}
+  col_grid_dark_red: {suite_only: true, render: {grid: dark_red}, degrade: *photo}
+  col_grid_brown:    {suite_only: true, render: {grid: brown}, degrade: *photo}
+  col_grid_black:    {suite_only: true, render: {grid: black}, degrade: *photo}
+  col_trace_blue:    {suite_only: true, render: {grid: red, trace_bgr: [150, 50, 20]}, degrade: *photo}
+  col_trace_green:   {suite_only: true, render: {grid: red, trace_bgr: [40, 110, 30]}, degrade: *photo}
+  col_trace_red:     {suite_only: true, render: {grid: red, trace_bgr: [30, 30, 190]}, degrade: *photo}
+  # SD-179: defocus, the same records and shot, only the blur changes (sigma, px at 12 px/mm)
+  blur_08:           {suite_only: true, degrade: *photo}
+  blur_20:           {suite_only: true, degrade: {<<: *photo, blur_px: 2.0}}
+  blur_30:           {suite_only: true, degrade: {<<: *photo, blur_px: 3.0}}
+  blur_45:           {suite_only: true, degrade: {<<: *photo, blur_px: 4.5}}
+  blur_60:           {suite_only: true, degrade: {<<: *photo, blur_px: 6.0}}
+  blur_80:           {suite_only: true, degrade: {<<: *photo, blur_px: 8.0}}
   grid_black_6x2:    {suite_only: true, layout: "6x2", render: {grid: black}, degrade: *photo}
   grid_black_12x1:   {suite_only: true, layout: "12x1", render: {grid: black}, degrade: {jpeg_quality: 95}}
 
@@ -114,6 +133,13 @@ suites:
   dotted:                       # SD-128: dev suite for dotted (halftone) grids
     cases_per_slice: 8
     slices: [dotted_scan, dotted_photo, dotted_6x2, dotted_6x2_photo, dotted_12x1]
+  colors:                       # SD-178: grid and trace colours
+    cases_per_slice: 5
+    slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
+             col_grid_black, col_trace_blue, col_trace_green, col_trace_red]
+  blur:                         # SD-179: defocus
+    cases_per_slice: 5
+    slices: [blur_08, blur_20, blur_30, blur_45, blur_60, blur_80]
   coarse:                       # D170 acceptance: messenger copies at ~3-4 px/mm
     cases_per_slice: 6
     slices: [coarse_3x4_3ppm, coarse_3x4_4ppm, coarse_6x2_3ppm, coarse_6x2_4ppm, coarse_6x2_thermal]

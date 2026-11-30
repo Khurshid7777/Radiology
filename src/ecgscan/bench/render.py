@@ -50,6 +50,7 @@ class RenderSpec:
     grid_style: str = "solid"       # "dotted": a dot on every 1-mm crossing, dashed 5-mm lines (SD-128)
     trace_mm: float = 0.25          # printed stroke width
     trace_gray: int = 25            # 0 = black; thermal fading raises it
+    trace_bgr: tuple[int, int, int] | None = None   # SD-178: a coloured trace (BGR) instead of the grey one
     grid_fade: float = 0.0          # 0..1: grid blends towards paper
     header: bool = True             # printed patient/settings header
     header_settings: bool = True    # "25 mm/s 10 mm/mV" in the header (OCR source, M2)
@@ -194,8 +195,8 @@ def render_page(signals_mv: dict[str, np.ndarray], fs_in: float, layout: LayoutS
     img = np.empty((h, w, 3), dtype=np.uint8)
     img[:] = PAPER_BGR
     _draw_grid(img, ppm, spec.grid, spec.grid_fade, spec.grid_style)
-    ink = (spec.trace_gray,) * 3
-    text_ink = ink if spec.text_gray is None else (spec.text_gray,) * 3
+    ink = tuple(spec.trace_bgr) if spec.trace_bgr else (spec.trace_gray,) * 3
+    text_ink = (spec.trace_gray,) * 3 if spec.text_gray is None else (spec.text_gray,) * 3     # the text stays as before
     thick = max(1, int(round(spec.trace_mm * ppm)))
     label_h = 2.5 * ppm
     gt = PageGT(layout=layout.name, speed_mm_s=speed, gain_mm_mv=gain, px_per_mm=ppm, fs=fs,
