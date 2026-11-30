@@ -28,13 +28,14 @@ def main() -> None:
     import cardiolens.pipeline as P
 
     ap = argparse.ArgumentParser()
+    ap.add_argument("set", nargs="?", default="windows", help="windows | ptb | fresh | fresh2 | af_bench | af_bench2")
     ap.add_argument("k", type=int)
     ap.add_argument("n", type=int)
     ap.add_argument("out", type=Path)
     ap.add_argument("--split", choices=("even", "odd"), default="even")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    out = a.out / f"d375_{a.split}_{a.k}of{a.n}.jsonl"
+    out = a.out / f"d375_{a.set}_{a.split}_{a.k}of{a.n}.jsonl"
     done = {json.loads(line)["id"] for line in out.open()} if out.exists() else set()
     seen: dict = {}
     real_cv, real_cp, real_pvc = P._rr_cv_without, A.conducted_p, P.detect_pvc_beats
@@ -52,10 +53,10 @@ def main() -> None:
         return seen["pvc"]
     P._rr_cv_without, A.conducted_p, P.detect_pvc_beats = cv, cp, pvc
     with out.open("a") as fh:
-        for i, (rid, labels, load) in enumerate(items("windows", 0 if a.split == "even" else 1)):
-            if i % a.n != a.k or rid in done or labels[0] not in ("pvc_other", "sinus", "af"):
+        for i, (rid, labels, load) in enumerate(items(a.set, 0 if a.split == "even" else 1)):
+            if i % a.n != a.k or rid in done or (a.set == "windows" and labels[0] not in ("pvc_other", "sinus", "af")):
                 continue
-            row = {"id": rid, "kind": labels[0]}
+            row = {"id": rid, "kind": labels[0] if a.set == "windows" else a.set, "labels": labels}
             try:
                 seen.clear()
                 res = P.run_pipeline(load(), mode="A")
