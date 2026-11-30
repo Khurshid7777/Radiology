@@ -118,3 +118,57 @@ def test_a_compressed_photo_never_ends_a_live_scan_wait(tmp_path, monkeypatch):
     assert len(warn) == 1 and warn[0].reply_markup is None                     # no button: the /scan one stays alive
     first = server.asked[0][0]
     assert first in [p for p, _ in server.asked[-3:]]                          # ... and is still being asked for
+
+
+# --- SD-176: a refusal to read the photo carries the capture page's button ------------------------------
+
+class RefusingApi(Api):
+    def __init__(self, server, refuse):
+        super().__init__(server)
+        self.refuse = refuse
+
+
+class DownApi(Api):
+    def analyze(self, files, **kw):
+        raise RuntimeError("the server is down")
+
+
+def _ask(api, tmp_path, cfg=None):
+    from ecgscan_bot.access import AccessStore
+
+    return run(cfg or scan_cfg(), api, AccessStore(tmp_path / "a.json"), photo_update(ADMIN, "private", ADMIN, 1),
+               text_update(ADMIN, "private", ADMIN, "54 м", 2), text_update(ADMIN, "private", ADMIN, "-", 3))
+
+
+def test_a_refusal_carries_the_capture_button_with_a_live_ticket(tmp_path, monkeypatch):
+    monkeypatch.delenv(PUBLIC_URL_ENV, raising=False)
+    sent = _ask(RefusingApi(Server(), "Не распознана раскладка отведений."), tmp_path)
+    texts = [m.text for m in of(sent, SendMessage)]
+    assert "Не распознана раскладка отведений." in texts
+    (offer,) = [m for m in of(sent, SendMessage) if m.text == t("bot.retake", "ru")]
+    ((button,),) = offer.reply_markup.inline_keyboard
+    assert button.text == t("bot.retake_btn", "ru")
+    m = re.fullmatch(r"https://site\.example/miniapp/capture\?lang=ru&t=([0-9a-f.]+)", button.web_app.url)
+    assert m and verify_ticket(m.group(1), {"k": "bot"}, max_minutes=10) is not None
+    assert texts.index("Не распознана раскладка отведений.") < texts.index(t("bot.retake", "ru"))      # the reason first
+
+
+def test_no_button_when_the_server_was_down_or_there_is_no_site_or_the_read_went_well(tmp_path, monkeypatch):
+    monkeypatch.delenv(PUBLIC_URL_ENV, raising=False)
+    down = [m.text for m in of(_ask(DownApi(Server()), tmp_path), SendMessage)]
+    assert t("bot.server_error", "ru") in down and t("bot.retake", "ru") not in down
+    nosite = [m.text for m in of(_ask(RefusingApi(Server(), "Не найдена сетка."), tmp_path, scan_cfg(public_url=None)), SendMessage)]
+    assert "Не найдена сетка." in nosite and t("bot.retake", "ru") not in nosite
+    ok = [m.text for m in of(_ask(Api(Server()), tmp_path), SendMessage)]
+    assert t("bot.retake", "ru") not in ok
+
+
+def test_the_retake_texts_exist_in_both_languages_and_the_apps_copy():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    for lang in ("ru", "uz"):
+        for base in ("configs/scanner/i18n", "mobile/ecg_scanner/assets/i18n"):
+            d = json.loads((root / base / f"{lang}.json").read_text(encoding="utf-8"))
+            assert d["bot.retake"].strip() and d["bot.retake_btn"].strip()

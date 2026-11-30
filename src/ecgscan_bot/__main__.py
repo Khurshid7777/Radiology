@@ -225,6 +225,10 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             log.info("analysis %s answered (%d file(s))", aid, len(files))
             await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note,
                               capture=capture)
+            # SD-176: a refusal to read the photo: the capture page with live hints is one tap away (not when the
+            # server was down: there is nothing to retake)
+            if aid is None and body is None and text != t("bot.server_error", lang) and cfg.mode == "analyze":
+                await offer_capture(message, lang, t("bot.retake", lang), own_message=False, button="bot.retake_btn")
         finally:
             busy.cancel()
 
@@ -639,7 +643,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             if not tasks:
                 waiting.pop(message.chat.id, None)
 
-    async def offer_capture(message: Message, lang: str, text: str, own_message: bool = True) -> bool:
+    async def offer_capture(message: Message, lang: str, text: str, own_message: bool = True,
+                            button: str | None = None) -> bool:
         """SD-137/144: ``text`` with the capture page's button (a fresh ticket) and the wait for its photo; False when
         the page is not set up (no https address or no API key) and nothing was sent."""
         made = miniapp_button_url(cfg, lang)
@@ -652,7 +657,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         while len(tasks) >= cfg.miniapp_max_buttons:      # earlier buttons keep working; only the oldest gives way
             tasks.pop(0).cancel()
         sent = await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text=t("bot.scan_btn" if own_message else "bot.recapture_btn", lang),
+            InlineKeyboardButton(text=t(button or ("bot.scan_btn" if own_message else "bot.recapture_btn"), lang),
                                  web_app=WebAppInfo(url=url))]]))
         tasks.append(asyncio.create_task(wait_miniapp(message, sent.message_id, ticket_id, expiry, lang, own_message)))
         return True
