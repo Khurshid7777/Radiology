@@ -804,3 +804,16 @@ def test_the_page_says_what_took_the_photos():
     src = PAGE.read_text(encoding="utf-8")
     assert "'&via=' + encodeURIComponent(via)" in src
     assert "['f_cam', 'camera'], ['f_gal', 'gallery']" in src and "], 'live');" in src
+
+
+def test_the_frame_checks_codes_travel_with_each_photo_to_the_bot(client):
+    """SD-175: what the check said about each photo, as codes, in a header; "-" for none."""
+    head, tid = ticket_headers()
+    bot = {"X-API-Key": "k-bot"}
+    assert client.post("/miniapp/upload?via=camera", content=good_photo(), headers=head).status_code == 200       # a good frame
+    assert client.post("/miniapp/upload?via=gallery", content=small_photo(40), headers=head).status_code == 200   # a dark blank
+    assert client.post("/miniapp/send", headers=head).json() == {"sent": True}
+    got = client.get(f"/scans/miniapp/inbox/{tid}", headers=bot)
+    first, second = got.headers["X-Miniapp-Hints"].split(",")
+    assert first == "-" and second != "-" and all(c.isalpha() or c in "_+" for c in second)
+    assert second.split("+")[0] in {"closer", "glare", "steady", "level", "light", "bright", "shadow", "frame", "grid", "small"}

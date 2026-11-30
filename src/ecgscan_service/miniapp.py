@@ -142,6 +142,7 @@ class _Item:
     turns: list[int]    # the doctor's quarter turn of each part, clockwise (SD-138); applied when the bot takes them
     ready: bool = False
     vias: list[str | None] = field(default_factory=list)   # SD-173: what took each part (live / camera / gallery)
+    hints: list[tuple[str, ...]] = field(default_factory=list)   # SD-175: the frame check's codes on each part
 
 
 class Inbox:
@@ -233,7 +234,7 @@ class Inbox:
                 self._flying_until.pop(tid, None)
 
     def add(self, ticket: Ticket, data: bytes, now: float | None = None, reserved: int | None = None,
-            via: str | None = None) -> int:
+            via: str | None = None, hints: tuple[str, ...] = ()) -> int:
         """Keep one more photo of the ticket's record; its number (0, 1, ...). KeyError: the ticket is spent;
         TooMuch: the record is full; InboxFull: the store is. ``reserved``: what ``reserve`` kept for it, given back."""
         with self._lock:
@@ -257,6 +258,7 @@ class Inbox:
             item.parts.append(data)
             item.turns.append(0)
             item.vias.append(via if via in VIAS else None)
+            item.hints.append(tuple(h for h in hints if re.fullmatch(r"[a-z_]{1,20}", h))[:8])
             item.ready = False
             return len(item.parts) - 1
 
@@ -265,7 +267,7 @@ class Inbox:
         with self._lock:
             item = self._items.get(ticket.id)
             if item is not None:
-                item.parts, item.turns, item.vias = [], [], []
+                item.parts, item.turns, item.vias, item.hints = [], [], [], []
         self.add(ticket, data, now)
 
     def turn(self, ticket: Ticket, part: int, rotate: int, now: float | None = None) -> bool:
@@ -283,7 +285,7 @@ class Inbox:
             item = self._items.get(ticket.id)
             if item is None or not 0 <= part < len(item.parts):
                 return False
-            del item.parts[part], item.turns[part], item.vias[part]
+            del item.parts[part], item.turns[part], item.vias[part], item.hints[part]
             if not item.parts:
                 del self._items[ticket.id]
             return True
@@ -313,8 +315,8 @@ class Inbox:
                 return None
             del self._items[tid]
             self._used[tid] = item.expiry
-            if with_via:                       # SD-173: (bytes, turn, via) for the quality log's capture path
-                return list(zip(item.parts, item.turns, item.vias, strict=True))
+            if with_via:                       # SD-173: (bytes, turn, via, hint codes) for the quality log's capture path
+                return list(zip(item.parts, item.turns, item.vias, item.hints, strict=True))
             return list(zip(item.parts, item.turns, strict=True)) if with_turn else list(item.parts)
 
     def __len__(self) -> int:

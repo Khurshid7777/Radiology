@@ -396,6 +396,10 @@ def miniapp_take(api, ticket_id: str, meta: dict | None = None) -> list[bytes] |
         if meta is not None:
             meta["via"] = [v.strip() for v in (headers.get("X-Miniapp-Via") or "").split(",") if v.strip()]
             meta["turned"] = "1" in (headers.get("X-Miniapp-Turned") or "").split(",")
+            codes: list[str] = []                       # SD-175: the frame check's codes over the parts, in order, once each
+            for part in (headers.get("X-Miniapp-Hints") or "").split(","):
+                codes += [c for c in part.split("+") if c and c != "-" and c not in codes]
+            meta["hints"] = codes
         return split_parts(r.content, headers.get("X-Miniapp-Sizes"))
     return False if r.status_code == 404 else None
 
@@ -768,7 +772,10 @@ def miniapp_capture(meta: dict | None, parts: int) -> dict:
     vias = {MINIAPP_VIA.get(v) for v in (meta or {}).get("via") or []}
     vias.discard(None)
     via = vias.pop() if len(vias) == 1 else "miniapp_mixed" if vias else "miniapp"     # "miniapp": the page did not say
-    return {"via": via, "parts": parts, "turned": bool((meta or {}).get("turned"))}
+    out = {"via": via, "parts": parts, "turned": bool((meta or {}).get("turned"))}
+    if (meta or {}).get("hints"):
+        out["hints"] = list(meta["hints"])
+    return out
 
 
 def recalc_of(before: PaperScale, after: PaperScale) -> dict | None:

@@ -7,6 +7,7 @@ file name, a scan id, a hash, a size in pixels, the recorder's name or its heade
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections import Counter
 from typing import Any
@@ -16,6 +17,8 @@ VIA = ("miniapp", "miniapp_live", "miniapp_camera", "miniapp_gallery", "miniapp_
 RECALC_FIELDS = {"speed": (25.0, 50.0), "gain": (5.0, 10.0, 20.0), "gain_chest": (2.5, 5.0, 10.0)}   # the core's D369 names
 PPM_BUCKETS = ((6.0, "<6"), (8.0, "6-8"), (12.0, "8-12"), (float("inf"), ">=12"))
 MAX_PARTS = 20
+HINT_CODE = re.compile(r"[a-z_]{1,20}")    # SD-175: the frame check's codes (closer, glare, frame, grid...)
+MAX_HINTS = 8
 
 
 def capture_fields(raw: Any) -> dict | None:
@@ -24,7 +27,11 @@ def capture_fields(raw: Any) -> dict | None:
     if not isinstance(raw, dict) or raw.get("via") not in VIA:
         return None
     out: dict = {"via": raw["via"]}
+    given = raw.get("hints") if isinstance(raw.get("hints"), list) else []
+    hints = list(dict.fromkeys(h for h in given if isinstance(h, str) and HINT_CODE.fullmatch(h)))[:MAX_HINTS]
     rec = recalc_fields(raw.get("recalc"))
+    if hints:
+        out["hints"] = hints
     if rec:
         out["recalc"] = rec
     parts = raw.get("parts")

@@ -340,5 +340,22 @@ def test_the_mini_app_headers_tell_the_bot_the_capture_path():
     api = SimpleNamespace(headers={}, http=SimpleNamespace(get=lambda *a, **k: r))
     meta = {}
     assert miniapp_take(api, "t", meta) == [b"a", b"b"]
-    assert meta == {"via": ["live", "camera"], "turned": True}
+    assert meta == {"via": ["live", "camera"], "turned": True, "hints": []}
     assert miniapp_take(api, "t") == [b"a", b"b"]                       # without meta, as before
+
+
+def test_the_frame_check_codes_go_into_the_capture_path():
+    """SD-175: the headers' codes become ``capture.hints`` (once each, in order); none when there are none."""
+    from types import SimpleNamespace
+
+    from ecgscan_bot.logic import miniapp_capture, miniapp_take
+
+    r = SimpleNamespace(status_code=200, content=b"abc",
+                        headers={"X-Miniapp-Sizes": "1,1,1", "X-Miniapp-Via": "live,live,live", "X-Miniapp-Turned": "0,0,0",
+                                 "X-Miniapp-Hints": "closer+grid,-,grid+frame"})
+    api = SimpleNamespace(headers={}, http=SimpleNamespace(get=lambda *a, **k: r))
+    meta = {}
+    miniapp_take(api, "t", meta)
+    assert meta["hints"] == ["closer", "grid", "frame"]
+    assert miniapp_capture(meta, 3) == {"via": "miniapp_live", "parts": 3, "turned": False, "hints": ["closer", "grid", "frame"]}
+    assert "hints" not in miniapp_capture({"via": ["live"], "hints": []}, 1)

@@ -108,3 +108,10 @@ def test_the_scanner_section_of_the_summary():
 def test_scale_buckets():
     assert [ppm_bucket(v) for v in (None, 4.0, 6.0, 7.9, 8.0, 11.99, 12.0, 30.0)] == \
         [None, "<6", "6-8", "6-8", "8-12", "8-12", ">=12", ">=12"]
+
+
+def test_the_frame_check_codes_pass_only_as_codes():
+    f = capture_fields({"via": "miniapp_live", "hints": ["closer", "closer", "frame", "Bad Code", "x" * 30, 5, "a;b"]})
+    assert f == {"via": "miniapp_live", "hints": ["closer", "frame"]}
+    assert len(capture_fields({"via": "web", "hints": [f"c{chr(97 + i)}" for i in range(12)]})["hints"]) == 8
+    assert capture_fields({"via": "web", "hints": "closer"}) == {"via": "web"}
