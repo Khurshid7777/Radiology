@@ -234,6 +234,9 @@ def run_pipeline(
             audit.append(f"[L4] AF withdrawn: RR CV {cv_left:.3f} without the PVC intervals (D106)")
             _qt_after_af_withdrawn(findings, audit)        # D365
             pvc_withdrew_af = True
+    big_cycles = bigeminy_cycles(m.r_peaks_samples, pvc_idx) if pvc_idx and not runs else (0, None, None)
+    big_withdrew = _withdraw_af_on_bigeminy(m, findings, audit, big_cycles)      # D374
+    pvc_withdrew_af = pvc_withdrew_af or big_withdrew
     # D361: a false AF is withdrawn before the ectopy and sinus-arrhythmia rules, so they name what made the rhythm
     # irregular (and a compensatory pause stays one); again after the AF model's second path below.
     same_p: dict = {}             # D361: the conducted-P features, computed once for both calls
@@ -253,9 +256,11 @@ def run_pipeline(
                 if (m.p_onset_ratio or 0) >= SA_SURE_P_ONSET and (m.pr_std_ms or 99) < SA_SURE_PR_STD_MS:
                     findings.findings = [f for f in findings.findings if f.code != "irregular_rhythm"]
                 audit.append("[L4] sinus arrhythmia")
-    if not withdrawn:             # D361: a withdrawn AF is not offered back by the AF model
+    if not withdrawn and not (big_withdrew and AF_BIG_BLOCK_SECOND):   # D361 / D374: not offered back by the AF model
         _af_second_path(sig, m, findings, audit)
         _withdraw_af_on_same_p(sig, m, findings, audit, same_p)
+        if not big_withdrew and _withdraw_af_on_bigeminy(m, findings, audit, big_cycles):   # D374: a possible AF
+            pvc_withdrew_af = True
     if pvc_withdrew_af:           # D371: a D106-withdrawn AF stays open to the second path (it was right on PTB-XL)
         _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     _af_wide_note(m, norms, findings, audit)
@@ -832,6 +837,51 @@ def _hf_amplitude_uv(sig: SignalRepresentation) -> float:
 
 
 AF_PVC_RECHECK = True   # D106: accepted on the held-out check (fold 10 + Georgia g6-g11)
+
+# D374: AF beside a ventricular bigeminy whose cycles are regular (D106 cannot judge it: every RR interval touches a PVC).
+AF_BIGEMINY_WITHDRAW = False   # D374: tuning on even ids
+AF_BIG_BLOCK_SECOND = True     # D374: a withdrawn AF is not offered back by the AF model's second path
+AF_BIG_CYCLE_CV = 0.08
+AF_BIG_COUPL_CV = 0.08
+AF_BIG_MIN_PAIRS = 4
+
+
+def bigeminy_cycles(rpeaks, pvc_idx) -> tuple[int, float | None, float | None]:
+    """D374: over each "normal - PVC - normal" triple, the CV of the N-N cycle through the PVC and of the N-PVC
+    coupling interval: (pairs, cycle CV, coupling CV); CVs are None under ``AF_BIG_MIN_PAIRS`` pairs."""
+    import numpy as np
+
+    r = np.asarray(rpeaks or [], dtype=float)
+    pv = set(pvc_idx or [])
+    cyc, cpl = [], []
+    for i in sorted(pv):
+        if 1 <= i < len(r) - 1 and i - 1 not in pv and i + 1 not in pv:
+            cyc.append(r[i + 1] - r[i - 1])
+            cpl.append(r[i] - r[i - 1])
+    if len(cyc) < AF_BIG_MIN_PAIRS:
+        return len(cyc), None, None
+    def cv(v): return float(np.std(v) / (np.mean(v) + 1e-9))
+    return len(cyc), cv(cyc), cv(cpl)
+
+
+def _withdraw_af_on_bigeminy(m, findings: FindingSet, audit: list[str], cycles) -> bool:
+    """D374: AF / possible AF is withdrawn beside a ventricular bigeminy with a regular cycle and coupling interval,
+    unless atrial activity is seen (D359's guard). True when it withdrew."""
+    codes = findings.codes()
+    if (not AF_BIGEMINY_WITHDRAW or "ventricular_bigeminy" not in codes
+            or not codes & {"atrial_fibrillation", "possible_atrial_fibrillation"}):
+        return False
+    if m.atrial_rate_bpm is not None or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX):
+        return False
+    n, c_cyc, c_cpl = cycles
+    if c_cyc is None or c_cyc > AF_BIG_CYCLE_CV or c_cpl > AF_BIG_COUPL_CV:
+        return False
+    findings.findings = [x for x in findings.findings
+                         if x.code not in ("atrial_fibrillation", "possible_atrial_fibrillation")]
+    audit.append(f"[L4] AF withdrawn beside a ventricular bigeminy: {n} pairs, cycle CV {c_cyc:.3f}, "
+                 f"coupling CV {c_cpl:.3f} (D374)")
+    _qt_after_af_withdrawn(findings, audit)
+    return True
 
 
 # D358 / D359 / D361: thresholds chosen on even ids (D357 tuning); see DECISIONS D361 for the acceptance.
