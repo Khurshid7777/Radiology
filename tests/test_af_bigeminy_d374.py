@@ -61,6 +61,10 @@ def test_the_af_goes_only_beside_a_regular_bigeminy(m, monkeypatch):
     assert not P._withdraw_af_on_bigeminy(mm, fs, [], regular)
     fwave = mm.model_copy(update={"fwave_index": P.AF_SAME_P_FWAVE_MAX})        # f-waves seen: D359's guard
     assert not P._withdraw_af_on_bigeminy(fwave, _fs("atrial_fibrillation", "ventricular_bigeminy"), [], regular)
+    flutter = mm.model_copy(update={"atrial_rate_bpm": 280.0})                  # flutter-range atrial rate: kept
+    assert not P._withdraw_af_on_bigeminy(flutter, _fs("atrial_fibrillation", "ventricular_bigeminy"), [], regular)
+    sinus_p = mm.model_copy(update={"atrial_rate_bpm": 45.0})                   # the halved sinus P rate: no guard
+    assert P._withdraw_af_on_bigeminy(sinus_p, _fs("atrial_fibrillation", "ventricular_bigeminy"), [], regular)
     monkeypatch.setattr(P, "AF_BIGEMINY_WITHDRAW", False)
     assert not P._withdraw_af_on_bigeminy(mm, _fs("atrial_fibrillation", "ventricular_bigeminy"), [], regular)
 

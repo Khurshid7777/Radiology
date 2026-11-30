@@ -80,6 +80,8 @@ def main() -> None:
     ap.add_argument("--split", choices=("even", "odd"), default="even")
     ap.add_argument("--cyc", type=float)
     ap.add_argument("--cpl", type=float)
+    ap.add_argument("--only", type=Path, help="earlier rows dir: run only ids where bigeminy and AF were named")
+    ap.add_argument("--offer", action="store_true", help="the AF second path may offer a withdrawn AF back")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     out = a.out / f"{a.set}_{a.split}_{a.k}of{a.n}.jsonl"
@@ -91,9 +93,15 @@ def main() -> None:
         seen["c"] = real(*x, **kw)
         return seen["c"]
     P.bigeminy_cycles = spy
+    P.AF_BIG_BLOCK_SECOND = not a.offer
+    only = None
+    if a.only:
+        only = {json.loads(line)["id"] for f in a.only.glob(f"{a.set}_{a.split}_*.jsonl") for line in f.open()
+                if "ventricular_bigeminy" in json.loads(line).get("codes_off", [])
+                and AF & set(json.loads(line).get("codes_off", []))}
     with out.open("a") as fh:
         for i, (rid, labels, load) in enumerate(items(a.set, 0 if a.split == "even" else 1)):
-            if i % a.n != a.k or rid in done:
+            if i % a.n != a.k or rid in done or (only is not None and rid not in only):
                 continue
             row = {"id": rid, "labels": labels}
             try:

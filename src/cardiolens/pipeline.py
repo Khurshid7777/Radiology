@@ -844,6 +844,8 @@ AF_BIG_BLOCK_SECOND = True     # D374: a withdrawn AF is not offered back by the
 AF_BIG_CYCLE_CV = 0.08
 AF_BIG_COUPL_CV = 0.08
 AF_BIG_MIN_PAIRS = 4
+AF_BIG_FLUTTER_BPM = 240       # D374: an atrial rate in the flutter range keeps the AF (norms: atrial_flutter_bpm low end);
+                               # a slower one is the sinus P rate a bigeminy halves, not atrial activity against it
 
 
 def bigeminy_cycles(rpeaks, pvc_idx) -> tuple[int, float | None, float | None]:
@@ -866,12 +868,13 @@ def bigeminy_cycles(rpeaks, pvc_idx) -> tuple[int, float | None, float | None]:
 
 def _withdraw_af_on_bigeminy(m, findings: FindingSet, audit: list[str], cycles) -> bool:
     """D374: AF / possible AF is withdrawn beside a ventricular bigeminy with a regular cycle and coupling interval,
-    unless atrial activity is seen (D359's guard). True when it withdrew."""
+    unless f-waves (D359's index) or a flutter-range atrial rate are seen. True when it withdrew."""
     codes = findings.codes()
     if (not AF_BIGEMINY_WITHDRAW or "ventricular_bigeminy" not in codes
             or not codes & {"atrial_fibrillation", "possible_atrial_fibrillation"}):
         return False
-    if m.atrial_rate_bpm is not None or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX):
+    if ((m.atrial_rate_bpm is not None and m.atrial_rate_bpm >= AF_BIG_FLUTTER_BPM)
+            or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX)):
         return False
     n, c_cyc, c_cpl = cycles
     if c_cyc is None or c_cyc > AF_BIG_CYCLE_CV or c_cpl > AF_BIG_COUPL_CV:
