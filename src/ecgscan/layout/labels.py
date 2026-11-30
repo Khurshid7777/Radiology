@@ -108,3 +108,26 @@ def groups_seen(labels: list[Label], *, column_tol_px: float) -> list[tuple[tupl
             continue
         out.append((group, float(np.median(xs))))
     return sorted(out, key=lambda g: g[1])
+
+
+def layout_agreement(labels: list[Label], panels, *, px_per_mm: float, pitch_px: float, x_mm: float = 12.0,
+                     y_share: float = 0.6, min_matched: int = 4) -> dict:
+    """SD-177: do the lead labels printed on the sheet agree with the layout the sheet was read by? A label is matched to
+    the panel at whose start it stands (within ``x_mm`` of its left edge, and ``y_share`` of a row pitch from its baseline)
+    and agrees when it names that panel's lead. ``agreement`` is the share of agreeing among the matched, None when fewer
+    than ``min_matched`` were matched (too little to say). Labels at no panel's start are ignored (a text, a pulse)."""
+    matched = agree = 0
+    wrong: list[str] = []
+    for lb in labels:
+        near = [p for p in panels if -2.0 * px_per_mm <= lb.x - p.x0 <= x_mm * px_per_mm
+                and abs(lb.y - p.baseline) <= y_share * pitch_px]
+        if not near:
+            continue
+        p = min(near, key=lambda q: abs(lb.y - q.baseline) + abs(lb.x - q.x0))
+        matched += 1
+        if p.lead == lb.lead:
+            agree += 1
+        else:
+            wrong.append(f"{lb.lead}!={p.lead}")
+    return {"matched": matched, "agree": agree, "agreement": None if matched < min_matched else round(agree / matched, 3),
+            "disagree": wrong}
