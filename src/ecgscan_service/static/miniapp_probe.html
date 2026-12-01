@@ -23,6 +23,13 @@
   video { width: 100%; max-height: 45vh; background: #000; border-radius: 8px; display: none; }
   textarea { width: 100%; box-sizing: border-box; height: 260px; font: 13px/1.35 ui-monospace, monospace; }
   .note { font-size: 14px; opacity: .8; }
+  /* SD-185: the site's camera window as it is built there (index.html #cam): fixed, the video absolute in a flex box */
+  #sitecam { position: fixed; inset: 0; background: #000; z-index: 50; display: flex; flex-direction: column; }
+  #sitecam[hidden] { display: none; }
+  #site_hint { color: #fff; font-size: 17px; text-align: center; padding: 10px 12px; min-height: 48px; background: #0a172b; }
+  #site_view { position: relative; flex: 1; overflow: hidden; }
+  #site_video, #site_draw { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #site_close { margin: 0; border-radius: 0; background: #1c2e4a; color: #fff; }
 </style>
 </head>
 <body>
@@ -33,6 +40,14 @@
 <button id="b_cam">1. Камера прямо в странице</button>
 <video id="video" playsinline muted></video>
 <button id="b_shot" class="alt" style="display:none">Снять кадр и измерить</button>
+
+<button id="b_site" class="alt">4. Окно камеры «как на сайте»</button>
+<button id="b_site_play" class="alt">5. То же с play() после показа</button>
+<div id="sitecam" hidden>
+  <div id="site_hint">Наведите камеру на лист…</div>
+  <div id="site_view"><video id="site_video" playsinline muted autoplay></video><canvas id="site_draw"></canvas></div>
+  <button id="site_close">Закрыть</button>
+</div>
 
 <label class="btn" for="f_cam">2. Камера телефона (снимок)</label>
 <input id="f_cam" type="file" accept="image/*" capture="environment">
@@ -175,6 +190,54 @@ function fileStep(id, title) {
     ev.target.value = '';
   });
 }
+// SD-185: the site's camera window, with and without play() after it is shown; what the video does and how bright a frame
+// copied from it is (frames exist when it is clearly above 0; what the doctor sees with eyes is added in words).
+let siteStream = null, siteTimer = 0;
+async function siteOpen(withPlay) {
+  say('-- ' + (withPlay ? '5. Окно камеры, play() после показа' : '4. Окно камеры «как на сайте» (play() не вызывается)') + ' --');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('  камера недоступна в этом окне'); return; }
+  try {
+    siteStream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+  } catch (e) { say('  отказ: ' + e.name); return; }
+  const v = $('site_video');
+  v.srcObject = siteStream;                         // as the site: the stream is attached while the window is still hidden
+  $('sitecam').hidden = false;
+  if (withPlay) { try { await v.play(); } catch (e) { say('  play(): ' + e.name); } }
+  const g = $('site_draw').getContext('2d');
+  siteTimer = setInterval(() => {                   // a frame outline, as the site draws it
+    const c = $('site_draw'); c.width = c.clientWidth; c.height = c.clientHeight;
+    g.strokeStyle = '#2a9d4b'; g.lineWidth = 6; g.strokeRect(c.width * 0.1, c.height * 0.1, c.width * 0.8, c.height * 0.8);
+  }, 500);
+  setTimeout(() => siteReport(withPlay), 3000);
+}
+function siteReport(withPlay) {
+  const v = $('site_video');
+  if (!siteStream) return;
+  const t0 = v.currentTime;
+  const c = document.createElement('canvas'); c.width = 64; c.height = 36;
+  let mean = null;
+  try {
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data; let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    mean = Math.round(sum / (d.length / 4));
+  } catch (e) { say('  кадр из видео не читается: ' + e.name); }
+  setTimeout(() => {
+    const t1 = v.currentTime;
+    say(`  видео: ${v.videoWidth}×${v.videoHeight}, paused=${v.paused}, readyState=${v.readyState}, время идёт: ${t1 > t0 ? 'да' : 'НЕТ'}, ` +
+        `яркость кадра, снятого с видео: ${mean === null ? '?' : mean} (около 0 — кадров нет)`);
+    say('  ДОПИШИТЕ словами, что видно на экране сейчас: картинка с камеры или чёрный экран?');
+  }, 1000);
+}
+function siteClose() {
+  clearInterval(siteTimer); siteTimer = 0;
+  if (siteStream) siteStream.getTracks().forEach(t => t.stop());
+  siteStream = null; $('site_video').srcObject = null; $('sitecam').hidden = true;
+}
+$('b_site').addEventListener('click', () => siteOpen(false));
+$('b_site_play').addEventListener('click', () => siteOpen(true));
+$('site_close').addEventListener('click', siteClose);
 $('b_cam').addEventListener('click', camOpen);
 $('b_shot').addEventListener('click', camShot);
 fileStep('f_cam', '2. Камера телефона (открылась камера или галерея? допишите словами)');
