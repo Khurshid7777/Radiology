@@ -47,6 +47,8 @@ miniapp:                           # SD-137: capture on the Telegram Mini App pa
     body_timeout_s: 10             # a frame must arrive within this; then 408
     ready_frames: 2                # green after this many good answers in a row
     still_diff: 6.0                # mean grey difference of two small copies (64 px) above this = the phone moves
+    black_mean: 3        # SD-187: a frame this dark (0-255) is black
+    black_frames: 4      # ... this many in a row: the camera gives no picture
 
 public_url: null                   # base URL for result links in the bot, e.g. https://clinic.example/
 

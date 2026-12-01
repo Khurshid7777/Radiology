@@ -213,12 +213,13 @@ async function uploadAll(files) {
 // SD-156: the live camera. Only counts and the frame's verdict come back; the frame is not kept anywhere.
 function liveSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
 function blobOf(canvas, quality) { return new Promise(r => canvas.toBlob(r, 'image/jpeg', quality)); }
+let plainRetry = false;   // SD-187: the black-frame guard reopens the stream once without a size request
 async function openLive() {
   if (live || busy || closed) return;
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: plainRetry ? { facingMode: { ideal: 'environment' } } :
+      { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
   } catch (e) { status(text('miniapp.live_denied')); show('b_live', false); return; }
   const v = $('video');
   v.srcObject = stream;
@@ -234,7 +235,7 @@ async function openLive() {
       if (pc && pc.imageWidth && pc.imageWidth.max) long = Math.max(long, pc.imageWidth.max);
     } catch (e) { capture = null; }
   }
-  live = { stream, capture, scale: long / Math.max(v.videoWidth, v.videoHeight), timer: 0, sending: false, good: 0,
+  live = { stream, capture, scale: long / Math.max(v.videoWidth, v.videoHeight), timer: 0, sending: false, good: 0, dark: 0,
            thumb: null, frame: document.createElement('canvas') };
   $('live_msg').textContent = text('miniapp.live_wait');
   show('livebox', true); render();
@@ -253,6 +254,18 @@ function tick() {
   if (!live) return;
   live.timer = setTimeout(tick, LIVE.interval_ms || 1000);
   if (!live.sending && !busy) sendFrame();
+}
+function isBlack(c) {
+  const t = document.createElement('canvas'); t.width = 32; t.height = 18;
+  const g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0, t.width, t.height);
+  const d = g.getImageData(0, 0, t.width, t.height).data; let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  return sum / (d.length / 4) < (LIVE.black_mean || 3);
+}
+function blackScreen() {
+  closeLive();
+  if (!plainRetry) { plainRetry = true; openLive(); return; }         // once: a plain request, play() as always
+  show('b_live', false); status(text('miniapp.live_black'));          // then the phone's own camera button stays
 }
 function moving(c) {
   // The phone moves when two small grey copies of the frame differ much (a blurred shot would be refused).
@@ -281,6 +294,11 @@ async function sendFrame() {
   const k = Math.min(1, (LIVE.frame_width || 1600) / Math.max(v.videoWidth, v.videoHeight));
   c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  if (isBlack(c)) {                                                  // SD-187: no picture: nothing goes to the server
+    if (++live.dark >= (LIVE.black_frames || 4)) blackScreen();
+    return;
+  }
+  live.dark = 0;
   const still = !moving(c);
   live.sending = true;
   const blob = await blobOf(c, LIVE.jpeg_quality || 0.75);
