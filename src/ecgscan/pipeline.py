@@ -68,6 +68,7 @@ from ecgscan.validate import (
     rhythm_inconsistent,
 )
 from ecgscan.validate.coherence import coherence_by_lead
+from ecgscan.validate.speed_hr import speed_hr_ratio, speed_suspect
 from ecgscan.vectorize import read_panels
 
 
@@ -902,6 +903,11 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
         if checks and min(checks.values()) >= val.get("rhythm_unrelated", 0.9):
             rt.flags = sorted({*rt.flags, RHYTHM_MISMATCH})
             rt.quality = 0.0
+    if val.get("speed_hr_check") and header is not None and header.device_measurements is not None:
+        ratio = speed_hr_ratio([*leads.values(), *rhythm], fs_out, header.device_measurements.hr_bpm,
+                               min_beats=int(val.get("speed_hr_min_beats", 5)))
+        if speed_suspect(ratio, tuple(tuple(b) for b in val.get("speed_hr_bands", ((0.45, 0.55), (1.8, 2.2))))):
+            warnings.append("SPEED_HR_MISMATCH")
     if any("TRACE_GAPS" in r.trace.flags for r in readings):
         warnings.append("TRACE_GAPS")
     if any("LEAD_OVERLAP" in r.trace.flags for r in readings):
