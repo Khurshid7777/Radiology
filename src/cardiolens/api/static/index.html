@@ -896,7 +896,7 @@ async function camOpen() {
   }
   try {
     cam.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });   // D380: as /miniapp/capture
   } catch (e) { alert('Нет доступа к камере: ' + e.message); return; }
   const track = cam.stream.getVideoTracks()[0];
   $('camvideo').srcObject = cam.stream;
@@ -905,11 +905,14 @@ async function camOpen() {
   if ('ImageCapture' in window) {
     try {
       cam.capture = new ImageCapture(track);
-      const caps = await cam.capture.getPhotoCapabilities();
-      cam.photoW = (caps.imageWidth && caps.imageWidth.max) || 0;
+      const caps = await Promise.race([cam.capture.getPhotoCapabilities(),        // D380: no answer in 3 s -> video frame
+        new Promise(r => setTimeout(() => r(null), CAPS_WAIT_MS))]);
+      if (!caps) cam.capture = null;
+      else cam.photoW = (caps.imageWidth && caps.imageWidth.max) || 0;
     } catch (e) { cam.capture = null; }
   }
   $('cam').classList.add('on'); camCount();
+  await $('camvideo').play().catch(() => {});   // D380: the stream was set while the window was hidden; autoplay may not run
   cam.timer = setInterval(camCheck, 900);
 }
 function camClose() {
@@ -997,6 +1000,7 @@ function camDraw(d, fw, fh) {
 }
 // D372: takePhoto hangs on some Android phones — wait at most PHOTO_WAIT_MS, then use the video frame.
 const PHOTO_WAIT_MS = 8000;
+const CAPS_WAIT_MS = 3000;   // D380: getPhotoCapabilities, as on /probe
 function photoWithin(capture, opts) {
   return Promise.race([capture.takePhoto(opts), new Promise(r => setTimeout(() => r(null), PHOTO_WAIT_MS))]);
 }
