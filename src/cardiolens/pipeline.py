@@ -266,6 +266,7 @@ def run_pipeline(
     if pvc_withdrew_af:           # D371: a D106-withdrawn AF stays open to the second path (it was right on PTB-XL)
         _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     _af_wide_note(m, norms, findings, audit)
+    _af_slow_note(m, findings, audit)                     # D383
     # Paced rhythm (TZ §7.1): the spike must be time-locked to the QRS (an artifact
     # spike lands at random), or seen by many leads at once and QRS-locked (D75).
     r_times = [r / sig.sampling_rate_hz for r in (m.r_peaks_samples or [])]
@@ -1008,6 +1009,29 @@ def _af_wide_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
                   Evidence(feature="urgent", value="yes"), Evidence(feature="af_wide_note", value="D364")],
         confidence=0.6))
     audit.append(f"[L4] AF with wide QRS {qrs:.0f} ms at {hr:.0f}/min: urgent, rule out VT (D364)")
+
+
+AF_SLOW_NOTE = True              # D383
+AF_SLOW_NOTE_BPM = 50.0
+_SLOW_NOTE_RU = ("редкий неровный ритм: ФП с медленным ответом желудочков или АВ-блокада II степени — проверьте зубцы P "
+                 "по записи")
+_SLOW_NOTE_UZ = ("siyrak notekis ritm: qorinchalar javobi sekin BF yoki II darajali AV-blokada — yozuvda P tishlarini "
+                 "tekshiring")
+
+
+def _af_slow_note(m, findings: FindingSet, audit: list[str]) -> None:
+    """D383: AF / possible AF below 50/min keeps its code and gains a note — a slow irregular rhythm is AF with a slow
+    ventricular response or a second-degree AV block the AF rules took (D382: half of Chapman 2AVB named AF, 1.6 % of AF)."""
+    hr = m.heart_rate_bpm
+    if not AF_SLOW_NOTE or hr is None or hr >= AF_SLOW_NOTE_BPM:
+        return
+    for f in findings.findings:
+        if f.code in ("atrial_fibrillation", "possible_atrial_fibrillation") and not any(
+                e.feature == "slow_af_note" for e in f.evidence):
+            f.label_ru = f"{f.label_ru}; {_SLOW_NOTE_RU}"
+            f.label_uz = f"{f.label_uz}; {_SLOW_NOTE_UZ}"
+            f.evidence.append(Evidence(feature="slow_af_note", value=f"{hr:.0f}"))
+            audit.append(f"[L4] AF at {hr:.0f}/min: note — slow AF or AV block II, check P (D383)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
