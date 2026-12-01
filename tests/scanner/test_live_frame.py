@@ -386,3 +386,11 @@ def test_the_black_frame_guard_is_configured_and_wired_in_the_page():
     assert "plainRetry" in page and "miniapp.live_black" in page
     from ecgscan_service.router import _LIVE_PAGE
     assert "black_mean" in _LIVE_PAGE and "black_frames" in _LIVE_PAGE
+
+
+def test_a_black_or_denied_camera_keeps_its_button_hidden_after_render():
+    """SD-190: render() used to bring the live-camera button back after the guard hid it."""
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[2] / "src/ecgscan_service/static/miniapp_capture.html").read_text(encoding="utf-8")
+    assert "!liveBroken && parts.length < MAX" in page
+    assert page.count("liveBroken = true") == 2                     # access denied; no picture after the plain retry

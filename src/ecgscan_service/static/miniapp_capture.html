@@ -148,7 +148,7 @@ function render() {
   });
   const open = !closed && !busy;
   show('pickers', !closed && parts.length < MAX && !live);   // the live camera has its own button
-  show('b_live', !closed && !live && parts.length < MAX && liveSupported());
+  show('b_live', !closed && !live && !liveBroken && parts.length < MAX && liveSupported());
   $('l_cam').textContent = parts.length ? text('miniapp.add_more') : text('miniapp.shoot');
   $('l_gal').textContent = parts.length ? text('miniapp.pick_more') : text('miniapp.pick');
   $('b_send').textContent = text('miniapp.send_n', { n: parts.length });
@@ -214,6 +214,7 @@ async function uploadAll(files, via) {
 // SD-156: the live camera. Only counts and the frame's verdict come back; the frame is not kept anywhere.
 function liveSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
 function blobOf(canvas, quality) { return new Promise(r => canvas.toBlob(r, 'image/jpeg', quality)); }
+let liveBroken = false;   // SD-190: the camera gave no picture (or no access): its button stays hidden for this visit
 let plainRetry = false;   // SD-187: the black-frame guard reopens the stream once without a size request
 async function openLive() {
   if (live || busy || closed) return;
@@ -221,7 +222,7 @@ async function openLive() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: plainRetry ? { facingMode: { ideal: 'environment' } } :
       { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
-  } catch (e) { status(text('miniapp.live_denied')); show('b_live', false); return; }
+  } catch (e) { status(text('miniapp.live_denied')); liveBroken = true; show('b_live', false); return; }
   const v = $('video');
   v.srcObject = stream;
   try { await v.play(); } catch (e) { /* autoplay: shown on the first frame */ }
@@ -266,7 +267,7 @@ function isBlack(c) {
 function blackScreen() {
   closeLive();
   if (!plainRetry) { plainRetry = true; openLive(); return; }         // once: a plain request, play() as always
-  show('b_live', false); status(text('miniapp.live_black'));          // then the phone's own camera button stays
+  liveBroken = true; show('b_live', false); status(text('miniapp.live_black'));          // then the phone's own camera button stays
 }
 function moving(c) {
   // The phone moves when two small grey copies of the frame differ much (a blurred shot would be refused).
