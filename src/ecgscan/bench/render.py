@@ -53,6 +53,8 @@ class RenderSpec:
     grid_fade: float = 0.0          # 0..1: grid blends towards paper
     header: bool = True             # printed patient/settings header
     header_settings: bool = True    # "25 mm/s 10 mm/mV" in the header (OCR source, M2)
+    header_hr: bool = False         # SD-188: the recorder's heart rate printed in the header (set from the source by the bench)
+    hr_bpm: float | None = None     # ... the value (filled by the case maker from the source's heart rate)
     labels: bool = True
     row_pitch_mm: float | None = None   # override the layout's baseline pitch
     column_markers: bool = False    # short ticks at the column boundaries
@@ -209,6 +211,9 @@ def render_page(signals_mv: dict[str, np.ndarray], fs_in: float, layout: LayoutS
             g_txt = f"{gain:g}/{spec.gain_chest_mm_mv:g}" if spec.gain_chest_mm_mv else f"{gain:g}"
             _text(img, f"{speed:g} mm/s   {g_txt} mm/mV   0.05-150 Hz   50 Hz", layout.margin_mm * ppm,
                   y0 + 11 * ppm, 3.0 * ppm, text_ink)
+
+        if spec.header_hr and spec.hr_bpm:
+            _text(img, f"ЧСС: {spec.hr_bpm:.0f} уд/мин   QRS: 90 мс", layout.margin_mm * ppm, y0 + 17 * ppm, 3.0 * ppm, text_ink)
 
     def baseline(r: int) -> float:
         return (header + layout.margin_mm + pitch * (r + 0.5)) * ppm
