@@ -46,7 +46,7 @@ def test_the_warning_is_known_and_translated_and_off_by_default():
     assert "SPEED_HR_MISMATCH" in WARNING_CODES
     for lang in ("ru", "uz"):
         assert strings(lang)["warning.SPEED_HR_MISMATCH"].strip()
-    assert load_yaml("pipeline.yaml")["validate"]["speed_hr_check"] is False
+    assert load_yaml("pipeline.yaml")["validate"]["speed_hr_check"] is True
 
 
 def test_the_stand_rule():

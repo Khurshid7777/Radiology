@@ -183,7 +183,7 @@ validate:
                                  # (an 'ok' page goes to needs_confirmation); null = off
   weak_grid_guard: true          # SD-124: a page read on a weak grid (quality.weak_grid_agree) needs coherent beats on every judgeable lead, else GRID_NOT_FOUND
   weak_grid_min_verdicts: 3      # ... and at least this many leads with a verdict (>= 3 beats)
-  speed_hr_check: false          # SD-188: our heart rate half or double the one printed in the header -> SPEED_HR_MISMATCH (a warning only); off until measured
+  speed_hr_check: true           # SD-188: our heart rate half or double the one printed in the header -> SPEED_HR_MISMATCH (a warning only; stand: 39 of 39 within 0.9-1.1, 0 false)
   speed_hr_bands: [[0.45, 0.55], [1.8, 2.2]]
   speed_hr_min_beats: 5
   ok_min_overall: 0.6            # overall quality below -> needs_confirmation
