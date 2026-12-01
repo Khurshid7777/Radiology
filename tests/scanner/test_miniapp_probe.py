@@ -96,3 +96,12 @@ def test_probe_rebuilds_the_site_camera_window_with_and_without_play():
     for needle in ("paused=", "readyState=", "videoWidth", "getImageData", "яркость кадра"):
         assert needle in body or needle in src[src.index("function siteReport"):src.index("function siteClose")], needle
     assert "3840" in body
+
+
+def test_probe_tries_the_camera_requests_and_reports_the_brightness_of_each():
+    """SD-186: which request gives a black frame on the owner's phone."""
+    src = PAGE.read_text(encoding="utf-8")
+    body = src[src.index("const VARIANTS"):src.index("$('b_var')")]
+    for size in ("1280", "1920", "3840", "4096"):
+        assert size in body, size
+    assert "яркость" in body and "getImageData" in body and "paused=" in body
