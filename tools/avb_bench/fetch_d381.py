@@ -4,7 +4,8 @@ machine's statements, not a doctor's — tuning only, never acceptance. Signals 
     python tools/avb_bench/fetch_d381.py [--out data/mimic-iv-ecg/d381]
 
 Sets: avb2 — second-degree AV block / Mobitz / 2:1 in sinus rhythm (no flutter, AF, pacing), up to 400;
-sb — sinus bradycardia and nothing rhythm- or conduction-related besides, 600; norm — "normal ECG", 600 (seed 381).
+sb — sinus bradycardia and nothing rhythm- or conduction-related besides, 600; norm — "normal ECG", 600 (seed 381);
+af (D382) — atrial fibrillation without flutter or pacing, 600.
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ def main() -> None:
     ap.add_argument("--n-avb", type=int, default=400)
     ap.add_argument("--n-ctl", type=int, default=600)
     a = ap.parse_args()
-    avb, sb, norm = [], [], []
+    avb, sb, norm, af = [], [], [], []
     with (ROOT / "data/mimic-iv-ecg/machine_measurements.csv").open(newline="") as fh:
         r = csv.reader(fh)
         h = next(r)
@@ -48,6 +49,8 @@ def main() -> None:
             item = (row[0], row[1])
             if AVB2.search(t) and not NOT_SINUS.search(t):
                 avb.append(item)
+            elif "atrial fibrillation" in t and not re.search(r"flutter|pac(ed|ing|emaker)|\bpaced\b|a-?v block|av block", t):
+                af.append(item)
             elif "sinus bradycardia" in t and not OTHER_RHYTHM.search(t.replace("sinus bradycardia", "")):
                 sb.append(item)
             elif "normal ecg" in t and "abnormal" not in t and "borderline" not in t and not OTHER_RHYTHM.search(t):
@@ -61,7 +64,8 @@ def main() -> None:
                 seen.add(s)
                 out.append((s, st))
         return out[:n]
-    sets = {"avb2": pick(avb, a.n_avb), "sb": pick(sb, a.n_ctl), "norm": pick(norm, a.n_ctl)}
+    sets = {"avb2": pick(avb, a.n_avb), "sb": pick(sb, a.n_ctl), "norm": pick(norm, a.n_ctl),
+            "af": pick(af, a.n_ctl)}   # D382; drawn after the D381 sets, which stay the same
     recs = [{"id": f"{s}_{st}", "set": k, "path": f"files/p{s[:4]}/p{s}/s{st}/{st}"} for k, v in sets.items() for s, st in v]
 
     def dl(rec: dict) -> None:
@@ -76,7 +80,7 @@ def main() -> None:
     with ThreadPoolExecutor(12) as ex:
         list(ex.map(dl, recs))
     (a.out / "manifest.json").write_text(json.dumps({"source": BASE, "parity": "even subject_id", "records": recs}))
-    print(f"[d381] candidates avb2 {len(avb)} sb {len(sb)} norm {len(norm)}; fetched "
+    print(f"[d381] candidates avb2 {len(avb)} sb {len(sb)} norm {len(norm)} af {len(af)}; fetched "
           + ", ".join(f"{k} {len(v)}" for k, v in sets.items()), file=sys.stderr)
 
 
