@@ -23,6 +23,7 @@
   "warning.SPEED_UNCERTAIN": "Qog‘oz tezligi aniqlanmadi — 25 yoki 50 mm/s ni tasdiqlang.",
   "warning.GAIN_UNCERTAIN": "Kuchaytirish aniqlanmadi — 5, 10 yoki 20 mm/mV ni tasdiqlang.",
   "warning.SPEED_SOURCES_DISAGREE": "Qog‘oz tezligi manbalari bir-biriga zid — tezlikni tasdiqlang.",
+  "warning.SPEED_HR_MISMATCH": "Bizning YUCH apparat chop etganidan ikki marta farq qiladi — qog‘oz tezligi noto‘g‘ri ko‘rsatilgan bo‘lishi mumkin. 25 yoki 50 mm/s ni tekshiring.",
   "warning.GAIN_SOURCES_DISAGREE": "Kuchaytirish manbalari bir-biriga zid — kuchaytirishni tasdiqlang.",
   "warning.NARROW_FILTER": "Lentada yozuv chastotasini toraytiruvchi filtr yoqilgan (sarlavhaga ko‘ra): tishchalar amplitudasi va ST segmenti buzilgan bo‘lishi mumkin.",
   "warning.MIXED_GAIN": "V1–V6 ko‘krak tarmoqlari boshqa masshtabda bosilgan (aralash kuchaytirish) — ularning amplitudalari qayta hisoblandi.",
@@ -259,5 +260,6 @@
   "miniapp.live_parts": "Uzun lentani qismlarga bo‘lib olaman",
   "miniapp.live_moving": "Telefonni qimirlatmay tuting.",
   "miniapp.live_denied": "Sahifadagi kamera mavjud emas. Quyidagi «EKGni suratga olish» tugmasi bilan oling.",
+  "miniapp.live_black": "Sahifadagi kamera qora kadr ko‘rsatmoqda. Quyidagi «EKGni suratga olish» tugmasi bilan oling.",
   "miniapp.live_lead": "Surat tekshiruvdan o‘tadigan bo‘lganda ramka yashil bo‘ladi: yaqinlashing yoki uzoqlashing, telefonni tekis va varaqqa parallel tuting."
 }
