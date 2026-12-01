@@ -75,8 +75,8 @@ _PAGE_TEXTS = ("title", "lead", "tips", "shoot", "pick", "uploading", "checking"
                "turn_title", "turn_lead", "turn_left", "turn_right", "turn_keep", "add_more", "pick_more", "drop_last",
                "send_n", "list_item", "list_ok", "parts_hint", "too_many", "record_full", "bad_size",
                "live_open", "live_close", "live_shoot", "live_wait", "live_ready", "live_parts", "live_moving",
-               "live_denied", "live_lead")
-_LIVE_PAGE = ("frame_width", "jpeg_quality", "interval_ms", "ready_frames", "still_diff")   # SD-156: what the page needs
+               "live_denied", "live_black", "live_lead")
+_LIVE_PAGE = ("frame_width", "jpeg_quality", "interval_ms", "ready_frames", "still_diff", "black_mean", "black_frames")   # SD-156: what the page needs
 
 
 @lru_cache(maxsize=1)

@@ -205,7 +205,7 @@ def test_the_page_offers_the_live_camera_only_where_the_page_may_use_it(client):
 def test_the_live_texts_exist_in_both_languages(lang):
     s = strings(lang)
     for k in ("qc.grid", "qc.skew", "miniapp.live_open", "miniapp.live_close", "miniapp.live_shoot", "miniapp.live_wait",
-              "miniapp.live_parts", "miniapp.live_moving", "miniapp.live_denied", "miniapp.live_lead"):
+              "miniapp.live_parts", "miniapp.live_moving", "miniapp.live_denied", "miniapp.live_black", "miniapp.live_lead"):
         assert s[k].strip(), k
     assert "{ppm}" in s["miniapp.live_ready"]
 
@@ -375,3 +375,14 @@ def test_a_cancelled_check_keeps_its_place_until_its_thread_ends(client, monkeyp
         assert sent3[0]["status"] == 200
 
     asyncio.run(scene())
+
+
+def test_the_black_frame_guard_is_configured_and_wired_in_the_page():
+    """SD-187: black frames never go to the server; one plain retry, then the phone's own camera button stays."""
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[2] / "src/ecgscan_service/static/miniapp_capture.html").read_text(encoding="utf-8")
+    send = page[page.index("async function sendFrame"):]
+    assert send.index("isBlack(c)") < send.index("blobOf(c")                 # checked before the frame is encoded and sent
+    assert "plainRetry" in page and "miniapp.live_black" in page
+    from ecgscan_service.router import _LIVE_PAGE
+    assert "black_mean" in _LIVE_PAGE and "black_frames" in _LIVE_PAGE

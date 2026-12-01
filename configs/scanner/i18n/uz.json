@@ -259,6 +259,7 @@
   "miniapp.live_parts": "Uzun lentani qismlarga bo‘lib olaman",
   "miniapp.live_moving": "Telefonni qimirlatmay tuting.",
   "miniapp.live_denied": "Sahifadagi kamera mavjud emas. Quyidagi «EKGni suratga olish» tugmasi bilan oling.",
+  "miniapp.live_black": "Sahifadagi kamera qora kadr ko‘rsatmoqda. Quyidagi «EKGni suratga olish» tugmasi bilan oling.",
   "miniapp.live_lead": "Surat tekshiruvdan o‘tadigan bo‘lganda ramka yashil bo‘ladi: yaqinlashing yoki uzoqlashing, telefonni tekis va varaqqa parallel tuting.",
   "bot.retake": "Qayta suratga olish mumkin: tugmani bosing. Suratga olish sahifasi telefonni qanday tutishni (yaqinroq, tekisroq, yaltirashsiz) aytadi va suratni siqmasdan yuboradi.",
   "bot.retake_btn": "Maslahatlar bilan qayta suratga olish"
