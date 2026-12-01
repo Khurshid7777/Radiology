@@ -8,6 +8,7 @@ A case directory holds ``image.png|jpg`` (what a digitiser sees), ``truth.npz``
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import json
 from dataclasses import dataclass
@@ -115,6 +116,8 @@ def generate_suite(suite_name: str, out_dir: str | Path, *, cases_per_slice: int
                 break
             if st.get("wander_mv"):
                 src = add_wander(src, float(st["wander_mv"]), rng)
+            if rspec.header_hr and src.meta.get("heart_rate_bpm"):      # SD-188: the printed rate is the source's
+                rspec = dataclasses.replace(rspec, hr_bpm=float(src.meta["heart_rate_bpm"]))
             page, truth = render_page(src.leads_mv, src.fs, layout, rspec, fs=float(cfg["fs_hz"]))
             img, info = degrade(page, dspec, seed=seed, px_per_mm=rspec.px_per_mm)
             cid = f"{name}-{i:03d}"
