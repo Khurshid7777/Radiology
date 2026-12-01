@@ -1,6 +1,6 @@
-"""D367 / D370: current-core codes + D366 P positions (model C, with and without the P-P grid) per record; numbers and codes only.
+"""D367 / D370 / D381: current-core codes + D366 P positions (model C, with and without the P-P grid) per record; numbers and codes only.
 
-    python tools/avb_bench/resid_feats.py avb|af|ptb --model <c.onnx> --out <file.jsonl> [--shard k/n]
+    python tools/avb_bench/resid_feats.py avb|af|ptb|ptbnew|mimic --model <c.onnx> --out <file.jsonl> [--shard k/n]
 """
 import argparse
 import json
@@ -45,7 +45,7 @@ def main():
     from cardiolens.pipeline import run_pipeline
     from cnn import prep_signal
     ap = argparse.ArgumentParser()
-    ap.add_argument("which", choices=["avb", "af", "ptb", "ptbnew"])
+    ap.add_argument("which", choices=["avb", "af", "ptb", "ptbnew", "mimic"])
     ap.add_argument("--model", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--shard", default="0/1")
@@ -62,6 +62,10 @@ def main():
             want = 0 if a.parity == "even" else 1
             recs = [r for r in recs if int("".join(c for c in r["name"] if c.isdigit())) % 2 == want]
         items = [(str(base / r["folder"] / r["name"]), r["name"], r["labels"], r.get("age")) for r in recs]
+    elif a.which == "mimic":       # D381: even subject_id only, machine labels (tuning)
+        base = ROOT / "data/mimic-iv-ecg/d381"
+        recs = json.loads((base / "manifest.json").read_text())["records"]
+        items = [(str(base / r["path"]), r["id"], [r["set"]], None) for r in recs]
     else:
         base = ROOT / ("data/ptbxl_rhythm" if a.which == "ptb" else "data/ptbxl_d370")
         recs = json.loads((base / "manifest.json").read_text())["records"]
@@ -82,7 +86,7 @@ def main():
                 sc = C.FS / fs
                 rp5 = (rp * sc).astype(int)
                 row.update(codes=sorted(res.findings.codes()), alerts=sorted({x.code for x in res.safety.alerts}),
-                           hr=m.heart_rate_bpm, qrs=m.intervals.qrs_ms, pr=m.intervals.pr_ms, rp=rp5.tolist())
+                           hr=m.heart_rate_bpm, qrs=m.intervals.qrs_ms, pr=m.intervals.pr_ms, qt=m.intervals.qt_ms, rp=rp5.tolist())
                 for ln in LEADS:
                     if ln not in s.lead_names:
                         continue
