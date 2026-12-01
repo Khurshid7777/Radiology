@@ -14,7 +14,8 @@ def _cam_open(src: str) -> str:
 def test_the_video_is_played_after_the_window_is_shown():
     body = _cam_open(SITE.read_text(encoding="utf-8"))
     shown = body.index("$('cam').classList.add('on')")
-    played = body.index("await $('camvideo').play().catch(")
+    played = body.index("$('camvideo').play().catch(")
+    assert "await $('camvideo').play()" not in body          # review D380: awaiting it let a close restart the timer
     assert shown < played < body.index("setInterval(camCheck")
 
 

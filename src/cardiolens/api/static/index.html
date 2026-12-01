@@ -912,7 +912,7 @@ async function camOpen() {
     } catch (e) { cam.capture = null; }
   }
   $('cam').classList.add('on'); camCount();
-  await $('camvideo').play().catch(() => {});   // D380: the stream was set while the window was hidden; autoplay may not run
+  $('camvideo').play().catch(() => {});   // D380: the stream was set while the window was hidden; autoplay may not run (not awaited: a close during it must not restart the timer)
   cam.timer = setInterval(camCheck, 900);
 }
 function camClose() {
