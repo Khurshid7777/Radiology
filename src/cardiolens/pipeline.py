@@ -266,7 +266,6 @@ def run_pipeline(
     if pvc_withdrew_af:           # D371: a D106-withdrawn AF stays open to the second path (it was right on PTB-XL)
         _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     _af_wide_note(m, norms, findings, audit)
-    _af_slow_note(m, findings, audit)                     # D383
     # Paced rhythm (TZ §7.1): the spike must be time-locked to the QRS (an artifact
     # spike lands at random), or seen by many leads at once and QRS-locked (D75).
     r_times = [r / sig.sampling_rate_hz for r in (m.r_peaks_samples or [])]
@@ -310,6 +309,7 @@ def run_pipeline(
                 any_el.label_uz += " — stimullangan QRS ga diskordant (EKS da kutiladi)"
         audit.append(f"[L4] paced rhythm: spike_ratio={pacing_ratio} coupling={coupling} "
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
+    _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
@@ -1012,26 +1012,24 @@ def _af_wide_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
 
 
 AF_SLOW_NOTE = True              # D383
-AF_SLOW_NOTE_BPM = 50.0
-_SLOW_NOTE_RU = ("редкий неровный ритм: ФП с медленным ответом желудочков или АВ-блокада II степени — проверьте зубцы P "
-                 "по записи")
-_SLOW_NOTE_UZ = ("siyrak notekis ritm: qorinchalar javobi sekin BF yoki II darajali AV-blokada — yozuvda P tishlarini "
-                 "tekshiring")
 
 
-def _af_slow_note(m, findings: FindingSet, audit: list[str]) -> None:
-    """D383: AF / possible AF below 50/min keeps its code and gains a note — a slow irregular rhythm is AF with a slow
-    ventricular response or a second-degree AV block the AF rules took (D382: half of Chapman 2AVB named AF, 1.6 % of AF)."""
+def _af_slow_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D383: the D305 note ("rule out AV block II-III, check the P waves") on every AF / possible AF below the adult
+    norm's rate (55/min), not only on the AF of the first rule — the second path and "possible AF" took AV blocks too
+    (D382: half of Chapman 2AVB named AF). Same text and threshold as D305, adults only; never twice."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
+
+    bpm = norms.get("rhythm", {}).get("af_slow_av_block_note_bpm")
     hr = m.heart_rate_bpm
-    if not AF_SLOW_NOTE or hr is None or hr >= AF_SLOW_NOTE_BPM:
+    if not AF_SLOW_NOTE or bpm is None or hr is None or hr >= float(bpm):
         return
     for f in findings.findings:
-        if f.code in ("atrial_fibrillation", "possible_atrial_fibrillation") and not any(
-                e.feature == "slow_af_note" for e in f.evidence):
-            f.label_ru = f"{f.label_ru}; {_SLOW_NOTE_RU}"
-            f.label_uz = f"{f.label_uz}; {_SLOW_NOTE_UZ}"
-            f.evidence.append(Evidence(feature="slow_af_note", value=f"{hr:.0f}"))
-            audit.append(f"[L4] AF at {hr:.0f}/min: note — slow AF or AV block II, check P (D383)")
+        if f.code in ("atrial_fibrillation", "possible_atrial_fibrillation") and _AF_SLOW_RU not in f.label_ru:
+            f.label_ru += _AF_SLOW_RU
+            f.label_uz += _AF_SLOW_UZ
+            f.evidence.append(Evidence(feature="slow_af_note", value=f"{hr:.1f}"))
+            audit.append(f"[L4] {f.code} at {hr:.1f}/min: D305 note added (D383)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:

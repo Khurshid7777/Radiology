@@ -3,7 +3,8 @@
     python tools/avb_bench/d383.py rows sph|chapman_odd --out <file.jsonl> [--shard k/n]
     python tools/avb_bench/d383.py score <rows.jsonl> [...]
 
-Rows: labels, codes / alerts with the note off and on, whether the note was added, HR. Numbers and codes only.
+Rows: labels, codes / alerts with D383 off and on, whether the final AF text carries the D305 note (off / on), HR.
+The note is read from the final text, so D305's own notes count too (review of D383). Numbers and codes only.
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ def items(name: str):
 def rows_cmd(a) -> None:
     warnings.filterwarnings("ignore")
     import cardiolens.pipeline as P
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU
 
     k, n = (int(v) for v in a.shard.split("/"))
     a.out.parent.mkdir(parents=True, exist_ok=True)
@@ -54,10 +56,13 @@ def rows_cmd(a) -> None:
                 off = P.run_pipeline(sig, mode="A")
                 P.AF_SLOW_NOTE = True
                 on = P.run_pipeline(sig, mode="A")
+                def noted(res):
+                    return any(_AF_SLOW_RU in f.label_ru for f in res.findings.findings if f.code in AF)
                 row.update(codes_off=sorted(off.findings.codes()), codes_on=sorted(on.findings.codes()),
+                           note_off=noted(off), note_on=noted(on),
                            alerts_off=sorted({x.code for x in off.safety.alerts}),
                            alerts_on=sorted({x.code for x in on.safety.alerts}),
-                           note=any("D383" in x for x in on.audit_log), hr=on.measurements.heart_rate_bpm)
+                           hr=on.measurements.heart_rate_bpm)
             except Exception as ex:  # a record that fails is counted, not fatal
                 row["error"] = f"{type(ex).__name__}: {str(ex)[:80]}"
             fh.write(json.dumps(row) + "\n")
@@ -79,11 +84,10 @@ def score_cmd(files: list[str]) -> None:
         g = [r for r in ok if f(r)]
         if not g:
             continue
-        af_off = sum(bool(AF & set(r["codes_off"])) for r in g)
-        af_on = [r for r in g if AF & set(r["codes_on"])]
-        note = sum(r["note"] for r in af_on)
-        print(f"{name:22s} n={len(g):4d}  AF off {af_off:4d}  AF on {len(af_on):4d}  note {note:3d} "
-              f"({note / max(1, len(af_on)):.3f} of AF-named)  note anywhere {sum(r['note'] for r in g)}")
+        af = [r for r in g if AF & set(r["codes_on"])]
+        n_off, n_on = sum(r["note_off"] for r in af), sum(r["note_on"] for r in af)
+        print(f"{name:22s} n={len(g):4d}  AF-named {len(af):4d}  note D305 only {n_off:3d}  with D383 {n_on:3d} "
+              f"(+{n_on - n_off}, {(n_on - n_off) / max(1, len(af)):.3f} of AF-named; total {n_on / max(1, len(af)):.3f})")
 
 
 def main() -> None:
