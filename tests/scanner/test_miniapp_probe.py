@@ -83,3 +83,16 @@ def test_probe_asks_the_camera_as_the_capture_page_and_waits_no_longer_than_it_s
     assert ask in src and ask in capture
     assert "px/мм" not in src and src.count("toFixed(") == 1 and ".replace('.', ',')" in src
     assert src.count("getPhotoCapabilities()") == 2 and src.count("within(") == 3   # both waits are bounded
+
+
+def test_probe_rebuilds_the_site_camera_window_with_and_without_play():
+    """SD-185: the black screen of the site's camera window is reproduced in the probe, and the report says what the video does."""
+    src = PAGE.read_text(encoding="utf-8")
+    for needle in ('id="b_site"', 'id="b_site_play"', 'id="site_video"', 'id="site_draw"', "position: fixed", "object-fit: contain"):
+        assert needle in src, needle
+    body = src[src.index("async function siteOpen"):src.index("function siteClose")]
+    assert body.count("v.play()") == 1 and "if (withPlay)" in body               # play() only in the second step
+    assert body.index("v.srcObject") < body.index("hidden = false")             # the stream goes in while the window is hidden
+    for needle in ("paused=", "readyState=", "videoWidth", "getImageData", "яркость кадра"):
+        assert needle in body or needle in src[src.index("function siteReport"):src.index("function siteClose")], needle
+    assert "3840" in body
