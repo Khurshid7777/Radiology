@@ -118,6 +118,7 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=250)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--target", choices=("trace", "grid"), default="trace", help="SD-194: grid = grid-line logits, exported as grid_unet.onnx")
     ap.add_argument("--channels", default="16,32,64,128", help="U-Net widths per level (narrower = faster inference)")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
@@ -150,13 +151,14 @@ def main() -> None:
                 best = m["f1"]
                 torch.save(model.state_dict(), out / "best.pt")
     model.load_state_dict(torch.load(out / "best.pt"))
-    sha = export(model, out / "trace_unet.onnx")
-    card = {"model": "trace_unet.onnx", "sha256": sha, "params": n_params, "channels": a.channels, "input": "N×3×H×W BGR/255-0.5, H,W % 8 == 0",
-            "output": "stroke logits N×1×H×W", "train_crops": int(len(xt)), "val_crops": int(len(xv)),
+    name = "grid_unet.onnx" if a.target == "grid" else "trace_unet.onnx"
+    sha = export(model, out / name)
+    card = {"model": name, "sha256": sha, "params": n_params, "channels": a.channels, "input": "N×3×H×W BGR/255-0.5, H,W % 8 == 0",
+            "output": ("grid-line" if a.target == "grid" else "stroke") + " logits N×1×H×W", "train_crops": int(len(xt)), "val_crops": int(len(xv)),
             "iters": a.iters, "batch": a.batch, "lr": a.lr, "best_val": max(history, key=lambda h: h["f1"]),
-            "history": history, "data": "synthetic only (ecgscan.segmentation.dataset, SEED_BASE range)"}
+            "history": history, "data": "synthetic only (ecgscan.segmentation.dataset, " + ("SEED_BASE_GRID" if a.target == "grid" else "SEED_BASE") + " range)"}
     (out / "model_card.json").write_text(json.dumps(card, indent=1), encoding="utf-8")
-    print("exported", out / "trace_unet.onnx", sha, flush=True)
+    print("exported", out / name, sha, flush=True)
 
 
 if __name__ == "__main__":
