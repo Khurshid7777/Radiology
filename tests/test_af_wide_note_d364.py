@@ -27,7 +27,7 @@ def test_wide_fast_af_gets_the_note_and_keeps_af():
 
 
 def test_no_note_when_narrow_slow_pediatric_or_vt_named():
-    for m, norms, extra in ((_m(130, 110), ADULT, ()), (_m(90, 140), ADULT, ()),
+    for m, norms, extra in ((_m(130, 108), ADULT, ()), (_m(90, 140), ADULT, ()),
                             (_m(130, 140), {"age_group": "pediatric"}, ()),
                             (_m(150, 140), ADULT, ("ventricular_tachycardia",))):
         fs, audit = _af(extra), []

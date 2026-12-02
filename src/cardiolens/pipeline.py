@@ -986,6 +986,8 @@ def _qt_after_af_withdrawn(findings: FindingSet, audit: list[str]) -> None:
 
 
 AF_WIDE_NOTE = True              # D364
+AF_BORDERLINE_NOTE = True        # D389: also at a borderline QRS 110-119 ms (accepted 2.12)
+AF_BORDERLINE_QRS_MS = 110.0     # D389: the adult QRS norm's upper limit (intervals_ms.qrs), not tuned
 _VT_FAMILY = frozenset({"ventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",
                         "ventricular_fibrillation"})
 
@@ -996,19 +998,29 @@ def _af_wide_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
     codes = findings.codes()
     hr, qrs = m.heart_rate_bpm, m.intervals.qrs_ms
     if (not AF_WIDE_NOTE or not codes & {"atrial_fibrillation", "possible_atrial_fibrillation"} or codes & _VT_FAMILY
-            or norms.get("age_group") == "pediatric" or hr is None or qrs is None or hr < 100 or qrs < 120):
+            or norms.get("age_group") == "pediatric" or hr is None or qrs is None or hr < 100
+            or qrs < (AF_BORDERLINE_QRS_MS if AF_BORDERLINE_NOTE else 120)):
         return
+    if qrs >= 120:
+        ru = (f"Нерегулярная тахикардия с широкими QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
+              f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
+        uz = (f"Keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki "
+              f"preeksitatsiya (WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
+              f"qorincha taxikardiyasini istisno qiling")
+        tag = "D364"
+    else:   # D389: borderline QRS 110-119 ms (a slow VT measured 110-112 ms was named AF, D384)
+        ru = (f"Нерегулярная тахикардия с QRS на границе широкого (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с нарушением "
+              f"внутрижелудочковой проводимости либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
+        uz = (f"QRS kengligi chegarada bo'lgan notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): qorincha ichi "
+              f"o'tkazuvchanligi buzilishi bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
+              f"qorincha taxikardiyasini istisno qiling")
+        tag = "D389"
     findings.findings.append(Finding(
-        code="wide_qrs_tachycardia", group="rhythm",
-        label_ru=f"Нерегулярная тахикардия с широкими QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
-                 f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ",
-        label_uz=f"Keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki "
-                 f"preeksitatsiya (WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
-                 f"qorincha taxikardiyasini istisno qiling",
+        code="wide_qrs_tachycardia", group="rhythm", label_ru=ru, label_uz=uz,
         evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:.0f}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
-                  Evidence(feature="urgent", value="yes"), Evidence(feature="af_wide_note", value="D364")],
+                  Evidence(feature="urgent", value="yes"), Evidence(feature="af_wide_note", value=tag)],
         confidence=0.6))
-    audit.append(f"[L4] AF with wide QRS {qrs:.0f} ms at {hr:.0f}/min: urgent, rule out VT (D364)")
+    audit.append(f"[L4] AF with QRS {qrs:.0f} ms at {hr:.0f}/min: urgent, rule out VT ({tag})")
 
 
 AF_SLOW_NOTE = True              # D383
