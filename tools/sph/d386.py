@@ -58,8 +58,8 @@ def rows_cmd(a) -> None:
     seen: dict = {}
     real = P.detect_pvc_beats
 
-    def spy(sig, rp, fs):
-        seen["sig"], seen["rp"], seen["pvc"] = sig, list(rp), real(sig, rp, fs)
+    def spy(sig, rp, fs, *rest):
+        seen["sig"], seen["rp"], seen["pvc"] = sig, list(rp), real(sig, rp, fs, *rest)
         return seen["pvc"]
     P.detect_pvc_beats = spy
     k, n = (int(v) for v in a.shard.split("/"))

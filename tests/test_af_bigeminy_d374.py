@@ -81,7 +81,7 @@ def test_in_the_pipeline_the_af_goes_and_the_second_path_stays_closed(monkeypatc
     called = []
     monkeypatch.setattr(P, "AF_BIGEMINY_WITHDRAW", True)
     monkeypatch.setattr(P, "detect_findings", with_af)
-    monkeypatch.setattr(P, "detect_pvc_beats", lambda sig, r, fs: list(range(1, len(r) - 1, 2)))
+    monkeypatch.setattr(P, "detect_pvc_beats", lambda sig, r, fs, *_: list(range(1, len(r) - 1, 2)))
     monkeypatch.setattr(P, "bigeminy_cycles", lambda r, pv: (6, 0.02, 0.03))
     monkeypatch.setattr(P, "_af_second_path", lambda *a, **k: called.append(1))
     res = P.run_pipeline(sig, mode="A")
