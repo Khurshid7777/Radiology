@@ -39,6 +39,8 @@ geometry:
   shear_min_deg: 0.3             # grid rows and columns tilted apart by more than this: de-shear, not just de-rotate (SD-054)
   tile_aspect: 2.0               # a frame longer than this x its width: if the whole-frame grid is weak, read it in pieces (a strip, SD-059)
   grid_tiles: 3
+  grid_scale_cap: false        # SD-192: a low-confidence scale above (long side / grid_min_sheet_mm) px/mm is read again within that bound; off until measured
+  grid_min_sheet_mm: 150
   reread_tolerance: 0.15         # SD-068: a grid re-read after perspective further than this from the predicted scale is not the grid
 
 calibration:
