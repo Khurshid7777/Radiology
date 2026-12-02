@@ -1,5 +1,5 @@
-"""D387: a premature beat the PVC rule would call PVC is not a PVC when its QRS is as narrow as the dominant beat's
-and alike in shape (12-lead records only)."""
+"""D387 / D388: a premature beat the PVC rule would call PVC is not a PVC when its QRS is as narrow as the dominant beat's
+and alike in shape (12-lead records, and only under a narrow dominant QRS < 120 ms — D388)."""
 
 import numpy as np
 import pytest
@@ -33,28 +33,28 @@ def _record(odd_kind, leads=TWELVE, n=12, rr=0.8):
     return sig, [int(b * FS) for b in times]
 
 
-def test_the_rule_is_off_by_default():
-    assert B.PVC_NARROW_SKIP is False                     # D387 not accepted
+def test_the_rule_is_on_and_needs_a_narrow_dominant_qrs():
+    assert B.PVC_NARROW_SKIP is True and B.PVC_NARROW_QRS_MAX_MS == 120.0
 
 
 def test_a_wide_premature_beat_stays_a_pvc(monkeypatch):
     monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
     sig, rp = _record("wide")
-    assert 6 in B.detect_pvc_beats(sig, rp, FS)
+    assert 6 in B.detect_pvc_beats(sig, rp, FS, 90.0)
 
 
 def test_a_narrow_alike_premature_beat_is_not_a_pvc(monkeypatch):
     sig, rp = _record("narrow")
     monkeypatch.setattr(B, "PVC_NARROW_SKIP", False)
-    assert 6 in B.detect_pvc_beats(sig, rp, FS)           # the old rule calls it PVC (shape +-100 ms differs)
+    assert 6 in B.detect_pvc_beats(sig, rp, FS, 90.0)           # the old rule calls it PVC (shape +-100 ms differs)
     monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
-    assert 6 not in B.detect_pvc_beats(sig, rp, FS)
+    assert 6 not in B.detect_pvc_beats(sig, rp, FS, 90.0)
 
 
 def test_a_two_lead_holter_keeps_the_old_rule(monkeypatch):
     monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
     sig, rp = _record("narrow", leads=["II", "V1"])
-    assert 6 in B.detect_pvc_beats(sig, rp, FS)
+    assert 6 in B.detect_pvc_beats(sig, rp, FS, 90.0)
 
 
 @pytest.mark.parametrize(("width", "expect"), [(0.012, True), (0.03, False)])
@@ -64,3 +64,11 @@ def test_width_measure(width, expect):
     beat = np.exp(-((t - 0.1) / width) ** 2)
     ratio = B._qrs_width(beat, FS) / B._qrs_width(tmpl, FS)
     assert (ratio <= B.PVC_NARROW_WIDTH_MAX) is expect
+
+
+def test_under_a_wide_dominant_qrs_or_without_one_the_old_rule_holds(monkeypatch):
+    """D388: bundle-branch block / IVCD (QRS >= 120 ms) or an unmeasured QRS — a PVC is no wider than the dominant beat."""
+    monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
+    sig, rp = _record("narrow")
+    for qrs in (120.0, 150.0, None):
+        assert 6 in B.detect_pvc_beats(sig, rp, FS, qrs)

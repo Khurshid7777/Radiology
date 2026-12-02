@@ -1,7 +1,7 @@
 """D387 acceptance: each item run with the narrow-PVC skip off and on (one run, nothing tuned).
 
     python tools/sph/d387_accept.py rows SET --out <file.jsonl> [--shard k/n]
-    SET: sph_odd (SPH odd ECG ids with codes 30 / 60), ptb (PTB-XL rhythm bench), vt (tools/vt_bench windows,
+    SET: sph_odd / sph_even (SPH ECG ids with codes 30 / 60), ptb (PTB-XL rhythm bench), ptb388 (D388 fresh PVC), vt (tools/vt_bench windows,
     all bases), big (D373 bigeminy windows, INCART / MIT-BIH / SVDB, all ids)
     python tools/sph/d387_accept.py score <rows.jsonl> [...]
 """
@@ -32,18 +32,19 @@ def _mod(name: str, path: str):
 def items(name: str):
     from cardiolens.layer1_ingestion import load_wfdb
 
-    if name == "sph_odd":
+    if name in ("sph_odd", "sph_even"):
         from d386 import group
         from sph_load import load_sph
         meta = {r["ECG_ID"]: r["AHA_Code"].split(";") for r in csv.DictReader((ROOT / "data/sph/metadata.csv").open())}
         for i in sorted(meta):
-            if {x.split("+")[0] for x in meta[i]} & {"30", "60"} and int(i[1:]) % 2 == 1:
+            if {x.split("+")[0] for x in meta[i]} & {"30", "60"} and int(i[1:]) % 2 == (1 if name == "sph_odd" else 0):
                 f = ROOT / "data/sph/npy" / f"{i}.npy"
                 if f.exists():
                     yield i, {"labels": meta[i], "group": group(meta[i])}, lambda f=f: load_sph(f)
-    elif name == "ptb":
-        for r in json.loads((ROOT / "data/ptbxl_rhythm/manifest.json").read_text())["records"]:
-            yield str(r["ecg_id"]), {"labels": r["labels"]}, lambda p=ROOT / "data/ptbxl_rhythm" / r["filename_hr"]: load_wfdb(str(p))
+    elif name in ("ptb", "ptb388"):
+        d = ROOT / ("data/ptbxl_rhythm" if name == "ptb" else "data/ptbxl_d388")
+        for r in json.loads((d / "manifest.json").read_text())["records"]:
+            yield str(r["ecg_id"]), {"labels": r["labels"]}, lambda p=d / r["filename_hr"]: load_wfdb(str(p))
     elif name in ("vt", "big"):
         mod = _mod("vb_run", "tools/vt_bench/run.py") if name == "vt" else _mod("bb_run", "tools/bigeminy_bench/run.py")
         for db, d in mod.DBS.items():

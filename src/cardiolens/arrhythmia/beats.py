@@ -257,7 +257,8 @@ _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
 # D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
 # supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
-PVC_NARROW_SKIP = False      # D387: not accepted (PTB-XL PVC -2.4 p.p., criterion 3) — off; see DECISIONS
+PVC_NARROW_SKIP = True       # D387 / D388: on only under a narrow dominant QRS (D387 alone failed on PTB-XL PVC)
+PVC_NARROW_QRS_MAX_MS = 120.0   # D388: the record's QRS must be narrower than this (BBB / IVCD: a PVC is no wider)
 PVC_NARROW_WIDTH_MAX = 1.15   # QRS width (10-90 % of the derivative's energy in +-100 ms) / the dominant beat's
 PVC_NARROW_CORR_MIN = 0.70    # QRS correlation in +-50 ms (mean over the leads)
 _PVC_QRS_HALF_S = 0.05
@@ -292,7 +293,7 @@ def _bigeminal_rr(rr: np.ndarray) -> bool:
     return bool(np.mean(big) >= 0.7 and np.mean(alt) >= 0.7)
 
 
-def detect_pvc_beats(sig, rpeaks, fs: float) -> list[int]:
+def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> list[int]:
     """Indices (into ``rpeaks``) of beats meeting the 12-lead PVC rule.
 
     A PVC is premature, followed by a compensatory pause, and shaped unlike
@@ -303,7 +304,8 @@ def detect_pvc_beats(sig, rpeaks, fs: float) -> list[int]:
     if rp.size < 5:
         return []
     leads = [n for n in _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
-    narrow_ok = PVC_NARROW_SKIP and len(sig.lead_names) >= 8     # D387: 12-lead records only (a Holter keeps the rule)
+    narrow_ok = (PVC_NARROW_SKIP and len(sig.lead_names) >= 8          # D387: 12-lead records only (a Holter keeps the rule)
+                 and qrs_ms is not None and qrs_ms < PVC_NARROW_QRS_MAX_MS)   # D388: and a narrow dominant QRS
     half = int(_PVC_HALF_S * fs)
     n_samples = sig.signal.shape[1]
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
