@@ -39,6 +39,13 @@ geometry:
   shear_min_deg: 0.3             # grid rows and columns tilted apart by more than this: de-shear, not just de-rotate (SD-054)
   tile_aspect: 2.0               # a frame longer than this x its width: if the whole-frame grid is weak, read it in pieces (a strip, SD-059)
   grid_tiles: 3
+  grid_net:                      # SD-194: a learned map of the grid lines, only when the pixel channels found no grid; OFF until measured
+    enabled: false
+    model: models/grid_segmenter/grid_unet.onnx
+    sha256: null                 # = models/grid_segmenter/model_card.json
+    target_long_px: 3000         # the photo is resized as if the sheet were ~300 mm wide (the network works at ~10 px/mm)
+    min_px_per_mm: 4.0
+    max_px_per_mm: 30.0
   reread_tolerance: 0.15         # SD-068: a grid re-read after perspective further than this from the predicted scale is not the grid
 
 calibration:
