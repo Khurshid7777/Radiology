@@ -257,7 +257,7 @@ _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
 # D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
 # supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
-PVC_NARROW_SKIP = True
+PVC_NARROW_SKIP = False      # D387: not accepted (PTB-XL PVC -2.4 p.p., criterion 3) — off; see DECISIONS
 PVC_NARROW_WIDTH_MAX = 1.15   # QRS width (10-90 % of the derivative's energy in +-100 ms) / the dominant beat's
 PVC_NARROW_CORR_MIN = 0.70    # QRS correlation in +-50 ms (mean over the leads)
 _PVC_QRS_HALF_S = 0.05

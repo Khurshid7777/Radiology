@@ -33,7 +33,12 @@ def _record(odd_kind, leads=TWELVE, n=12, rr=0.8):
     return sig, [int(b * FS) for b in times]
 
 
-def test_a_wide_premature_beat_stays_a_pvc():
+def test_the_rule_is_off_by_default():
+    assert B.PVC_NARROW_SKIP is False                     # D387 not accepted
+
+
+def test_a_wide_premature_beat_stays_a_pvc(monkeypatch):
+    monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
     sig, rp = _record("wide")
     assert 6 in B.detect_pvc_beats(sig, rp, FS)
 
@@ -46,7 +51,8 @@ def test_a_narrow_alike_premature_beat_is_not_a_pvc(monkeypatch):
     assert 6 not in B.detect_pvc_beats(sig, rp, FS)
 
 
-def test_a_two_lead_holter_keeps_the_old_rule():
+def test_a_two_lead_holter_keeps_the_old_rule(monkeypatch):
+    monkeypatch.setattr(B, "PVC_NARROW_SKIP", True)
     sig, rp = _record("narrow", leads=["II", "V1"])
     assert 6 in B.detect_pvc_beats(sig, rp, FS)
 
