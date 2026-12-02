@@ -78,8 +78,8 @@ def augment(x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> tuple[np.
     return x, y
 
 
-def loss_fn(logits: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    bce = F.binary_cross_entropy_with_logits(logits, y, pos_weight=torch.tensor(4.0))
+def loss_fn(logits: torch.Tensor, y: torch.Tensor, pos_weight: float = 4.0) -> torch.Tensor:
+    bce = F.binary_cross_entropy_with_logits(logits, y, pos_weight=torch.tensor(pos_weight))
     p = torch.sigmoid(logits)
     dice = 1 - (2 * (p * y).sum() + 1) / (p.sum() + y.sum() + 1)
     return bce + dice
@@ -119,6 +119,7 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--target", choices=("trace", "grid"), default="trace", help="SD-194: grid = grid-line logits, exported as grid_unet.onnx")
+    ap.add_argument("--pos-weight", type=float, default=4.0, help="strokes are ~2 %% of a page (4); grid lines are ~35 %% (1)")
     ap.add_argument("--channels", default="16,32,64,128", help="U-Net widths per level (narrower = faster inference)")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
@@ -138,7 +139,7 @@ def main() -> None:
     for it in range(1, a.iters + 1):
         idx = rng.integers(0, len(xt), a.batch)
         xb, yb = augment(xt[idx], yt[idx], rng)
-        loss = loss_fn(model(to_tensor(xb)), torch.from_numpy(yb.astype(np.float32)).unsqueeze(1))
+        loss = loss_fn(model(to_tensor(xb)), torch.from_numpy(yb.astype(np.float32)).unsqueeze(1), a.pos_weight)
         opt.zero_grad()
         loss.backward()
         opt.step()
