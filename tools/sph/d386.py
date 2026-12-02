@@ -48,8 +48,9 @@ def rows_cmd(a) -> None:
     from d376 import features
     from sph_load import load_sph
 
+    import cardiolens.arrhythmia.beats as B
     import cardiolens.pipeline as P
-
+    B.PVC_NARROW_SKIP = not a.narrow_off
     meta = {r["ECG_ID"]: r["AHA_Code"].split(";") for r in csv.DictReader((ROOT / "data/sph/metadata.csv").open())}
     want = 0 if a.parity == "even" else 1
     ids = sorted(i for i, c in meta.items() if {x.split("+")[0] for x in c} & {"30", "60"}
@@ -107,6 +108,7 @@ def main() -> None:
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--shard", default="0/1")
     r.add_argument("--parity", choices=("even", "odd"), default="even")
+    r.add_argument("--narrow-off", action="store_true", help="D387 off (the core before D387)")
     s = sub.add_parser("score")
     s.add_argument("files", nargs="+")
     a = ap.parse_args()

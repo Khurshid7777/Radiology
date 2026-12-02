@@ -255,6 +255,31 @@ _PVC_POST_MIN = 1.10      # compensatory pause: following RR >= 1.10 x median RR
 _PVC_CORR_MAX = 0.90      # shape differs from the dominant beat (mean over leads)
 _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
+# D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
+# supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
+PVC_NARROW_SKIP = True
+PVC_NARROW_WIDTH_MAX = 1.15   # QRS width (10-90 % of the derivative's energy in +-100 ms) / the dominant beat's
+PVC_NARROW_CORR_MIN = 0.70    # QRS correlation in +-50 ms (mean over the leads)
+_PVC_QRS_HALF_S = 0.05
+
+
+def _qrs_width(x: np.ndarray, fs: float) -> float:
+    """Span holding the central 80 % of the derivative's energy (D376's width proxy), in seconds."""
+    d = np.diff(np.asarray(x, dtype=float)) ** 2
+    c = np.cumsum(d) / (d.sum() + 1e-12)
+    return float((np.searchsorted(c, 0.9) - np.searchsorted(c, 0.1)) / fs)
+
+
+def _narrow_and_alike(segs: dict, tmpl: dict, k: int, half: int, fs: float) -> bool:
+    """D387: the beat's QRS is no wider than PVC_NARROW_WIDTH_MAX x the template's and correlates >= PVC_NARROW_CORR_MIN."""
+    q = int(_PVC_QRS_HALF_S * fs)
+    ratios, cors = [], []
+    for n in segs:
+        x, t = segs[n][k], tmpl[n]
+        ratios.append(_qrs_width(x, fs) / max(_qrs_width(t, fs), 1e-3))
+        a, b = x[half - q:half + q], t[half - q:half + q]
+        cors.append(float(np.corrcoef(a, b)[0, 1]) if np.std(a) > 0 and np.std(b) > 0 else 0.0)
+    return float(np.median(ratios)) <= PVC_NARROW_WIDTH_MAX and float(np.mean(cors)) >= PVC_NARROW_CORR_MIN
 
 
 def _bigeminal_rr(rr: np.ndarray) -> bool:
@@ -278,6 +303,7 @@ def detect_pvc_beats(sig, rpeaks, fs: float) -> list[int]:
     if rp.size < 5:
         return []
     leads = [n for n in _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
+    narrow_ok = PVC_NARROW_SKIP and len(sig.lead_names) >= 8     # D387: 12-lead records only (a Holter keeps the rule)
     half = int(_PVC_HALF_S * fs)
     n_samples = sig.signal.shape[1]
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
@@ -308,6 +334,8 @@ def detect_pvc_beats(sig, rpeaks, fs: float) -> list[int]:
             continue
         corr = np.mean([np.corrcoef(segs[n][k], tmpl[n])[0, 1] for n in leads])
         if corr <= _PVC_CORR_MAX:
+            if narrow_ok and _narrow_and_alike(segs, tmpl, k, half, fs):
+                continue                                   # D387: a narrow, alike premature beat is not a PVC
             out.append(i)
     return out
 
