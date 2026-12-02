@@ -50,3 +50,17 @@ def estimate_grid_from_net(bgr: np.ndarray, cfg: dict, *, probability=None) -> G
     if est is None or est.px_per_mm_x is None or est.px_per_mm_y is None:
         return None
     return GridEstimate(est.px_per_mm_x / k, est.px_per_mm_y / k, est.score_x, est.score_y, f"net:{est.channel}", est.confidence)
+
+
+def net_accepts(est: GridEstimate | None, cfg: dict, floor: float) -> bool:
+    """Is the network's estimate good enough to read the page by? Its comb confidence reaches ``floor``, or (SD-194, variant 2)
+    both axes agree on the pitch within ``accept_agree`` and neither comb score is under ``accept_min_score``."""
+    if est is None or est.px_per_mm is None:
+        return False
+    if est.confidence >= floor:
+        return True
+    tol, low = cfg.get("accept_agree"), cfg.get("accept_min_score")
+    if tol is None or low is None or est.px_per_mm_x is None or est.px_per_mm_y is None:
+        return False
+    return (abs(est.px_per_mm_x - est.px_per_mm_y) <= float(tol) * max(est.px_per_mm_x, est.px_per_mm_y)
+            and min(est.score_x, est.score_y) >= float(low))

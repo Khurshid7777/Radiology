@@ -50,7 +50,7 @@ from ecgscan.geometry.grid import (
     estimate_grid_tiled,
     scale_matches_lines,
 )
-from ecgscan.geometry.grid_net import estimate_grid_from_net
+from ecgscan.geometry.grid_net import estimate_grid_from_net, net_accepts
 from ecgscan.geometry.rectify import Rectified, rectify, tile_residual
 from ecgscan.io import ImageRefused, _mime, flat_field, load_image, paper_level
 from ecgscan.layout import get_layout
@@ -640,7 +640,7 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
             # SD-194: the pixel channels did not find the grid; a learned map of its lines may. Accepted at the floor of
             # confidence, so such a page is never "ok" by itself (as a weak grid, SD-123).
             net = estimate_grid_from_net(work, grid_net)
-            if net is not None and net.px_per_mm is not None and net.confidence >= q_cfg["min_grid_confidence"]:
+            if net_accepts(net, grid_net, q_cfg["min_grid_confidence"]):
                 raw, weak_grid = dataclasses.replace(net, confidence=q_cfg["min_grid_confidence"]), True
                 warnings.append("GRID_FROM_NET")
         coarse = _coarse_grid(work, raw, cfg, original=img.bgr)
