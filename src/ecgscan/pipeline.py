@@ -632,13 +632,6 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
             tiled = estimate_grid_tiled(work, tiles=int(g_cfg.get("grid_tiles", 3)))
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
-        if (g_cfg.get("grid_scale_cap") and raw.confidence < q_cfg["min_grid_confidence"] and raw.px_per_mm is not None
-                and raw.px_per_mm > max(h_img, w_img) / float(g_cfg.get("grid_min_sheet_mm", 150.0))):
-            # SD-192: a low-confidence scale larger than a whole page could give (a harmonic of the 1-mm lines): read again
-            # with the pitch bounded to what the frame allows. Confident reads and plausible ones are not touched.
-            capped = estimate_grid(work, max_px_per_mm=max(h_img, w_img) / float(g_cfg.get("grid_min_sheet_mm", 150.0)))
-            if capped.px_per_mm is not None:
-                raw = capped
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         coarse = _coarse_grid(work, raw, cfg, original=img.bgr)
