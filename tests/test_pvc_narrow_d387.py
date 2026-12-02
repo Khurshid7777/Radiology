@@ -33,8 +33,8 @@ def _record(odd_kind, leads=TWELVE, n=12, rr=0.8):
     return sig, [int(b * FS) for b in times]
 
 
-def test_the_rule_is_on_and_needs_a_narrow_dominant_qrs():
-    assert B.PVC_NARROW_SKIP is True and B.PVC_NARROW_QRS_MAX_MS == 120.0
+def test_the_rule_is_off_and_needs_a_narrow_dominant_qrs():
+    assert B.PVC_NARROW_SKIP is False and B.PVC_NARROW_QRS_MAX_MS == 120.0      # D388 not accepted
 
 
 def test_a_wide_premature_beat_stays_a_pvc(monkeypatch):
