@@ -158,6 +158,8 @@ def fires(r: dict, variant: str) -> bool:
     import cardiolens.pipeline as P
     if not gated(r):
         return False
+    if variant == "d392":           # the core's rule (second lead, HR < 60)
+        return P.complete_block_p_confirmed(r["trains"], r["rp"], r["hr"]) is not None
     if variant == "d391":
         return P.complete_block_p_fires(P.complete_block_p_features(r["trains"], r["rp"]))
     lf = lead_fires(r)
@@ -180,7 +182,7 @@ def fires(r: dict, variant: str) -> bool:
     raise ValueError(variant)
 
 
-VARIANTS = ("d391", "any2", "limb+v1", "best+rate")
+VARIANTS = ("d391", "any2", "limb+v1", "best+rate", "d392")
 AVB = {"3AVB", "2AVB", "2AVB1"}
 
 

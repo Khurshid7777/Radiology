@@ -1064,7 +1064,9 @@ def _af_slow_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
             audit.append(f"[L4] {f.code} at {hr:.1f}/min: D305 note added (D383)")
 
 
-COMPLETE_BLOCK_P = False         # D391: not accepted (3.12, criterion 2: 7 new false blocks on controls); code kept off
+COMPLETE_BLOCK_P = True          # D392 accepted 3.12 (second lead, HR < 60); D391 alone was not (7 new false blocks)
+COMPLETE_BLOCK_P_HR_MAX = 60.0   # D392: the escape rhythm of a complete block (clinical, not tuned)
+COMPLETE_BLOCK_P_RATE_TOL = 0.10 # D392: the second lead's P rate within +-10 % of the best lead's
 COMPLETE_BLOCK_P_PHOTO = True    # D391 (3): also on a digitised photo
 _D391_LEADS = ("II", "V1", "III", "aVF")
 _D391_REPLACED = ("sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "first_degree_av_block", "pr_borderline",
@@ -1113,6 +1115,24 @@ def complete_block_p_fires(f: dict | None) -> bool:
     return f["n_span"] >= 6 and f["blocked_span"] >= 3 and (f["spread"] or 0.0) >= 0.2
 
 
+def complete_block_p_confirmed(trains: dict, rp500, hr: float | None) -> tuple[dict, str] | None:
+    """D392: the D391 rule on the best lead, confirmed by a second lead whose P train (>= 4 P) runs at the same rate
+    (+-10 %) with >= 2 P without a QRS, at a ventricular rate below 60/min. Returns (features, second lead) or None."""
+    if hr is None or hr >= COMPLETE_BLOCK_P_HR_MAX:
+        return None
+    f = complete_block_p_features(trains, rp500)
+    if not complete_block_p_fires(f):
+        return None
+    for ln in _D391_LEADS:
+        t = trains.get(ln)
+        if ln == f["lead"] or t is None or len(t) < 4:
+            continue
+        g = complete_block_p_features({ln: t}, rp500)
+        if g and abs(g["p_rate"] / f["p_rate"] - 1.0) <= COMPLETE_BLOCK_P_RATE_TOL and g["blocked_span"] >= 2:
+            return f, ln
+    return None
+
+
 def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D391: complete AV block when a regular P train runs on its own — P without a QRS that pass through the whole
     R-R cycle (a T / U hump keeps one place). Adults; not under a pacemaker, flutter or a possible AF; under AF only
@@ -1133,9 +1153,10 @@ def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[
     rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
     trains = {ln: p_resid.p_train(np.asarray(sig.lead(ln), float), fs, rp500)
               for ln in _D391_LEADS if ln in sig.lead_names}
-    f = complete_block_p_features(trains, rp500)
-    if not complete_block_p_fires(f):
+    hit = complete_block_p_confirmed(trains, rp500, hr)
+    if hit is None:
         return
+    f, second = hit
     dropped = [x.code for x in findings.findings if x.code in _D391_REPLACED + ("atrial_fibrillation",)]
     findings.findings = [x for x in findings.findings if x.code not in _D391_REPLACED + ("atrial_fibrillation",)]
     if "atrial_fibrillation" in dropped:
@@ -1144,13 +1165,13 @@ def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[
         code="complete_av_block", group="rhythm",
         label_ru="Полная АВ-блокада (зубцы P идут своим ритмом, не связаны с QRS)",
         label_uz="To'liq AV blokada (P tishchalari o'z ritmida, QRS bilan bog'lanmagan)",
-        evidence=[Evidence(feature="p_dissociation", value="D391"),
+        evidence=[Evidence(feature="p_dissociation", value="D392"),
                   Evidence(feature="atrial_rate_bpm", value=f"{f['p_rate']:.0f}"),
                   Evidence(feature="ventricular_rate_bpm", value=f"{hr:.0f}" if hr is not None else "?"),
                   Evidence(feature="blocked_p_spread", value=f"{f['spread']:.2f}")],
         confidence=0.7))
-    audit.append(f"[L4] complete AV block by the P train in {f['lead']}: P {f['p_rate']:.0f}/min, "
-                 f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391)")
+    audit.append(f"[L4] complete AV block by the P train in {f['lead']} (and {second}): P {f['p_rate']:.0f}/min, "
+                 f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391/D392)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
