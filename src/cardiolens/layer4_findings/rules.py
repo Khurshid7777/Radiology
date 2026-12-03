@@ -208,7 +208,7 @@ def detect_findings(
         fs.findings.append(Finding(
             code="irregular_rhythm", group="rhythm",
             label_ru="Нерегулярный ритм (исключить ФП)",
-            label_uz="Notekis ritm (AF ni istisno qilish)",
+            label_uz="Notekis ritm (BF ni istisno qilish)",
             evidence=_ev(rr_std_ms=m.rr_std_ms), confidence=0.6,
         ))
 

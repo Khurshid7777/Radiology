@@ -317,6 +317,7 @@ def run_pipeline(
         findings.findings.append(pause)
         audit.append(f"[L4] pause ({pause.code}): max_rr={m.max_rr_ms} ms ratio={m.pause_ratio}")
     _withhold_rhythm_without_strip(sig, findings, audit)
+    _irregular_wording(findings, audit)          # D390: after every rhythm rule and withdrawal
     # Signal-organization gate (§5) — after all finding emission. If the QRS complexes
     # are not self-consistent, R-peaks (hence HR, intervals, rhythm) are unreliable:
     # withhold the findings and report poor quality; mode B escalates.
@@ -796,6 +797,26 @@ _IRREGULARITY_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation", "a
                        "ventricular_trigeminy", "ventricular_couplets")
 
 
+IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ = "Нерегулярный ритм", "Notekis ritm"
+_IRREGULAR_DEFAULT_RU = "Нерегулярный ритм (исключить ФП)"
+# D390: findings that name the cause of an irregular RR — with one of them "(rule out AF)" is wrong or redundant.
+_IRREGULARITY_EXPLAINED = frozenset({
+    "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "supraventricular_ectopy",
+    "atrial_bigeminy", "atrial_trigeminy", "ventricular_ectopy", "ventricular_bigeminy", "ventricular_trigeminy",
+    "ventricular_couplets", "sinus_arrhythmia", "sinus_pause", "rr_pause_af", "probable_av_block_2to1",
+    "complete_av_block"})
+
+
+def _irregular_wording(findings: FindingSet, audit: list[str]) -> None:
+    """D390: "Irregular rhythm (rule out AF)" becomes plain "Irregular rhythm" when another finding names the cause
+    (AF itself, flutter, ectopy, sinus arrhythmia, a pause, an AV block). Codes do not change; the D358 text stays."""
+    f = findings.by_code("irregular_rhythm")
+    if f is None or f.label_ru != _IRREGULAR_DEFAULT_RU or not findings.codes() & _IRREGULARITY_EXPLAINED:
+        return
+    f.label_ru, f.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
+    audit.append("[L4] irregular rhythm: cause named by another finding, '(rule out AF)' dropped (D390)")
+
+
 def _withhold_rhythm_without_strip(sig: SignalRepresentation, findings: FindingSet, audit: list[str]) -> None:
     """D259: a digitised page with no lead >= RHYTHM_MIN_S (a plain 3x4 with no rhythm strip)
     names no rhythm from RR irregularity. Rate, VT / VF, AV block, pacing and morphology stay;
@@ -1220,7 +1241,8 @@ _PACED_EXCLUDES = ("lbbb", "rbbb", "wide_qrs_nonspecific", "lvh", "lvh_probable"
                    "left_posterior_fascicular_block", "incomplete_rbbb", "supraventricular_ectopy",
                    "atrial_bigeminy", "atrial_trigeminy", "sinus_arrhythmia", "possible_atrial_fibrillation",
                    "wpw_preexcitation",   # D234: a paced QRS slurs every lead like a delta wave
-                   "wide_qrs_tachycardia")   # D252: a paced QRS is wide by design
+                   "wide_qrs_tachycardia",   # D252: a paced QRS is wide by design
+                   "pr_borderline")          # D390: the pacer sets the AV delay, as for first_degree_av_block
 
 
 @functools.lru_cache(maxsize=2)
