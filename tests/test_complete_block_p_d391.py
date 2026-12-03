@@ -109,7 +109,8 @@ def _run(monkeypatch, codes, hr=40.0, train=None, age_group="adult", digitized=F
 
 
 def test_names_block_and_replaces_sinus_names(monkeypatch):
-    fs, audit = _run(monkeypatch, ["sinus_bradycardia", "first_degree_av_block", "slow_wide_escape_rhythm", "lvh"])
+    fs, audit = _run(monkeypatch, ["sinus_bradycardia", "first_degree_av_block", "slow_wide_escape_rhythm", "lvh",
+                                   "sinus_arrhythmia", "irregular_rhythm"])
     assert fs.codes() == {"complete_av_block", "lvh"}
     f = fs.by_code("complete_av_block")
     assert "Полная АВ-блокада" in f.label_ru and "To'liq AV blokada" in f.label_uz
@@ -158,3 +159,11 @@ def test_model_in_repo_and_runs():
     x = np.sin(2 * np.pi * 1.2 * t) * 100.0
     out = p_resid.p_train(x, FS, _rp())
     assert out is not None and out.ndim == 1
+
+
+def test_broken_model_never_fails_the_analysis(monkeypatch):
+    class Bad:
+        def run(self, *a, **k):
+            raise RuntimeError("model does not suit this onnxruntime")
+    monkeypatch.setattr(p_resid, "_session", lambda: Bad())
+    assert p_resid.p_train(np.zeros(5000), FS, _rp()) is None

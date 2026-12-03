@@ -1069,8 +1069,9 @@ COMPLETE_BLOCK_P_HR_MAX = 60.0   # D392: the escape rhythm of a complete block (
 COMPLETE_BLOCK_P_RATE_TOL = 0.10 # D392: the second lead's P rate within +-10 % of the best lead's
 COMPLETE_BLOCK_P_PHOTO = True    # D391 (3): also on a digitised photo
 _D391_LEADS = ("II", "V1", "III", "aVF")
-_D391_REPLACED = ("sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "first_degree_av_block", "pr_borderline",
-                  "slow_wide_escape_rhythm", "probable_av_block_2to1")
+# Names the block replaces (review D392: sinus arrhythmia / "irregular rhythm" read the dissociated P against the QRS).
+_D391_REPLACED = ("sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "sinus_arrhythmia", "irregular_rhythm",
+                  "first_degree_av_block", "pr_borderline", "slow_wide_escape_rhythm")
 
 
 def complete_block_p_features(trains: dict, rp500) -> dict | None:

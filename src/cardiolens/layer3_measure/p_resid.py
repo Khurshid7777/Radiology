@@ -31,9 +31,12 @@ def _session():
         return None
     if not MODEL.exists():
         return None
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 1
-    return ort.InferenceSession(str(MODEL), opts, providers=["CPUExecutionProvider"])
+    try:                     # a damaged model or an onnxruntime it does not suit: no rule, never a failed analysis
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 1
+        return ort.InferenceSession(str(MODEL), opts, providers=["CPUExecutionProvider"])
+    except Exception:
+        return None
 
 
 def available() -> bool:
@@ -84,7 +87,10 @@ def p_train(x: np.ndarray, fs: float, rp500: np.ndarray) -> np.ndarray | None:
         return None
     y = _prep(x, fs)
     two = np.stack([y, _residual(y, np.asarray(rp500, int))])
-    logit = sess.run(None, {"x": two[None].astype(np.float32)})[0][0, 0]
+    try:
+        logit = sess.run(None, {"x": two[None].astype(np.float32)})[0][0, 0]
+    except Exception:
+        return None
     on = (1.0 / (1.0 + np.exp(-logit))) >= THRESHOLD
     edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(int), [0]))))
     raw = np.array([(a + b) // 2 for a, b in zip(edges[::2], edges[1::2]) if b - a >= MIN_REGION], int)
