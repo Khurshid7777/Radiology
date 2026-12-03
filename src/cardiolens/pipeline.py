@@ -310,6 +310,7 @@ def run_pipeline(
         audit.append(f"[L4] paced rhythm: spike_ratio={pacing_ratio} coupling={coupling} "
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
+    _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
@@ -1061,6 +1062,95 @@ def _af_slow_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
             f.label_uz += _AF_SLOW_UZ
             f.evidence.append(Evidence(feature="slow_af_note", value=f"{hr:.1f}"))
             audit.append(f"[L4] {f.code} at {hr:.1f}/min: D305 note added (D383)")
+
+
+COMPLETE_BLOCK_P = False         # D391: not accepted (3.12, criterion 2: 7 new false blocks on controls); code kept off
+COMPLETE_BLOCK_P_PHOTO = True    # D391 (3): also on a digitised photo
+_D391_LEADS = ("II", "V1", "III", "aVF")
+_D391_REPLACED = ("sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "first_degree_av_block", "pr_borderline",
+                  "slow_wide_escape_rhythm", "probable_av_block_2to1")
+
+
+def complete_block_p_features(trains: dict, rp500) -> dict | None:
+    """D391 features over the longest P train of II / V1 / III / aVF (samples at 500 Hz): the D368 rule's (ratio, P
+    without QRS, PR spread and share) and, between the first and last QRS, the P count, P without QRS and how widely
+    those blocked P are spread over the R-R cycle (p90 - p10 of their place as a share of the cycle)."""
+    import numpy as np
+
+    fs = 500.0
+    rp = np.asarray(rp500, int)
+    best = None
+    for ln in _D391_LEADS:
+        if trains.get(ln) is not None and (best is None or len(trains[ln]) > len(trains[best])):
+            best = ln
+    if best is None or len(trains[best]) < 4 or len(rp) < 3:
+        return None
+    p = np.asarray(trains[best], int)
+    prs = [(q - p[(p < q - 0.08 * fs) & (p > q - 0.45 * fs)].max()) / fs
+           for q in rp if ((p < q - 0.08 * fs) & (p > q - 0.45 * fs)).any()]
+    blocked = sum(1 for t in p if t < rp.max() and (rp[rp > t][0] - t) / fs > 0.45)
+    ps = p[(p > rp[0]) & (p < rp[-1])]
+    rr = np.diff(rp)
+    nxt = np.array([(rp[rp > t][0] - t) / fs for t in ps])
+    bl = ps[nxt > 0.45] if ps.size else ps
+    i = np.searchsorted(rp, bl) - 1
+    phase = (bl - rp[i]) / rr[i]
+    return {"lead": best, "ratio": float(np.median(np.diff(rp)) / np.median(np.diff(p))),
+            "blocked": int(blocked), "pr_share": len(prs) / len(rp),
+            "pr_iqr": float(np.subtract(*np.percentile(prs, [75, 25]))) if len(prs) >= 3 else None,
+            "n_span": int(ps.size), "blocked_span": int(bl.size),
+            "spread": float(np.subtract(*np.percentile(phase, [90, 10]))) if bl.size >= 2 else None,
+            "p_rate": 60.0 * fs / float(np.median(np.diff(p)))}
+
+
+def complete_block_p_fires(f: dict | None) -> bool:
+    """D391 thresholds (chosen on even ids, frozen): the D368 "complete" branch, >= 6 P and >= 3 P without QRS
+    between the first and last QRS, and the blocked P spread over >= 0.2 of the R-R cycle."""
+    if not f or f["blocked"] < 2 or f["ratio"] < 1.1:
+        return False
+    if not (f["pr_iqr"] is None or f["pr_iqr"] > 0.08 or f["pr_share"] < 0.5):
+        return False
+    return f["n_span"] >= 6 and f["blocked_span"] >= 3 and (f["spread"] or 0.0) >= 0.2
+
+
+def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D391: complete AV block when a regular P train runs on its own — P without a QRS that pass through the whole
+    R-R cycle (a T / U hump keeps one place). Adults; not under a pacemaker, flutter or a possible AF; under AF only
+    below 50/min, and then the AF is withdrawn (the P train is regular)."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    hr = m.heart_rate_bpm
+    if (not COMPLETE_BLOCK_P or "complete_av_block" in codes or norms.get("age_group") == "pediatric"
+            or (sig.provenance.digitized and not COMPLETE_BLOCK_P_PHOTO)
+            or codes & {"paced_rhythm", "atrial_flutter", "possible_atrial_fibrillation"}
+            or ("atrial_fibrillation" in codes and (hr is None or hr >= 50))
+            or len(m.r_peaks_samples or []) < 3 or not p_resid.available()):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    trains = {ln: p_resid.p_train(np.asarray(sig.lead(ln), float), fs, rp500)
+              for ln in _D391_LEADS if ln in sig.lead_names}
+    f = complete_block_p_features(trains, rp500)
+    if not complete_block_p_fires(f):
+        return
+    dropped = [x.code for x in findings.findings if x.code in _D391_REPLACED + ("atrial_fibrillation",)]
+    findings.findings = [x for x in findings.findings if x.code not in _D391_REPLACED + ("atrial_fibrillation",)]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    findings.findings.append(Finding(
+        code="complete_av_block", group="rhythm",
+        label_ru="Полная АВ-блокада (зубцы P идут своим ритмом, не связаны с QRS)",
+        label_uz="To'liq AV blokada (P tishchalari o'z ritmida, QRS bilan bog'lanmagan)",
+        evidence=[Evidence(feature="p_dissociation", value="D391"),
+                  Evidence(feature="atrial_rate_bpm", value=f"{f['p_rate']:.0f}"),
+                  Evidence(feature="ventricular_rate_bpm", value=f"{hr:.0f}" if hr is not None else "?"),
+                  Evidence(feature="blocked_p_spread", value=f"{f['spread']:.2f}")],
+        confidence=0.7))
+    audit.append(f"[L4] complete AV block by the P train in {f['lead']}: P {f['p_rate']:.0f}/min, "
+                 f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
