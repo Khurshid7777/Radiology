@@ -59,6 +59,11 @@ class CaseMetrics:
     snr100_median: float | None = None
     st_err_median_uv: float | None = None      # median over leads of the signed ST error (SD-195)
     st_abs_median_uv: float | None = None      # median over leads of |ST error|
+    st_reliable: bool | None = None            # SD-196: the scanner's own verdict on the ST level (from its output only)
+    st_scatter_uv: float | None = None
+    coverage_med: float | None = None
+    st_reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     r_amp_err_median: float | None = None
     leads_missing: int = 0
     interval_err_ms: dict = field(default_factory=dict)   # name -> |Δ| ms or None
@@ -270,6 +275,12 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
     cm.rmse_median = _med([x.rmse_mv for x in cm.traces])
     cm.snr_median = _med([x.snr_db for x in cm.traces])
     cm.snr100_median = _med([x.snr100_db for x in cm.traces])
+    from ecgscan.config import load_yaml
+    from ecgscan.validate.st_reliability import assess
+
+    v = assess(res, load_yaml("pipeline").get("validate", {}).get("st_reliability"))
+    cm.st_reliable, cm.st_scatter_uv, cm.coverage_med, cm.st_reasons = v["reliable"], v["scatter_uv"], v["coverage_med"], v["reasons"]
+    cm.warnings = list(res.warnings)
     st = [x.st_err_uv for x in cm.traces if x.st_err_uv is not None]
     cm.st_err_median_uv = _med(st)
     cm.st_abs_median_uv = _med([abs(v) for v in st])

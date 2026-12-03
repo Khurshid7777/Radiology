@@ -174,6 +174,10 @@ vectorize:
   overlap_flag: 0.1              # band-edge contact above this -> LEAD_OVERLAP
 
 validate:
+  st_reliability:                 # SD-196: ST_UNRELIABLE when the ST level cannot be trusted (a warning only); off until measured
+    enabled: false
+    min_coverage: 0.90
+    max_scatter_uv: 25.0
   rhythm_warn: 0.5                # SD-060: rhythm strip vs panel II / (aVF - aVR)/1.5 residual above -> RHYTHM_INCONSISTENT
   rhythm_warn_rule: all           # SD-103: all = every reference above rhythm_warn (the strip is off); any = the old rule
   rhythm_unrelated: 0.9           # SD-060: every check at least this (~1 = unrelated) -> strip flagged, not measured

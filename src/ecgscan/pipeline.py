@@ -70,6 +70,7 @@ from ecgscan.validate import (
 )
 from ecgscan.validate.coherence import coherence_by_lead
 from ecgscan.validate.speed_hr import speed_hr_ratio, speed_suspect
+from ecgscan.validate.st_reliability import assess as assess_st
 from ecgscan.vectorize import read_panels
 
 
@@ -980,6 +981,11 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
         if any(c is not None and c < coh_min for c in coh.values()):
             res.warnings = sorted({*res.warnings, "LEAD_INCOHERENT"})
             res.status = "needs_confirmation"
+    st_cfg = val.get("st_reliability") or {}
+    if st_cfg.get("enabled"):
+        verdict = assess_st(res, st_cfg)            # SD-196: a warning only; the status and the numbers stay
+        if verdict["reliable"] is False:
+            res.warnings = sorted({*res.warnings, "ST_UNRELIABLE"})
     t = tick("validate", t)
     if artifacts_dir is not None:
         from ecgscan.artifacts import write_artifacts
