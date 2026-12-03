@@ -4,6 +4,8 @@
     SET: svt_even / svt_odd (data/svt_bench, Chapman: AT, SVT, AFL, STACH, SR by JS number parity),
          af_even / af_odd, af2_even / af2_odd (data/af_bench, data/af_bench2: AFIB, AFL, PAC, PVC, SARRH)
     python tools/at_bench/d393.py study <dump.jsonl> [...]
+    python tools/at_bench/d393.py accept SET --out <file.jsonl> [--shard k/n]     # SET: *_odd, new_at (Challenge 2021)
+    python tools/at_bench/d393.py score <accept.jsonl> [...]
 
 dump: the core as on the site -> codes, HR, QRS, R peaks at 500 Hz, and per lead (II, V1, III, aVF, I, V2) the raw
 P detections of the D366 two-channel model (no grid gate: atrial rates above 150/min are out of its P-P range) with
@@ -31,6 +33,11 @@ def items(name: str):
     from d391 import _aged
 
     from cardiolens.layer1_ingestion import load_wfdb
+    if name == "new_at":                  # Challenge 2021 (tools/at_bench/fetch_d393.py)
+        d = ROOT / "data/at_d393"
+        for r in json.loads((d / "manifest.json").read_text())["records"]:
+            yield r["path"], r["labels"], lambda r=r: load_wfdb(str(d / r["path"]))
+        return
     base, par = name.rsplit("_", 1)
     want = 0 if par == "even" else 1
     d = ROOT / "data" / {"svt": "svt_bench", "af": "af_bench", "af2": "af_bench2"}[base]
@@ -95,6 +102,71 @@ def dump_cmd(a) -> None:
                 row["error"] = f"{type(ex).__name__}: {str(ex)[:80]}"
             fh.write(json.dumps(row) + "\n")
             fh.flush()
+
+
+def accept_one(sig_load) -> dict:
+    """The core with D393 on; when it fired, once more with it off for the codes it replaced."""
+    import cardiolens.pipeline as P
+    from cardiolens.config import norms_for_patient
+    P.AF_P_BEFORE_QRS = True
+    sig = sig_load()
+    res = P.run_pipeline(sig, mode="A")
+    codes = sorted(res.findings.codes())
+    out = {"codes": codes, "alerts": sorted({a.code for a in res.safety.alerts}), "hr": res.measurements.heart_rate_bpm,
+           "ped": norms_for_patient(sig.patient.age_years, sig.patient.age_days).get("age_group") == "pediatric",
+           "fired": "irregular_rhythm_p_before_qrs" in codes}
+    if out["fired"]:
+        P.AF_P_BEFORE_QRS = False
+        off = P.run_pipeline(sig_load(), mode="A")
+        P.AF_P_BEFORE_QRS = True
+        out["codes_off"] = sorted(off.findings.codes())
+        out["alerts_off"] = sorted({a.code for a in off.safety.alerts})
+    return out
+
+
+def accept_cmd(a) -> None:
+    warnings.filterwarnings("ignore")
+    k, n = (int(v) for v in a.shard.split("/"))
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    with a.out.open("w") as fh:
+        for j, (rid, lab, load) in enumerate(items(a.set)):
+            if j % n != k:
+                continue
+            row = {"set": a.set, "id": rid, "labels": lab}
+            try:
+                row.update(accept_one(load))
+            except Exception as ex:  # a record that fails is counted, not fatal
+                row["error"] = f"{type(ex).__name__}: {str(ex)[:80]}"
+            fh.write(json.dumps(row) + "\n")
+            fh.flush()
+
+
+def score_cmd(files) -> None:
+    """The D393 acceptance table: per set and true label, AF named before / withdrawn."""
+    import collections
+    rows = [json.loads(x) for f in files for x in Path(f).read_text().splitlines()]
+    err = [r for r in rows if "error" in r]
+    rows = [r for r in rows if "error" not in r]
+    print(f"rows {len(rows) + len(err)}, errors {len(err)}")
+    af = {"atrial_fibrillation", "possible_atrial_fibrillation"}
+    tab = collections.defaultdict(lambda: [0, 0, 0])
+    for r in rows:
+        before = set(r.get("codes_off", r["codes"]))
+        tru = "AT" if "AT" in r["labels"] else "SVT" if "SVT" in r["labels"] else "AFIB" if "AFIB" in r["labels"] \
+            else "AFL" if "AFL" in r["labels"] else "/".join(sorted(r["labels"]))
+        t = tab[(r["set"], tru)]
+        t[0] += 1
+        t[1] += bool(before & af)
+        t[2] += r["fired"]
+    print(f"{'set':10s} {'label':12s} {'n':>5s} {'AF named':>9s} {'withdrawn':>9s}")
+    for (s_, t_), v in sorted(tab.items()):
+        print(f"{s_:10s} {t_:12s} {v[0]:5d} {v[1]:9d} {v[2]:9d}")
+    print("\nfired:")
+    for r in rows:
+        if r["fired"]:
+            ch = sorted(set(r["alerts"]) ^ set(r["alerts_off"]))
+            print(f"  {r['set']:8s} {r['id']:28s} {'/'.join(r['labels']):10s} hr {r['hr'] and round(r['hr'])} "
+                  f"dropped {sorted(set(r['codes_off']) - set(r['codes']))} alerts changed {ch}")
 
 
 # --- the atrial train, offline ----------------------------------------------------------------------------------
@@ -218,10 +290,17 @@ def main() -> None:
     d.add_argument("set")
     d.add_argument("--out", type=Path, required=True)
     d.add_argument("--shard", default="0/1")
+    c = sub.add_parser("accept")
+    c.add_argument("set")
+    c.add_argument("--out", type=Path, required=True)
+    c.add_argument("--shard", default="0/1")
+    sc = sub.add_parser("score")
+    sc.add_argument("files", nargs="+")
     t = sub.add_parser("study")
     t.add_argument("files", nargs="+")
     a = ap.parse_args()
-    {"dump": dump_cmd, "study": lambda a: study_cmd(a.files)}[a.cmd](a)
+    {"dump": dump_cmd, "accept": accept_cmd, "score": lambda a: score_cmd(a.files),
+     "study": lambda a: study_cmd(a.files)}[a.cmd](a)
 
 
 if __name__ == "__main__":
