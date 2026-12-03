@@ -97,6 +97,31 @@ slices:
   stp200_photo12: {suite_only: true, source: st_p200, degrade: *photo}
   stp200_photo9: {suite_only: true, source: st_p200, render: {px_per_mm: 9.0}, degrade: *photo}
   stp200_coarse4: {suite_only: true, source: st_p200, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  # SD-195/B1b: the same +-100 uV ST shifts in harder conditions
+  stm100_crumple: {suite_only: true, source: st_m100, degrade: {<<: *photo, crumple: 1.2, creases: 2}}
+  stp100_crumple: {suite_only: true, source: st_p100, degrade: {<<: *photo, crumple: 1.2, creases: 2}}
+  stm100_stains: {suite_only: true, source: st_m100, degrade: {<<: *photo, stains: 3}}
+  stp100_stains: {suite_only: true, source: st_p100, degrade: {<<: *photo, stains: 3}}
+  stm100_lowlight: {suite_only: true, source: st_m100, degrade: {<<: *photo, low_light: 0.55, noise: 8, shadow: 0.35}}
+  stp100_lowlight: {suite_only: true, source: st_p100, degrade: {<<: *photo, low_light: 0.55, noise: 8, shadow: 0.35}}
+  stm100_glare: {suite_only: true, source: st_m100, degrade: {<<: *photo, glare: 0.45}}
+  stp100_glare: {suite_only: true, source: st_p100, degrade: {<<: *photo, glare: 0.45}}
+  stm100_faded: {suite_only: true, source: st_m100, render: {trace_gray: 150, grid_fade: 0.4}, degrade: *photo}
+  stp100_faded: {suite_only: true, source: st_p100, render: {trace_gray: 150, grid_fade: 0.4}, degrade: *photo}
+  stm100_blur20: {suite_only: true, source: st_m100, degrade: {<<: *photo, blur_px: 2.0}}
+  stp100_blur20: {suite_only: true, source: st_p100, degrade: {<<: *photo, blur_px: 2.0}}
+  stm100_blur30: {suite_only: true, source: st_m100, degrade: {<<: *photo, blur_px: 3.0}}
+  stp100_blur30: {suite_only: true, source: st_p100, degrade: {<<: *photo, blur_px: 3.0}}
+  stm100_wander1: {suite_only: true, source: st_m100, wander_mv: 1.0, degrade: *photo}
+  stp100_wander1: {suite_only: true, source: st_p100, wander_mv: 1.0, degrade: *photo}
+  stm100_wander2: {suite_only: true, source: st_m100, wander_mv: 2.0, degrade: {jpeg_quality: 95}}
+  stp100_wander2: {suite_only: true, source: st_p100, wander_mv: 2.0, degrade: {jpeg_quality: 95}}
+  stm100_thickpen: {suite_only: true, source: st_m100, render: {trace_mm: 0.5}, degrade: *photo}
+  stp100_thickpen: {suite_only: true, source: st_p100, render: {trace_mm: 0.5}, degrade: *photo}
+  stm100_gain5: {suite_only: true, source: st_m100, render: {gain_mm_mv: 5}, degrade: *photo}
+  stp100_gain5: {suite_only: true, source: st_p100, render: {gain_mm_mv: 5}, degrade: *photo}
+  stm100_speed50: {suite_only: true, source: st_m100, render: {speed_mm_s: 50}, degrade: *photo}
+  stp100_speed50: {suite_only: true, source: st_p100, render: {speed_mm_s: 50}, degrade: *photo}
   hr_scan:         {suite_only: true, render: {header_hr: true}, degrade: {jpeg_quality: 95}}     # SD-188: the printed heart rate
   hr_photo:        {suite_only: true, render: {header_hr: true}, degrade: *photo}
   hr_photo_50:     {suite_only: true, render: {header_hr: true, speed_mm_s: 50}, degrade: *photo}
@@ -188,6 +213,9 @@ suites:
   stfid:                        # SD-195/B1: the error the digitisation makes in the ST level
     cases_per_slice: 4
     slices: [stm200_scan, stm200_photo12, stm200_photo9, stm200_coarse4, stm100_scan, stm100_photo12, stm100_photo9, stm100_coarse4, stm50_scan, stm50_photo12, stm50_photo9, stm50_coarse4, stz0_scan, stz0_photo12, stz0_photo9, stz0_coarse4, stp50_scan, stp50_photo12, stp50_photo9, stp50_coarse4, stp100_scan, stp100_photo12, stp100_photo9, stp100_coarse4, stp200_scan, stp200_photo12, stp200_photo9, stp200_coarse4]
+  stfid_hard:                   # SD-195/B1b: ST shifts of +-100 uV in harder conditions
+    cases_per_slice: 4
+    slices: [stm100_crumple, stp100_crumple, stm100_stains, stp100_stains, stm100_lowlight, stp100_lowlight, stm100_glare, stp100_glare, stm100_faded, stp100_faded, stm100_blur20, stp100_blur20, stm100_blur30, stp100_blur30, stm100_wander1, stp100_wander1, stm100_wander2, stp100_wander2, stm100_thickpen, stp100_thickpen, stm100_gain5, stp100_gain5, stm100_speed50, stp100_speed50]
   colors:                       # SD-178: grid and trace colours
     cases_per_slice: 5
     slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
