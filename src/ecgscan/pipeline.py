@@ -68,6 +68,7 @@ from ecgscan.validate import (
     rhythm_check,
     rhythm_inconsistent,
 )
+from ecgscan.validate.artifacts import assess as assess_artifacts
 from ecgscan.validate.coherence import coherence_by_lead
 from ecgscan.validate.speed_hr import speed_hr_ratio, speed_suspect
 from ecgscan.validate.st_reliability import assess as assess_st
@@ -986,6 +987,11 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
         verdict = assess_st(res, st_cfg)            # SD-196: a warning only; the status and the numbers stay
         if verdict["reliable"] is False:
             res.warnings = sorted({*res.warnings, "ST_UNRELIABLE"})
+    art_cfg = val.get("artifacts") or {}
+    if art_cfg.get("enabled"):
+        found = assess_artifacts(res, art_cfg)          # SD-198: warnings only; the status and the numbers stay
+        if found["codes"]:
+            res.warnings = sorted({*res.warnings, *found["codes"]})
     t = tick("validate", t)
     if artifacts_dir is not None:
         from ecgscan.artifacts import write_artifacts

@@ -92,6 +92,46 @@ def add_wander(src: SourceSignal, wander_mv: float, rng: np.random.Generator) ->
     return SourceSignal(src.source_id, src.fs, out, {**src.meta, "wander_mv": wander_mv})
 
 
+def _same_but(src: SourceSignal, out: dict, **meta) -> SourceSignal:
+    return SourceSignal(src.source_id, src.fs, out, {**src.meta, **meta})
+
+
+def add_noise(src: SourceSignal, noise_uv: float, rng: np.random.Generator) -> SourceSignal:
+    """SD-198: muscle-like noise, band 25-100 Hz, ``noise_uv`` microvolts RMS, an own noise per lead."""
+    from scipy.signal import butter, sosfiltfilt
+
+    hi = min(100.0, 0.45 * src.fs)
+    sos = butter(4, [25.0, hi], btype="band", fs=src.fs, output="sos")
+    out = {}
+    for lead, x in src.leads_mv.items():
+        n = sosfiltfilt(sos, rng.normal(0, 1, len(x)))
+        n *= (noise_uv / 1000.0) / max(float(np.sqrt(np.mean(n ** 2))), 1e-12)
+        out[lead] = np.asarray(x, dtype=np.float64) + n
+    return _same_but(src, out, noise_uv=noise_uv)
+
+
+def add_mains(src: SourceSignal, mains_uv: float, rng: np.random.Generator, hz: float = 50.0) -> SourceSignal:
+    """SD-198: mains interference, a sine at ``hz`` of amplitude ``mains_uv`` microvolts (peak), a phase per lead."""
+    out = {}
+    for lead, x in src.leads_mv.items():
+        t = np.arange(len(x)) / src.fs
+        out[lead] = np.asarray(x, dtype=np.float64) + (mains_uv / 1000.0) * np.sin(2 * np.pi * hz * t + rng.uniform(0, 2 * np.pi))
+    return _same_but(src, out, mains_uv=mains_uv)
+
+
+def add_steps(src: SourceSignal, step_mv: float, rng: np.random.Generator, n: int = 2, tau_s: float = 0.8) -> SourceSignal:
+    """SD-198: electrode-movement steps: ``n`` jumps of ``step_mv`` at random times in every lead, each decaying with ``tau_s``."""
+    out = {}
+    for lead, x in src.leads_mv.items():
+        y = np.asarray(x, dtype=np.float64).copy()
+        t = np.arange(len(y)) / src.fs
+        for t0 in rng.uniform(1.0, len(y) / src.fs - 2.0, n):
+            m = t >= t0
+            y[m] += rng.choice([-1.0, 1.0]) * step_mv * np.exp(-(t[m] - t0) / tau_s)
+        out[lead] = y
+    return _same_but(src, out, step_mv=step_mv)
+
+
 def generate_suite(suite_name: str, out_dir: str | Path, *, cases_per_slice: int | None = None,
                    slices: list[str] | None = None) -> tuple[list[Case], dict[str, str]]:
     """Render every case of a suite; returns (cases, {slice: reason}) for skipped slices."""
@@ -116,6 +156,12 @@ def generate_suite(suite_name: str, out_dir: str | Path, *, cases_per_slice: int
                 break
             if st.get("wander_mv"):
                 src = add_wander(src, float(st["wander_mv"]), rng)
+            if st.get("noise_uv"):
+                src = add_noise(src, float(st["noise_uv"]), rng)
+            if st.get("mains_uv"):
+                src = add_mains(src, float(st["mains_uv"]), rng)
+            if st.get("step_mv"):
+                src = add_steps(src, float(st["step_mv"]), rng)
             if rspec.header_hr and src.meta.get("heart_rate_bpm"):      # SD-188: the printed rate is the source's
                 rspec = dataclasses.replace(rspec, hr_bpm=float(src.meta["heart_rate_bpm"]))
             page, truth = render_page(src.leads_mv, src.fs, layout, rspec, fs=float(cfg["fs_hz"]))
