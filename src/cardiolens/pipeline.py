@@ -311,6 +311,7 @@ def run_pipeline(
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
+    _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
@@ -1173,6 +1174,78 @@ def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[
         confidence=0.7))
     audit.append(f"[L4] complete AV block by the P train in {f['lead']} (and {second}): P {f['p_rate']:.0f}/min, "
                  f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391/D392)")
+
+
+AF_P_BEFORE_QRS = True            # D393
+AF_P_LEADS = ("II", "V1")         # D393: both
+AF_P_SHARE = 0.8                  # D393: share of QRS (after the first) with a P 80-350 ms before
+AF_P_PR_IQR_MS = 25.0             # D393: IQR of those PR
+AF_P_WINDOW_S = (0.08, 0.35)
+_AF_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation")
+
+
+def p_before_qrs(det, rp500) -> tuple[float, float] | None:
+    """D393: share of QRS (after the first) with a P detection 80-350 ms before the R, and the IQR of those PR (ms;
+    inf when fewer than 3). ``det`` and ``rp500``: samples at 500 Hz. None with fewer than 4 QRS or no detections."""
+    import numpy as np
+
+    d = np.asarray(det if det is not None else [], int)
+    rp = np.asarray(rp500, int)
+    if rp.size < 4 or d.size == 0:
+        return None
+    lo, hi = (v * 500 for v in AF_P_WINDOW_S)
+    prs = []
+    for q in rp[1:]:
+        w = d[(d >= q - hi) & (d <= q - lo)]
+        if w.size:
+            prs.append((q - w.max()) * 2.0)
+    iqr = float(np.subtract(*np.percentile(prs, [75, 25]))) if len(prs) >= 3 else float("inf")
+    return len(prs) / (rp.size - 1), iqr
+
+
+def _af_withdrawn_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D393: AF / possible AF is withdrawn when a P with a constant PR precedes nearly every QRS in both II and V1 —
+    frequent atrial ectopy or an atrial tachycardia with variable conduction. Adults; device records (on a photo V1
+    is 2.5 s); not under a pacemaker or with flutter named."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    if (not AF_P_BEFORE_QRS or not codes & set(_AF_CODES) or norms.get("age_group") == "pediatric"
+            or sig.provenance.digitized or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY
+            or len(m.r_peaks_samples or []) < 4 or not all(ln in sig.lead_names for ln in AF_P_LEADS)
+            or not p_resid.available()):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    got = {}
+    for ln in AF_P_LEADS:
+        v = p_before_qrs(p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500), rp500)
+        if v is None or v[0] < AF_P_SHARE or v[1] > AF_P_PR_IQR_MS:
+            return
+        got[ln] = v
+    # The new finding says the rhythm is irregular: "irregular rhythm (rule out AF)" next to it would contradict it.
+    gone = _AF_CODES + ("irregular_rhythm",)
+    dropped = [x.code for x in findings.findings if x.code in gone]
+    findings.findings = [x for x in findings.findings if x.code not in gone]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    slow = m.heart_rate_bpm is not None and m.heart_rate_bpm < 60
+    findings.findings.append(Finding(
+        code="irregular_rhythm_p_before_qrs", group="rhythm",
+        label_ru="Ритм нерегулярный, но почти перед каждым QRS есть зубец P с постоянным PR — скорее не ФП: частые "
+                 "предсердные экстрасистолы или предсердная тахикардия с переменным проведением"
+                 + ("; при редком ритме исключите АВ-блокаду II степени" if slow else ""),
+        label_uz="Ritm notekis, lekin deyarli har bir QRS oldidan doimiy PR bilan P tishchasi bor — ehtimol BF emas: "
+                 "tez-tez bo'lmacha ekstrasistolalari yoki o'zgaruvchan o'tkazuvchanlikli bo'lmacha taxikardiyasi"
+                 + ("; siyrak ritmda II darajali AV blokadani istisno qiling" if slow else ""),
+        evidence=[Evidence(feature=f"p_before_qrs_{ln}", value=f"{s_:.2f}") for ln, (s_, _) in got.items()]
+        + [Evidence(feature=f"pr_iqr_ms_{ln}", value=f"{i_:.0f}") for ln, (_, i_) in got.items()],
+        confidence=0.6))
+    _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
+    audit.append("[L4] AF withdrawn: P before " + ", ".join(f"{ln} {s_:.2f} (PR IQR {i_:.0f} ms)"
+                                                           for ln, (s_, i_) in got.items()) + f"; dropped {dropped} (D393)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:

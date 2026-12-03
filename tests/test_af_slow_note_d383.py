@@ -61,6 +61,7 @@ def test_in_the_pipeline_a_slow_af_keeps_its_alerts_and_has_one_note(monkeypatch
         return fs
     monkeypatch.setattr(P, "detect_findings", with_af)
     monkeypatch.setattr(P, "AF_SAME_P_WITHDRAW", False)          # keep the planted AF
+    monkeypatch.setattr(P, "AF_P_BEFORE_QRS", False)             # D393 would withdraw it too (P before each QRS)
     on = P.run_pipeline(sig, mode="A")
     monkeypatch.setattr(P, "AF_SLOW_NOTE", False)
     off = P.run_pipeline(sig, mode="A")

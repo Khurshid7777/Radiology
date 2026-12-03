@@ -35,7 +35,7 @@ SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "wide_complex_ta
 # An arrhythmia on the record answers palpitations itself.
 ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "supraventricular_tachycardia",
                         "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm",
-                        "ventricular_ectopy",
+                        "ventricular_ectopy", "irregular_rhythm_p_before_qrs",   # D393: it replaces irregular_rhythm
                         "wpw_preexcitation"})
 UNREADABLE = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
 # Symptoms that send mode B to a doctor whatever the record shows.

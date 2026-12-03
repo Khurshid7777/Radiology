@@ -1,7 +1,7 @@
 """P waves by the two-channel detector D366 (model C): the lead and the lead minus the record's median beat (D391).
 
 The second channel removes what repeats with every beat (QRS, T, conducted P), so P waves that do not keep a fixed place
-before the QRS — dissociated or blocked P — stand out. Used only by the complete-AV-block rule D391 (accepted there);
+before the QRS — dissociated or blocked P — stand out. Used by the complete-AV-block rule D391/D392 and the AF check D393;
 not a general P detector (D366). The model (models/p_detector/p_cnn_d366_c.onnx, 150 KB) was trained by
 tools/p_detector/cnn_resid.py on open LUDB / QT Database records. Without onnxruntime or the model file
 ``p_train`` returns None and the rule does nothing.
@@ -80,8 +80,8 @@ def grid_gate(d: np.ndarray, cov: float = GRID_COVER, tol_s: float = 0.06) -> np
     return keep
 
 
-def p_train(x: np.ndarray, fs: float, rp500: np.ndarray) -> np.ndarray | None:
-    """The regular P train of one lead, in samples at 500 Hz (``rp500``: R peaks at 500 Hz); None if unavailable."""
+def p_raw(x: np.ndarray, fs: float, rp500: np.ndarray) -> np.ndarray | None:
+    """Every P detection of one lead (region centres, samples at 500 Hz), no grid; None if unavailable (D393)."""
     sess = _session()
     if sess is None or x is None or len(x) < int(2 * fs) or not np.isfinite(x).all():
         return None
@@ -93,5 +93,12 @@ def p_train(x: np.ndarray, fs: float, rp500: np.ndarray) -> np.ndarray | None:
         return None
     on = (1.0 / (1.0 + np.exp(-logit))) >= THRESHOLD
     edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(int), [0]))))
-    raw = np.array([(a + b) // 2 for a, b in zip(edges[::2], edges[1::2]) if b - a >= MIN_REGION], int)
+    return np.array([(a + b) // 2 for a, b in zip(edges[::2], edges[1::2]) if b - a >= MIN_REGION], int)
+
+
+def p_train(x: np.ndarray, fs: float, rp500: np.ndarray) -> np.ndarray | None:
+    """The regular P train of one lead, in samples at 500 Hz (``rp500``: R peaks at 500 Hz); None if unavailable."""
+    raw = p_raw(x, fs, rp500)
+    if raw is None:
+        return None
     return grid_gate(raw) if len(raw) >= 3 else raw

@@ -200,6 +200,8 @@ def test_af_is_withheld_on_a_paced_rhythm(monkeypatch):
         return fs
 
     monkeypatch.setattr(P, "detect_findings", with_af)
+    # The injected AF sits on a synthetic sinus rhythm with a P before every QRS: D393 would rightly withdraw it.
+    monkeypatch.setattr(P, "AF_P_BEFORE_QRS", False)
     # D361 withdraws an AF over the same P before every QRS — the synthetic sinus control would lose the injected AF.
     monkeypatch.setattr(P, "AF_SAME_P_WITHDRAW", False)
     paced = run_pipeline(_spiked_ecg(-0.04), mode="A").findings.codes()

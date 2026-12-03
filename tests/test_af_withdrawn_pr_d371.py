@@ -95,6 +95,7 @@ def test_a_possible_af_from_the_second_path_keeps_the_pr_silent(monkeypatch):
         findings.findings.append(Finding(code="possible_atrial_fibrillation", group="rhythm", label_ru="x",
                                          label_uz="x", confidence=0.6))
     monkeypatch.setattr(P, "_withdraw_af_on_same_p", lambda *a, **k: False)
+    monkeypatch.setattr(P, "AF_P_BEFORE_QRS", False)             # D393 would withdraw it too (P before each QRS)
     res = _d106(monkeypatch, generate_synthetic_ecg(heart_rate_bpm=70, seed=3), second=raise_possible)
     codes = res.findings.codes()
     assert "possible_atrial_fibrillation" in codes and not codes & {"first_degree_av_block", "pr_borderline"}
