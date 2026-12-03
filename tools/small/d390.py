@@ -67,6 +67,9 @@ def score_cmd(files: list[str]) -> None:
     c = Counter(min(set(r["codes_on"]) & EXPL) for r in tx)
     print("   changed by first cause:", dict(c.most_common()))
     print("   AF-labelled among kept '(rule out AF)':", sum(bool({"AFIB", "AFLT"} & set(r["labels"])) for r in kept))
+    miss = [r for r in ok if {"AFIB", "AFLT"} & set(r["labels"]) and r["irr_off"] and not set(r["codes_on"]) & EXPL]
+    lost = [r for r in miss if r["irr_on"] != r["irr_off"]]
+    print(f"(3) AF-labelled with irregular_rhythm and no AF named: {len(miss)}, lost the hint {len(lost)}")
 
 
 def main() -> None:

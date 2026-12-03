@@ -1,5 +1,5 @@
 """D390: pr_borderline goes under a pacemaker like first_degree_av_block; "Irregular rhythm (rule out AF)" drops the
-"(rule out AF)" when another finding names the cause of the irregularity."""
+"(rule out AF)" only when AF / possible AF / flutter is already named (ectopy does not rule AF out)."""
 
 import pytest
 
@@ -19,8 +19,8 @@ def test_pr_borderline_is_withheld_under_a_pacemaker():
     assert "pr_borderline" in P._PACED_EXCLUDES and "first_degree_av_block" in P._PACED_EXCLUDES
 
 
-@pytest.mark.parametrize("cause", ["atrial_fibrillation", "possible_atrial_fibrillation", "ventricular_ectopy",
-                                   "supraventricular_ectopy", "sinus_arrhythmia", "probable_av_block_2to1"])
+@pytest.mark.parametrize("cause", ["atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
+                                   "rr_pause_af"])
 def test_named_cause_drops_rule_out_af(cause):
     fs, audit = FindingSet(findings=[_irr(), _f(cause)]), []
     P._irregular_wording(fs, audit)
@@ -29,8 +29,11 @@ def test_named_cause_drops_rule_out_af(cause):
     assert fs.codes() == {"irregular_rhythm", cause}
 
 
-def test_no_cause_keeps_the_text():
-    fs, audit = FindingSet(findings=[_irr(), _f("sinus_rhythm")]), []
+@pytest.mark.parametrize("other", ["sinus_rhythm", "ventricular_ectopy", "supraventricular_ectopy", "ventricular_bigeminy",
+                                   "sinus_arrhythmia", "sinus_pause", "complete_av_block"])
+def test_ectopy_or_no_cause_keeps_the_hint(other):
+    """Ectopy, sinus arrhythmia, a pause or an AV block can come with a missed AF — the hint stays."""
+    fs, audit = FindingSet(findings=[_irr(), _f(other)]), []
     P._irregular_wording(fs, audit)
     assert fs.by_code("irregular_rhythm").label_ru == "Нерегулярный ритм (исключить ФП)" and not audit
 

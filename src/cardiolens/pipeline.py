@@ -799,22 +799,20 @@ _IRREGULARITY_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation", "a
 
 IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ = "Нерегулярный ритм", "Notekis ritm"
 _IRREGULAR_DEFAULT_RU = "Нерегулярный ритм (исключить ФП)"
-# D390: findings that name the cause of an irregular RR — with one of them "(rule out AF)" is wrong or redundant.
-_IRREGULARITY_EXPLAINED = frozenset({
-    "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "supraventricular_ectopy",
-    "atrial_bigeminy", "atrial_trigeminy", "ventricular_ectopy", "ventricular_bigeminy", "ventricular_trigeminy",
-    "ventricular_couplets", "sinus_arrhythmia", "sinus_pause", "rr_pause_af", "probable_av_block_2to1",
-    "complete_av_block"})
+# D390: AF / flutter already named — "(rule out AF)" next to them contradicts the report. Ectopy, sinus arrhythmia,
+# pauses or AV blocks do NOT rule AF out (review: 20 PTB-XL records with a missed AF lost the hint) — not here.
+_IRREGULARITY_EXPLAINED = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
+                                     "rr_pause_af"})
 
 
 def _irregular_wording(findings: FindingSet, audit: list[str]) -> None:
-    """D390: "Irregular rhythm (rule out AF)" becomes plain "Irregular rhythm" when another finding names the cause
-    (AF itself, flutter, ectopy, sinus arrhythmia, a pause, an AV block). Codes do not change; the D358 text stays."""
+    """D390: "Irregular rhythm (rule out AF)" becomes plain "Irregular rhythm" when AF / possible AF / flutter is
+    already named. Codes do not change; the D358 text stays."""
     f = findings.by_code("irregular_rhythm")
     if f is None or f.label_ru != _IRREGULAR_DEFAULT_RU or not findings.codes() & _IRREGULARITY_EXPLAINED:
         return
     f.label_ru, f.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
-    audit.append("[L4] irregular rhythm: cause named by another finding, '(rule out AF)' dropped (D390)")
+    audit.append("[L4] irregular rhythm: AF / flutter already named, '(rule out AF)' dropped (D390)")
 
 
 def _withhold_rhythm_without_strip(sig: SignalRepresentation, findings: FindingSet, audit: list[str]) -> None:
