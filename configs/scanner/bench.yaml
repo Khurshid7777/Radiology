@@ -19,6 +19,21 @@ sources:
     pediatric:                  # TZ §8: rates above 150 bpm, narrow QRS
       - {name: infant, heart_rate_bpm: [150, 190], age_years: 0.5, qrs_width_scale: 0.65, pr_ms: 100}
       - {name: toddler, heart_rate_bpm: [110, 150], age_years: 2, qrs_width_scale: 0.75, pr_ms: 115}
+    # SD-195/B1: one known ST shift in every lead (microvolts; 100 uV = 1 mm at 10 mm/mV), a sinus rhythm 60-90 bpm
+    st_m200:
+      - {name: st_m200, heart_rate_bpm: [60, 90], st_elevation_uv: -200, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_m100:
+      - {name: st_m100, heart_rate_bpm: [60, 90], st_elevation_uv: -100, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_m50:
+      - {name: st_m50, heart_rate_bpm: [60, 90], st_elevation_uv: -50, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_z0:
+      - {name: st_z0, heart_rate_bpm: [60, 90], st_elevation_uv: 0, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p50:
+      - {name: st_p50, heart_rate_bpm: [60, 90], st_elevation_uv: 50, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p100:
+      - {name: st_p100, heart_rate_bpm: [60, 90], st_elevation_uv: 100, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p200:
+      - {name: st_p200, heart_rate_bpm: [60, 90], st_elevation_uv: 200, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
   ptbxl_dir: data/ptbxl         # optional local PTB-XL (python -m cardiolens.validation.fetch_ptbxl); skipped if absent
 
 # Defaults every slice starts from (ecgscan.bench.render.RenderSpec / degrade.DegradeSpec).
@@ -53,6 +68,35 @@ slices:
   layout_strip:    {layout: "3x4 strip", render: {header: false}, degrade: *photo}   # 3-channel recorder strip (SD-059); no printed speed
   low_res_6ppm:    {render: {px_per_mm: 6.0}, degrade: *photo}   # below the 8 px/mm floor: should be refused
   ptbxl_photo:     {source: ptbxl, degrade: *photo}
+  # SD-195/B1: the ST shift x capture condition (scan 12 px/mm, photo 12, photo 9, messenger copy ~4)
+  stm200_scan: {suite_only: true, source: st_m200, degrade: {jpeg_quality: 95}}
+  stm200_photo12: {suite_only: true, source: st_m200, degrade: *photo}
+  stm200_photo9: {suite_only: true, source: st_m200, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm200_coarse4: {suite_only: true, source: st_m200, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stm100_scan: {suite_only: true, source: st_m100, degrade: {jpeg_quality: 95}}
+  stm100_photo12: {suite_only: true, source: st_m100, degrade: *photo}
+  stm100_photo9: {suite_only: true, source: st_m100, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm100_coarse4: {suite_only: true, source: st_m100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stm50_scan: {suite_only: true, source: st_m50, degrade: {jpeg_quality: 95}}
+  stm50_photo12: {suite_only: true, source: st_m50, degrade: *photo}
+  stm50_photo9: {suite_only: true, source: st_m50, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm50_coarse4: {suite_only: true, source: st_m50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stz0_scan: {suite_only: true, source: st_z0, degrade: {jpeg_quality: 95}}
+  stz0_photo12: {suite_only: true, source: st_z0, degrade: *photo}
+  stz0_photo9: {suite_only: true, source: st_z0, render: {px_per_mm: 9.0}, degrade: *photo}
+  stz0_coarse4: {suite_only: true, source: st_z0, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp50_scan: {suite_only: true, source: st_p50, degrade: {jpeg_quality: 95}}
+  stp50_photo12: {suite_only: true, source: st_p50, degrade: *photo}
+  stp50_photo9: {suite_only: true, source: st_p50, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp50_coarse4: {suite_only: true, source: st_p50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp100_scan: {suite_only: true, source: st_p100, degrade: {jpeg_quality: 95}}
+  stp100_photo12: {suite_only: true, source: st_p100, degrade: *photo}
+  stp100_photo9: {suite_only: true, source: st_p100, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp100_coarse4: {suite_only: true, source: st_p100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp200_scan: {suite_only: true, source: st_p200, degrade: {jpeg_quality: 95}}
+  stp200_photo12: {suite_only: true, source: st_p200, degrade: *photo}
+  stp200_photo9: {suite_only: true, source: st_p200, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp200_coarse4: {suite_only: true, source: st_p200, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
   hr_scan:         {suite_only: true, render: {header_hr: true}, degrade: {jpeg_quality: 95}}     # SD-188: the printed heart rate
   hr_photo:        {suite_only: true, render: {header_hr: true}, degrade: *photo}
   hr_photo_50:     {suite_only: true, render: {header_hr: true, speed_mm_s: 50}, degrade: *photo}
@@ -141,6 +185,9 @@ suites:
   speedhr:                      # SD-188: the recorder's printed heart rate vs ours
     cases_per_slice: 8
     slices: [hr_scan, hr_photo, hr_photo_50, hr_pediatric, hr_6x2]
+  stfid:                        # SD-195/B1: the error the digitisation makes in the ST level
+    cases_per_slice: 4
+    slices: [stm200_scan, stm200_photo12, stm200_photo9, stm200_coarse4, stm100_scan, stm100_photo12, stm100_photo9, stm100_coarse4, stm50_scan, stm50_photo12, stm50_photo9, stm50_coarse4, stz0_scan, stz0_photo12, stz0_photo9, stz0_coarse4, stp50_scan, stp50_photo12, stp50_photo9, stp50_coarse4, stp100_scan, stp100_photo12, stp100_photo9, stp100_coarse4, stp200_scan, stp200_photo12, stp200_photo9, stp200_coarse4]
   colors:                       # SD-178: grid and trace colours
     cases_per_slice: 5
     slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
@@ -169,6 +216,10 @@ metrics:
   wide_lag_s: null              # R8/SD-112: if set, r is also computed after this wider search (reported apart, never the acceptance)
   min_overlap: 0.5              # fraction of the true trace that must overlap after alignment
   snr_cap_db: 60
+  snr100_shift_s: 0.1           # SD-195: SNR as in the open digitisation papers (shift <= 100 ms, mean-centred, no cap), reported beside snr_db
+  st:                           # SD-195/B1: the error of (ST level - isoline) the digitisation makes, around the true R peaks
+    st_window_ms: [80, 120]
+    st_base_ms: [-70, -45]
 
 # External baselines (SD-012). Each runs as a separate process and must write
 # <out_dir>/result.json in ScanResult form (or a per-lead CSV, see ecgscan.bench.digitizers).

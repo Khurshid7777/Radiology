@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.signal import find_peaks
 
 from ecgscan.bench.cases import Case
 from ecgscan.contract import Calibration, Layout, QualitySummary, ScanResult, Source, Trace
@@ -36,6 +37,9 @@ class TraceMetrics:
     coverage: float
     r_wide: float | None = None       # R8/SD-112: r after a wider time-origin search (``wide_lag_s``), if configured
     lag_wide_s: float | None = None
+    snr100_db: float | None = None    # SD-195: SNR as in the open digitisation papers (shift <= 100 ms, mean-centred, no cap)
+    st_err_uv: float | None = None    # SD-195: error of (ST level - isoline) in microvolts, median over beats (+ = ST shown too high)
+    st_beats: int = 0
 
 
 @dataclass
@@ -52,6 +56,9 @@ class CaseMetrics:
     r_wide_median: float | None = None
     rmse_median: float | None = None
     snr_median: float | None = None
+    snr100_median: float | None = None
+    st_err_median_uv: float | None = None      # median over leads of the signed ST error (SD-195)
+    st_abs_median_uv: float | None = None      # median over leads of |ST error|
     r_amp_err_median: float | None = None
     leads_missing: int = 0
     interval_err_ms: dict = field(default_factory=dict)   # name -> |Δ| ms or None
@@ -73,8 +80,61 @@ def _centre(x: np.ndarray) -> np.ndarray:
     return x - np.nanmedian(x)
 
 
+def snr_shifted(truth: np.ndarray, t_start: float, out: np.ndarray, o_start: float, fs: float, *, max_shift_s: float,
+                min_overlap: float) -> float | None:
+    """SD-195: SNR as the open digitisation papers report it (SD-193): the output may be shifted by up to ``max_shift_s`` against
+    the nominal time (the shift giving the best SNR is taken), both signals are centred by their mean over the compared samples,
+    SNR = 10 log10(sum y^2 / sum (y - yhat)^2), no cap. Samples the digitiser did not resolve (NaN) are left out."""
+    g0, o0 = int(round(t_start * fs)), int(round(o_start * fs))
+    n_g, n_o = len(truth), len(out)
+    m = int(round(max_shift_s * fs))
+    best = None
+    for lag in range(-m, m + 1):
+        a, b = max(g0, o0 + lag), min(g0 + n_g, o0 + lag + n_o)
+        if b - a < min_overlap * n_g:
+            continue
+        g = truth[a - g0:b - g0]
+        d = out[a - o0 - lag:b - o0 - lag]
+        ok = np.isfinite(d)
+        if ok.sum() < min_overlap * n_g:
+            continue
+        gc, dc = g[ok] - g[ok].mean(), d[ok] - d[ok].mean()
+        p_sig, p_err = float(np.sum(gc ** 2)), float(np.sum((gc - dc) ** 2))
+        if p_sig <= 0:
+            continue
+        snr = 10 * np.log10(p_sig / max(p_err, 1e-12))
+        if best is None or snr > best:
+            best = snr
+    return None if best is None else float(best)
+
+
+def st_error_uv(g: np.ndarray, d: np.ndarray, fs: float, *, st_ms=(80.0, 120.0), base_ms=(-70.0, -45.0),
+                min_beats: int = 3) -> tuple[float | None, int]:
+    """SD-195/B1: how much the digitisation moves the ST level against the isoline of the same beat (microvolts, + = shown too
+    high). ``g``: the true trace, ``d``: the output on the same samples (NaN where unresolved), both in mV. R peaks come from the truth;
+    per beat: median(d - g) in the ST window (R + ``st_ms``) minus the same in the isoline window (R + ``base_ms``); the median over
+    beats. Independent of any wave delineation: windows only decide where the error is looked at."""
+    x = np.abs(g - np.nanmedian(g))
+    if not np.isfinite(x).any() or float(np.nanmax(x)) <= 0:
+        return None, 0
+    pk, _ = find_peaks(np.nan_to_num(x), height=0.5 * float(np.nanmax(x)), distance=max(1, int(0.3 * fs)))
+    e = d - g
+    a0, a1 = (int(round(v * fs / 1000.0)) for v in st_ms)
+    b0, b1 = (int(round(v * fs / 1000.0)) for v in base_ms)
+    vals = []
+    for p in pk:
+        if p + b0 < 0 or p + a1 >= len(g):
+            continue
+        st, bs = e[p + a0:p + a1], e[p + b0:p + b1]
+        if np.isfinite(st).sum() < 0.5 * len(st) or np.isfinite(bs).sum() < 0.5 * len(bs):
+            continue
+        vals.append((float(np.nanmedian(st)) - float(np.nanmedian(bs))) * 1000.0)
+    return (float(np.median(vals)), len(vals)) if len(vals) >= min_beats else (None, len(vals))
+
+
 def compare_trace(truth: np.ndarray, t_start: float, out: np.ndarray, o_start: float, fs: float, *,
-                  max_lag_s: float, min_overlap: float, snr_cap_db: float) -> dict | None:
+                  max_lag_s: float, min_overlap: float, snr_cap_db: float, snr100_shift_s: float | None = None,
+                  st_cfg: dict | None = None) -> dict | None:
     """Align ``out`` to ``truth`` in time and compare; None if they never overlap enough."""
     g0, o0 = int(round(t_start * fs)), int(round(o_start * fs))
     n_g, n_o = len(truth), len(out)
@@ -99,9 +159,17 @@ def compare_trace(truth: np.ndarray, t_start: float, out: np.ndarray, o_start: f
     err = gc - dc
     p_sig, p_err = float(np.sum(gc ** 2)), float(np.sum(err ** 2))
     snr = snr_cap_db if p_err == 0 else min(snr_cap_db, 10 * np.log10(max(p_sig, 1e-12) / p_err))
-    return {"r": round(r, 4), "rmse_mv": round(float(np.sqrt(np.mean(err ** 2))), 4), "snr_db": round(float(snr), 2),
-            "r_amp_err_mv": round(abs(float(gc.max()) - float(dc.max())), 4), "lag_s": round(lag / fs, 4),
-            "coverage": round(float(ok.sum()) / n_g, 4)}
+    res = {"r": round(r, 4), "rmse_mv": round(float(np.sqrt(np.mean(err ** 2))), 4), "snr_db": round(float(snr), 2),
+           "r_amp_err_mv": round(abs(float(gc.max()) - float(dc.max())), 4), "lag_s": round(lag / fs, 4),
+           "coverage": round(float(ok.sum()) / n_g, 4)}
+    if snr100_shift_s:
+        v = snr_shifted(truth, t_start, out, o_start, fs, max_shift_s=snr100_shift_s, min_overlap=min_overlap)
+        res["snr100_db"] = None if v is None else round(v, 2)
+    if st_cfg:
+        st, n = st_error_uv(g, d, fs, st_ms=tuple(st_cfg.get("st_window_ms", (80.0, 120.0))),
+                            base_ms=tuple(st_cfg.get("st_base_ms", (-70.0, -45.0))))
+        res["st_err_uv"], res["st_beats"] = (None if st is None else round(st, 1)), n
+    return res
 
 
 def truth_scan_result(case: Case) -> ScanResult:
@@ -184,7 +252,8 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
             cm.traces.append(TraceMetrics(tr.lead, tr.kind, None, None, None, None, None, 0.0))
             continue
         c = compare_trace(tr.samples_mv, tr.start_s, out.array(), out.start_s, t.fs,
-                          max_lag_s=mcfg["max_lag_s"], min_overlap=mcfg["min_overlap"], snr_cap_db=mcfg["snr_cap_db"])
+                          max_lag_s=mcfg["max_lag_s"], min_overlap=mcfg["min_overlap"], snr_cap_db=mcfg["snr_cap_db"],
+                          snr100_shift_s=mcfg.get("snr100_shift_s"), st_cfg=mcfg.get("st"))
         if c is None:
             cm.traces.append(TraceMetrics(tr.lead, tr.kind, None, None, None, None, None, 0.0))
             continue
@@ -194,11 +263,16 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
                                  max_lag_s=mcfg["wide_lag_s"], min_overlap=mcfg["min_overlap"], snr_cap_db=mcfg["snr_cap_db"])
         cm.traces.append(TraceMetrics(tr.lead, tr.kind, c["r"], c["rmse_mv"], c["snr_db"], c["r_amp_err_mv"],
                                       c["lag_s"], c["coverage"], wide["r"] if wide else None,
-                                      wide["lag_s"] if wide else None))
+                                      wide["lag_s"] if wide else None, c.get("snr100_db"), c.get("st_err_uv"),
+                                      c.get("st_beats", 0)))
     cm.r_median = _med([x.r for x in cm.traces])
     cm.r_wide_median = _med([x.r_wide for x in cm.traces])
     cm.rmse_median = _med([x.rmse_mv for x in cm.traces])
     cm.snr_median = _med([x.snr_db for x in cm.traces])
+    cm.snr100_median = _med([x.snr100_db for x in cm.traces])
+    st = [x.st_err_uv for x in cm.traces if x.st_err_uv is not None]
+    cm.st_err_median_uv = _med(st)
+    cm.st_abs_median_uv = _med([abs(v) for v in st])
     cm.r_amp_err_median = _med([x.r_amp_err_mv for x in cm.traces])
     try:
         dig = clinical_measurements(res)

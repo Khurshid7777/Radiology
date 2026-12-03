@@ -25,6 +25,8 @@ COLUMNS = [
     ("ok/подтв./отказ/ошибка", "", lambda a: f"{a['ok']}/{a['needs_confirmation']}/{a['rejected']}/{a['errors']}"),
     ("r", "", lambda a: _f(a["r_median"])),
     ("SNR дБ", "", lambda a: _f(a["snr_db_median"], 1)),
+    ("SNR100 дБ", "", lambda a: _f(a.get("snr100_db_median"), 1)),
+    ("ST ош. мкВ (|мед|/смещ.)", "", lambda a: "—" if a.get("st_err_uv_abs") is None else f"{a['st_err_uv_abs']:.0f}/{a['st_err_uv_bias']:+.0f}"),
     ("RMSE мВ", "", lambda a: _f(a["rmse_mv_median"], 3)),
     ("ΔR мВ", "", lambda a: _f(a["r_amp_err_mv_median"], 3)),
     ("RR мс", "", lambda a: _f(a["rr_ms_mae"], 1)),
