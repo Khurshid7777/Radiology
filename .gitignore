@@ -37,6 +37,8 @@ data/edb/
 data/mimic-iv-ecg/
 data/georgia/
 data/sph/
+data/avb_d392/
+data/ptbxl_d392/
 # Telegram collector: photos, signals, session file, dataset (never committed)
 data/telegram/
 # scripts/run_local.sh: background Ollama log
