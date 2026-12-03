@@ -122,6 +122,15 @@ slices:
   stp100_gain5: {suite_only: true, source: st_p100, render: {gain_mm_mv: 5}, degrade: *photo}
   stm100_speed50: {suite_only: true, source: st_m100, render: {speed_mm_s: 50}, degrade: *photo}
   stp100_speed50: {suite_only: true, source: st_p100, render: {speed_mm_s: 50}, degrade: *photo}
+  # SD-195/B1c: realistic baseline wander (0.2-0.4 mV) with the +-100 uV ST shifts
+  stm100_wander02scan: {suite_only: true, source: st_m100, wander_mv: 0.2, degrade: {jpeg_quality: 95}}
+  stp100_wander02scan: {suite_only: true, source: st_p100, wander_mv: 0.2, degrade: {jpeg_quality: 95}}
+  stm100_wander04scan: {suite_only: true, source: st_m100, wander_mv: 0.4, degrade: {jpeg_quality: 95}}
+  stp100_wander04scan: {suite_only: true, source: st_p100, wander_mv: 0.4, degrade: {jpeg_quality: 95}}
+  stm100_wander02photo: {suite_only: true, source: st_m100, wander_mv: 0.2, degrade: *photo}
+  stp100_wander02photo: {suite_only: true, source: st_p100, wander_mv: 0.2, degrade: *photo}
+  stm100_wander04photo: {suite_only: true, source: st_m100, wander_mv: 0.4, degrade: *photo}
+  stp100_wander04photo: {suite_only: true, source: st_p100, wander_mv: 0.4, degrade: *photo}
   hr_scan:         {suite_only: true, render: {header_hr: true}, degrade: {jpeg_quality: 95}}     # SD-188: the printed heart rate
   hr_photo:        {suite_only: true, render: {header_hr: true}, degrade: *photo}
   hr_photo_50:     {suite_only: true, render: {header_hr: true, speed_mm_s: 50}, degrade: *photo}
@@ -216,6 +225,9 @@ suites:
   stfid_hard:                   # SD-195/B1b: ST shifts of +-100 uV in harder conditions
     cases_per_slice: 4
     slices: [stm100_crumple, stp100_crumple, stm100_stains, stp100_stains, stm100_lowlight, stp100_lowlight, stm100_glare, stp100_glare, stm100_faded, stp100_faded, stm100_blur20, stp100_blur20, stm100_blur30, stp100_blur30, stm100_wander1, stp100_wander1, stm100_wander2, stp100_wander2, stm100_thickpen, stp100_thickpen, stm100_gain5, stp100_gain5, stm100_speed50, stp100_speed50]
+  stfid_wander:                 # SD-195/B1c: ST shifts of +-100 uV with realistic baseline wander
+    cases_per_slice: 4
+    slices: [stm100_wander02scan, stp100_wander02scan, stm100_wander04scan, stp100_wander04scan, stm100_wander02photo, stp100_wander02photo, stm100_wander04photo, stp100_wander04photo]
   colors:                       # SD-178: grid and trace colours
     cases_per_slice: 5
     slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
