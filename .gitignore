@@ -38,6 +38,7 @@ data/mimic-iv-ecg/
 data/georgia/
 data/sph/
 data/avb_d392/
+data/at_d393/
 data/ptbxl_d392/
 # Telegram collector: photos, signals, session file, dataset (never committed)
 data/telegram/
