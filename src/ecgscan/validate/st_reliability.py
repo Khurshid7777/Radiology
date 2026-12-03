@@ -12,8 +12,9 @@ from scipy.signal import find_peaks
 
 from ecgscan.contract import ScanResult, Trace
 
-BAD_WARNINGS = ("LEAD_INCOHERENT", "BEATS_INCONSISTENT", "LIMB_LEADS_INCONSISTENT", "LEAD_INCOMPLETE", "TRACE_GAPS",
-                "RHYTHM_INCONSISTENT")
+# LIMB_LEADS_INCONSISTENT is not here (version 2, SD-196): it speaks of the limb leads adding up, fires on compressed copies whose ST is
+# right, and is no sign of a wandering ST level.
+BAD_WARNINGS = ("LEAD_INCOHERENT", "BEATS_INCONSISTENT", "LEAD_INCOMPLETE", "TRACE_GAPS", "RHYTHM_INCONSISTENT")
 
 
 def st_scatter_uv(samples_mv: np.ndarray, fs: float, *, st_ms=(80.0, 120.0), base_ms=(-70.0, -45.0), min_beats: int = 3

@@ -46,6 +46,8 @@ def test_the_verdict_follows_scatter_coverage_and_the_consistency_warnings():
     assert "coverage" in assess(thin)["reasons"]
     warned = make_result(leads={"II": _trace(_beats())}, rhythm=[], warnings=["LEAD_INCOHERENT"])
     assert assess(warned)["reasons"] == ["LEAD_INCOHERENT"]
+    limb = make_result(leads={"II": _trace(_beats())}, rhythm=[], warnings=["LIMB_LEADS_INCONSISTENT"])
+    assert assess(limb)["reliable"] is True                    # version 2: limb-lead consistency does not say the ST level wanders
     refused = make_result(status="rejected", reject_reasons=["GRID_NOT_FOUND"], leads={}, rhythm=[])
     assert assess(refused)["reliable"] is None
 
