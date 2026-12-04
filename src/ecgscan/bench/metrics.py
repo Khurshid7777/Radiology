@@ -40,6 +40,7 @@ class TraceMetrics:
     snr100_db: float | None = None    # SD-195: SNR as in the open digitisation papers (shift <= 100 ms, mean-centred, no cap)
     st_err_uv: float | None = None    # SD-195: error of (ST level - isoline) in microvolts, median over beats (+ = ST shown too high)
     st_beats: int = 0
+    fwave: dict | None = None         # SD-199: fidelity of the 4-9 Hz band (r_f, slope, rms truth / out in microvolts)
 
 
 @dataclass
@@ -59,6 +60,10 @@ class CaseMetrics:
     snr100_median: float | None = None
     st_err_median_uv: float | None = None      # median over leads of the signed ST error (SD-195)
     st_abs_median_uv: float | None = None      # median over leads of |ST error|
+    fwave_r_median: float | None = None          # SD-199: fidelity of the 4-9 Hz band over the traces (median)
+    fwave_slope_median: float | None = None
+    fwave_rms_truth_uv: float | None = None
+    fwave_rms_out_uv: float | None = None
     st_reliable: bool | None = None            # SD-196: the scanner's own verdict on the ST level (from its output only)
     st_scatter_uv: float | None = None
     coverage_med: float | None = None
@@ -142,7 +147,7 @@ def st_error_uv(g: np.ndarray, d: np.ndarray, fs: float, *, st_ms=(80.0, 120.0),
 
 def compare_trace(truth: np.ndarray, t_start: float, out: np.ndarray, o_start: float, fs: float, *,
                   max_lag_s: float, min_overlap: float, snr_cap_db: float, snr100_shift_s: float | None = None,
-                  st_cfg: dict | None = None) -> dict | None:
+                  st_cfg: dict | None = None, fwave: bool = False) -> dict | None:
     """Align ``out`` to ``truth`` in time and compare; None if they never overlap enough."""
     g0, o0 = int(round(t_start * fs)), int(round(o_start * fs))
     n_g, n_o = len(truth), len(out)
@@ -177,6 +182,10 @@ def compare_trace(truth: np.ndarray, t_start: float, out: np.ndarray, o_start: f
         st, n = st_error_uv(g, d, fs, st_ms=tuple(st_cfg.get("st_window_ms", (80.0, 120.0))),
                             base_ms=tuple(st_cfg.get("st_base_ms", (-70.0, -45.0))))
         res["st_err_uv"], res["st_beats"] = (None if st is None else round(st, 1)), n
+    if fwave:
+        from ecgscan.validate.fwaves import fwave_fidelity
+
+        res["fwave"] = fwave_fidelity(g, d, fs)
     return res
 
 
@@ -261,7 +270,7 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
             continue
         c = compare_trace(tr.samples_mv, tr.start_s, out.array(), out.start_s, t.fs,
                           max_lag_s=mcfg["max_lag_s"], min_overlap=mcfg["min_overlap"], snr_cap_db=mcfg["snr_cap_db"],
-                          snr100_shift_s=mcfg.get("snr100_shift_s"), st_cfg=mcfg.get("st"))
+                          snr100_shift_s=mcfg.get("snr100_shift_s"), st_cfg=mcfg.get("st"), fwave=bool(mcfg.get("fwave")))
         if c is None:
             cm.traces.append(TraceMetrics(tr.lead, tr.kind, None, None, None, None, None, 0.0))
             continue
@@ -272,7 +281,7 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
         cm.traces.append(TraceMetrics(tr.lead, tr.kind, c["r"], c["rmse_mv"], c["snr_db"], c["r_amp_err_mv"],
                                       c["lag_s"], c["coverage"], wide["r"] if wide else None,
                                       wide["lag_s"] if wide else None, c.get("snr100_db"), c.get("st_err_uv"),
-                                      c.get("st_beats", 0)))
+                                      c.get("st_beats", 0), c.get("fwave")))
     cm.r_median = _med([x.r for x in cm.traces])
     cm.r_wide_median = _med([x.r_wide for x in cm.traces])
     cm.rmse_median = _med([x.rmse_mv for x in cm.traces])
@@ -294,6 +303,11 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
         cm.artifacts_truth = measure_artifacts(truth_scan_result(case))
     except Exception:                                    # a truth that cannot be measured: the control skips the case
         cm.artifacts_truth = {}
+    fw = [x.fwave for x in cm.traces if x.fwave]
+    cm.fwave_r_median = _med([f["r_f"] for f in fw])
+    cm.fwave_slope_median = _med([f["slope"] for f in fw])
+    cm.fwave_rms_truth_uv = _med([f["rms_truth_uv"] for f in fw])
+    cm.fwave_rms_out_uv = _med([f["rms_out_uv"] for f in fw])
     st = [x.st_err_uv for x in cm.traces if x.st_err_uv is not None]
     cm.st_err_median_uv = _med(st)
     cm.st_abs_median_uv = _med([abs(v) for v in st])

@@ -132,6 +132,20 @@ def add_steps(src: SourceSignal, step_mv: float, rng: np.random.Generator, n: in
     return _same_but(src, out, step_mv=step_mv)
 
 
+def add_fwaves(src: SourceSignal, fwave_uv: float, rng: np.random.Generator) -> SourceSignal:
+    """SD-199: continuous f waves of atrial fibrillation: 4-9 Hz, the frequency wandering around 5-7 Hz, the amplitude modulated 0.5-1x,
+    ``fwave_uv`` microvolts peak in V1 and 0.7 / 0.5 of it in the inferior / other leads."""
+    out = {}
+    for lead, x in src.leads_mv.items():
+        t = np.arange(len(x)) / src.fs
+        f0 = rng.uniform(5.0, 7.0)
+        phase = 2 * np.pi * (f0 * t + 0.6 * np.cumsum(rng.normal(0, 1, len(t))) / src.fs * 8.0)
+        mod = 0.75 + 0.25 * np.sin(2 * np.pi * rng.uniform(0.3, 0.8) * t + rng.uniform(0, 2 * np.pi))
+        gain = 1.0 if lead == "V1" else 0.7 if lead in ("II", "III", "aVF") else 0.5
+        out[lead] = np.asarray(x, dtype=np.float64) + gain * (fwave_uv / 1000.0) * mod * np.sin(phase + rng.uniform(0, 2 * np.pi))
+    return _same_but(src, out, fwave_uv=fwave_uv)
+
+
 def generate_suite(suite_name: str, out_dir: str | Path, *, cases_per_slice: int | None = None,
                    slices: list[str] | None = None) -> tuple[list[Case], dict[str, str]]:
     """Render every case of a suite; returns (cases, {slice: reason}) for skipped slices."""
@@ -162,6 +176,8 @@ def generate_suite(suite_name: str, out_dir: str | Path, *, cases_per_slice: int
                 src = add_mains(src, float(st["mains_uv"]), rng)
             if st.get("step_mv"):
                 src = add_steps(src, float(st["step_mv"]), rng)
+            if st.get("fwave_uv"):
+                src = add_fwaves(src, float(st["fwave_uv"]), rng)
             if rspec.header_hr and src.meta.get("heart_rate_bpm"):      # SD-188: the printed rate is the source's
                 rspec = dataclasses.replace(rspec, hr_bpm=float(src.meta["heart_rate_bpm"]))
             page, truth = render_page(src.leads_mv, src.fs, layout, rspec, fs=float(cfg["fs_hz"]))

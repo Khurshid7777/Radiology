@@ -19,6 +19,8 @@ sources:
     pediatric:                  # TZ §8: rates above 150 bpm, narrow QRS
       - {name: infant, heart_rate_bpm: [150, 190], age_years: 0.5, qrs_width_scale: 0.65, pr_ms: 100}
       - {name: toddler, heart_rate_bpm: [110, 150], age_years: 2, qrs_width_scale: 0.75, pr_ms: 115}
+    afonly:                     # SD-199: atrial fibrillation, no P wave, irregular RR (the f waves are inserted by the slice)
+      - {name: af, heart_rate_bpm: [80, 120], p_amp_scale: 0.0, rr_jitter_ms: 120}
     clean:                      # SD-198: sinus rhythm 60-90 bpm, nothing else
       - {name: clean, heart_rate_bpm: [60, 90]}
     # SD-195/B1: one known ST shift in every lead (microvolts; 100 uV = 1 mm at 10 mm/mV), a sinus rhythm 60-90 bpm
@@ -168,6 +170,22 @@ slices:
   art_step0p5_photo: {suite_only: true, source: clean, step_mv: 0.5, degrade: *photo}
   art_step1p0_scan: {suite_only: true, source: clean, step_mv: 1.0, degrade: {jpeg_quality: 95}}
   art_step1p0_photo: {suite_only: true, source: clean, step_mv: 1.0, degrade: *photo}
+  # SD-199: f waves of 0 / 20 / 50 / 100 / 150 uV peak (V1) on an atrial fibrillation record
+  fw0_scan: {suite_only: true, source: afonly, degrade: {jpeg_quality: 95}}
+  fw0_photo: {suite_only: true, source: afonly, degrade: *photo}
+  fw0_coarse: {suite_only: true, source: afonly, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw20_scan: {suite_only: true, source: afonly, fwave_uv: 20, degrade: {jpeg_quality: 95}}
+  fw20_photo: {suite_only: true, source: afonly, fwave_uv: 20, degrade: *photo}
+  fw20_coarse: {suite_only: true, source: afonly, fwave_uv: 20, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw50_scan: {suite_only: true, source: afonly, fwave_uv: 50, degrade: {jpeg_quality: 95}}
+  fw50_photo: {suite_only: true, source: afonly, fwave_uv: 50, degrade: *photo}
+  fw50_coarse: {suite_only: true, source: afonly, fwave_uv: 50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw100_scan: {suite_only: true, source: afonly, fwave_uv: 100, degrade: {jpeg_quality: 95}}
+  fw100_photo: {suite_only: true, source: afonly, fwave_uv: 100, degrade: *photo}
+  fw100_coarse: {suite_only: true, source: afonly, fwave_uv: 100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw150_scan: {suite_only: true, source: afonly, fwave_uv: 150, degrade: {jpeg_quality: 95}}
+  fw150_photo: {suite_only: true, source: afonly, fwave_uv: 150, degrade: *photo}
+  fw150_coarse: {suite_only: true, source: afonly, fwave_uv: 150, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
   hr_scan:         {suite_only: true, render: {header_hr: true}, degrade: {jpeg_quality: 95}}     # SD-188: the printed heart rate
   hr_photo:        {suite_only: true, render: {header_hr: true}, degrade: *photo}
   hr_photo_50:     {suite_only: true, render: {header_hr: true, speed_mm_s: 50}, degrade: *photo}
@@ -268,6 +286,9 @@ suites:
   artifacts:                    # SD-198: known artefacts of the ECG (wander, noise, mains, step) on clean sinus records
     cases_per_slice: 4
     slices: [art_clean_scan, art_clean_photo, art_wander0p05_scan, art_wander0p05_photo, art_wander0p1_scan, art_wander0p1_photo, art_wander0p25_scan, art_wander0p25_photo, art_wander0p5_scan, art_wander0p5_photo, art_noise10_scan, art_noise10_photo, art_noise20_scan, art_noise20_photo, art_noise60_scan, art_noise60_photo, art_noise120_scan, art_noise120_photo, art_mains10_scan, art_mains10_photo, art_mains20_scan, art_mains20_photo, art_mains60_scan, art_mains60_photo, art_mains120_scan, art_mains120_photo, art_step0p1_scan, art_step0p1_photo, art_step0p2_scan, art_step0p2_photo, art_step0p5_scan, art_step0p5_photo, art_step1p0_scan, art_step1p0_photo]
+  fwaves:                       # SD-199: does digitisation keep the f waves (4-9 Hz)?
+    cases_per_slice: 4
+    slices: [fw0_scan, fw0_photo, fw0_coarse, fw20_scan, fw20_photo, fw20_coarse, fw50_scan, fw50_photo, fw50_coarse, fw100_scan, fw100_photo, fw100_coarse, fw150_scan, fw150_photo, fw150_coarse]
   colors:                       # SD-178: grid and trace colours
     cases_per_slice: 5
     slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
@@ -297,6 +318,7 @@ metrics:
   min_overlap: 0.5              # fraction of the true trace that must overlap after alignment
   snr_cap_db: 60
   snr100_shift_s: 0.1           # SD-195: SNR as in the open digitisation papers (shift <= 100 ms, mean-centred, no cap), reported beside snr_db
+  fwave: true                   # SD-199: fidelity of the 4-9 Hz band (f waves) of every trace
   st:                           # SD-195/B1: the error of (ST level - isoline) the digitisation makes, around the true R peaks
     st_window_ms: [80, 120]
     st_base_ms: [-70, -45]
