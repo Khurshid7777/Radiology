@@ -12,10 +12,10 @@ def band(x: np.ndarray, fs: float, lo: float = 4.0, hi: float = 9.0) -> np.ndarr
     return sosfiltfilt(butter(4, [lo, hi], btype="band", fs=fs, output="sos"), x)
 
 
-def fwave_fidelity(truth: np.ndarray, out: np.ndarray, fs: float, *, pad_ms: float = 100.0, min_samples: int = 500
-                   ) -> dict | None:
+def fwave_fidelity(truth: np.ndarray, out: np.ndarray, fs: float, *, before_ms: float = 100.0, after_ms: float = 350.0,
+                   min_samples: int = 300) -> dict | None:
     """``{"r_f", "slope", "rms_truth_uv", "rms_out_uv"}`` of the 4-9 Hz band of ``out`` against ``truth`` (mV, the same samples; NaN in
-    ``out`` = unresolved), on the samples outside R +- ``pad_ms``. ``slope`` is the regression of the output band on the true band."""
+    ``out`` = unresolved), on the TP part of the record: the samples outside R - ``before_ms`` .. R + ``after_ms`` (the QRS, the ST segment and the T wave, whose own 4-9 Hz energy is not the f waves). ``slope`` is the regression of the output band on the true band."""
     g = np.asarray(truth, dtype=np.float64)
     d = np.asarray(out, dtype=np.float64)
     ok = np.isfinite(d)
@@ -28,9 +28,9 @@ def fwave_fidelity(truth: np.ndarray, out: np.ndarray, fs: float, *, pad_ms: flo
     keep = np.ones(g.size, bool)
     if float(dev.max()) > 0:
         pk, _ = find_peaks(dev, height=0.5 * float(dev.max()), distance=max(1, int(0.3 * fs)))
-        pad = int(round(pad_ms * fs / 1000.0))
+        pre, post = int(round(before_ms * fs / 1000.0)), int(round(after_ms * fs / 1000.0))
         for p in pk:
-            keep[max(0, p - pad):p + pad + 1] = False
+            keep[max(0, p - pre):p + post + 1] = False
     m = int(0.5 * fs)
     keep[:m] = False
     keep[-m:] = False

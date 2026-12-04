@@ -46,6 +46,8 @@ def test_a_faithful_copy_scores_one_a_smoothed_one_loses_amplitude_and_a_flat_on
     nan[2000:2100] = np.nan
     assert fwave_fidelity(g, nan, FS)["r_f"] > 0.95
     assert fwave_fidelity(g[:200], g[:200], FS) is None
+    base = fwave_fidelity(_af(), _af(), FS)                              # no f waves, no T waves: nothing in the TP band
+    assert base is None or base["rms_truth_uv"] < 5
 
 
 def test_the_stand_suite_has_the_levels_and_the_conditions():
