@@ -1259,8 +1259,12 @@ def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         _qt_after_af_withdrawn(findings, audit)
     findings.findings.append(Finding(
         code="second_degree_av_block_mobitz1", group="rhythm",
-        label_ru="АВ-блокада II степени, Мобитц I (Венкебах): PR удлиняется до выпадения QRS",
-        label_uz="II darajali AV blokada, Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi",
+        # D396: "probably" and "check the strip": Mobitz II (a pacing indication) was named Mobitz I 4 times in 93
+        # MIMIC machine labels (review D395).
+        label_ru="АВ-блокада II степени, вероятно Мобитц I (Венкебах): PR удлиняется до выпадения QRS — сверьте с "
+                 "лентой ритма, исключите Мобитц II",
+        label_uz="II darajali AV blokada, ehtimol Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi — ritm lentasi "
+                 "bilan solishtiring, Mobits II ni istisno qiling",
         evidence=[Evidence(feature="wenckebach_events", value="D394")]
         + [Evidence(feature=f"wenckebach_events_{ln}", value=str(k)) for ln, k in got.items()],
         confidence=0.6))

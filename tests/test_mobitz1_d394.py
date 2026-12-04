@@ -97,6 +97,9 @@ def test_named_and_af_withdrawn(monkeypatch):
     assert fs.codes() == {CODE, "lvh"}
     f = fs.by_code(CODE)
     assert "Мобитц I" in f.label_ru and "Venkebax" in f.label_uz and not f.critical
+    # D396: cautious — Mobitz II is not ruled out by the rule
+    assert "вероятно Мобитц I" in f.label_ru and "исключите Мобитц II" in f.label_ru
+    assert "ehtimol Mobits I" in f.label_uz and "Mobits II ni istisno" in f.label_uz
     assert any(e.feature == "wenckebach_events_II" and e.value == "3" for e in f.evidence)
     assert any("(D394)" in a for a in audit)
 
