@@ -311,6 +311,7 @@ def run_pipeline(
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
+    _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
     _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
@@ -1176,6 +1177,99 @@ def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[
                  f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391/D392)")
 
 
+MOBITZ1_P = True                  # D395: accepted 4.12 with HR < 90 (D394 alone was not: 4 false on fast AF)
+MOBITZ1_LEADS = ("II", "V1", "III", "aVF")   # D394: an event in at least two of them
+MOBITZ1_MIN_LEADS = 2
+MOBITZ1_PAUSE = (1.25, 2.2)       # D394: the pause, in medians of RR
+MOBITZ1_PR_S = (0.08, 0.45)       # D394: PR = the latest P this far before the R
+MOBITZ1_PR_DROP_S = 0.04          # D394: PR before the pause minus PR after it
+MOBITZ1_PP_TOL = 0.2              # D394: the two P-P around the blocked P differ by at most this share of their mean
+MOBITZ1_PROG_TOL_S = 0.01         # D394: PR before the pause not shorter than the one before it
+MOBITZ1_HR_MAX = 90.0             # D395 (owner): the 4 false Mobitz I on AF in D394 were at HR 95-141
+_BLOCK_NAMED = ("complete_av_block", "probable_av_block_2to1")
+_D394_REPLACED = ("atrial_fibrillation", "possible_atrial_fibrillation", "irregular_rhythm", "sinus_arrhythmia",
+                  "sinus_bradycardia")
+
+
+def wenckebach_events(det, rp500) -> int:
+    """D394: Wenckebach events in one lead. A pause of 1.25-2.2 median RR holding exactly one P with no QRS within
+    0.45 s; the PR before the pause longer than the PR after it by >= 40 ms and not shorter than the PR before it;
+    the P-P before and after the blocked P within 20 % of their mean. ``det`` and ``rp500``: samples at 500 Hz."""
+    import numpy as np
+
+    if det is None or len(det) == 0 or len(rp500) < 4:
+        return 0
+    rp = np.asarray(rp500, float) / 500.0
+    p = np.sort(np.asarray(det, float)) / 500.0
+    lo, hi = MOBITZ1_PR_S
+    pr = np.full(rp.size, np.nan)
+    pt = np.full(rp.size, np.nan)
+    for j, r in enumerate(rp):
+        c = p[(p <= r - lo) & (p >= r - hi)]
+        if c.size:
+            pr[j], pt[j] = r - c[-1], c[-1]
+    rr = np.diff(rp)
+    med = float(np.median(rr))
+    n = 0
+    for i, d in enumerate(rr):
+        if not (MOBITZ1_PAUSE[0] * med <= d <= MOBITZ1_PAUSE[1] * med):
+            continue
+        if not (np.isfinite(pr[i]) and np.isfinite(pr[i + 1])) or pr[i] - pr[i + 1] < MOBITZ1_PR_DROP_S:
+            continue
+        blk = p[(p > rp[i] + 0.12) & (p < rp[i + 1] - hi)]
+        if blk.size != 1:
+            continue
+        pp1, pp2 = blk[0] - pt[i], pt[i + 1] - blk[0]
+        if abs(pp1 - pp2) > MOBITZ1_PP_TOL * (pp1 + pp2) / 2:
+            continue
+        if i >= 1 and np.isfinite(pr[i - 1]) and pr[i] < pr[i - 1] - MOBITZ1_PROG_TOL_S:
+            continue
+        n += 1
+    return n
+
+
+def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D394: second-degree AV block Mobitz I when Wenckebach events (see ``wenckebach_events``) are seen in at least
+    two of II / V1 / III / aVF. Adults; device records (on a photo these leads are 2.5 s); not under a pacemaker, with
+    flutter or a VT-family code; never where a complete or 2:1 block is named (that critical alert stays);
+    D395: only below 90/min (faster, AF made the same pattern)."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    if (not MOBITZ1_P or norms.get("age_group") == "pediatric" or sig.provenance.digitized
+            or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY or codes & set(_BLOCK_NAMED)
+            or len(m.r_peaks_samples or []) < 4 or not p_resid.available()
+            or m.heart_rate_bpm is None or m.heart_rate_bpm >= MOBITZ1_HR_MAX):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    got = {}
+    for ln in MOBITZ1_LEADS:
+        if ln in sig.lead_names:
+            k = wenckebach_events(p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500), rp500)
+            if k:
+                got[ln] = k
+    if len(got) < MOBITZ1_MIN_LEADS:
+        return
+    dropped = [x.code for x in findings.findings if x.code in _D394_REPLACED]
+    findings.findings = [x for x in findings.findings if x.code not in _D394_REPLACED]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    findings.findings.append(Finding(
+        code="second_degree_av_block_mobitz1", group="rhythm",
+        label_ru="АВ-блокада II степени, Мобитц I (Венкебах): PR удлиняется до выпадения QRS",
+        label_uz="II darajali AV blokada, Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi",
+        evidence=[Evidence(feature="wenckebach_events", value="D394")]
+        + [Evidence(feature=f"wenckebach_events_{ln}", value=str(k)) for ln, k in got.items()],
+        confidence=0.6))
+    if "atrial_fibrillation" in dropped or "possible_atrial_fibrillation" in dropped:
+        _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
+    audit.append("[L4] Mobitz I: Wenckebach events " + ", ".join(f"{ln} {k}" for ln, k in got.items())
+                 + f"; dropped {dropped} (D394)")
+
+
 AF_P_BEFORE_QRS = True            # D393
 AF_P_LEADS = ("II", "V1")         # D393: both
 AF_P_SHARE = 0.8                  # D393: share of QRS (after the first) with a P 80-350 ms before
@@ -1410,7 +1504,9 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
         return None
     # The ratio trigger (RR < finding_ms): not where sinus arrhythmia explains the long cycle (PTB-XL NORM SARRH
     # at 1.82-1.87); the compensatory pause is excluded above.
-    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio or "sinus_arrhythmia" in codes):
+    # D394: nor where Mobitz I is named — its pause is the dropped beat.
+    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio
+                                        or codes & {"sinus_arrhythmia", "second_degree_av_block_mobitz1"}):
         return None
     return Finding(code="sinus_pause", group="rhythm",
                    label_ru=f"Пауза ритма {m.max_rr_ms:.0f} мс (RR ×{m.pause_ratio})",

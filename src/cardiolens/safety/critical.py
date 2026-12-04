@@ -35,7 +35,8 @@ SLOW_HINT = ((" — возможна дисфункция синусового �
              "пересмотр препаратов, замедляющих ритм"),
              (" — sinus tugunining disfunksiyasi (sinus tuguni zaifligi sindromi) yoki AV blokada bo'lishi mumkin: holat "
              "barqaror bo'lsa — Xolter monitoringi, ritmni sekinlashtiruvchi dorilarni qayta ko'rib chiqish"))   # D327
-_AV_BLOCK_NAMED = frozenset({"complete_av_block", "probable_av_block_2to1", "slow_wide_escape_rhythm"})
+_AV_BLOCK_NAMED = frozenset({"complete_av_block", "probable_av_block_2to1", "slow_wide_escape_rhythm",
+                             "second_degree_av_block_mobitz1"})   # D394
 VF_REGULAR_ALERT = ("Правильная тахикардия — исключить ЖТ / ФЖ (D324)",
                     "To'g'ri ritmli taxikardiya — JT / qorinchalar fibrillyatsiyasini istisno qilish")
 LONG_QT_CRITICAL_MS = 500.0   # D241: QTc (as the long-QT rule judged it) that raises the critical alert

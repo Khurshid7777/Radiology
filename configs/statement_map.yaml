@@ -48,6 +48,7 @@ pr_borderline:              {aha: av_conduction, snomed: [], scp: [], code15: []
 short_pr:                   {aha: av_conduction, snomed: [], scp: [], code15: []}   # D283: rule kept, not wired
 slow_wide_escape_rhythm:    {aha: av_conduction, snomed: [], scp: [], code15: []}   # D206: a warning, not a block
 complete_av_block:          {aha: av_conduction, snomed: ["27885002"], scp: [3AVB], code15: []}
+second_degree_av_block_mobitz1: {aha: av_conduction, snomed: ["54016002"], scp: [], code15: []}   # D394
 wpw_preexcitation:          {aha: av_conduction, snomed: ["74390002"], scp: [WPW], code15: []}
 lbbb:                       {aha: intraventricular_conduction, snomed: ["164909002", "733534002"], scp: [CLBBB], code15: ["LBBB"]}
 rbbb:                       {aha: intraventricular_conduction, snomed: ["59118001", "713427006"], scp: [CRBBB], code15: ["RBBB"]}
