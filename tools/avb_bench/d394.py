@@ -86,6 +86,11 @@ def items(name: str):
         from d393 import items as at_items
         yield from at_items(name)
         return
+    if name == "new_d395":                # D395: Challenge 2021 (tools/avb_bench/fetch_d395.py)
+        d = ROOT / "data/avb_d395"
+        for r in json.loads((d / "manifest.json").read_text())["records"]:
+            yield r["path"], r["labels"], lambda r=r: _aged(load_wfdb(str(d / r["path"])), r.get("age"))
+        return
     if name == "new_ptb":
         from d392 import items as d392_items
         yield from d392_items(name)
@@ -155,6 +160,8 @@ AF_CODES = {"atrial_fibrillation", "possible_atrial_fibrillation"}
 
 def kind(r: dict) -> str:
     lab, s = set(r["labels"]), r["set"]
+    if s == "new_d395":
+        return {"AVB2": "mobitz1?avb2", "AVB": "avb_unspec", "AFIB": "af"}.get(r["labels"][0], "ctrl " + r["labels"][0])
     if lab & set(MOBITZ1_DOC):
         return "mobitz1"
     if lab & {"2AVB", "84", "85", "86", "87"}:
@@ -183,7 +190,7 @@ def score_cmd(a) -> None:
         cab = sum("complete_av_block" in r["codes"] for r in g)
         print(f"{k:12s} n={len(g):5d} Mobitz I {len(fired):3d}  AF withdrawn {len(af_w):3d}  alerts changed "
               f"{len(alerts):3d}  complete block named {cab:3d}")
-        if k != "mobitz1":
+        if not k.startswith("mobitz1"):
             for r in fired:
                 print(f"    {r['set']} {r['id']} {r['labels']} hr {r['hr']} off {r.get('codes_off')}")
 
