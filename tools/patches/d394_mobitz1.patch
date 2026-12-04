@@ -1,0 +1,370 @@
+diff --git a/configs/statement_map.yaml b/configs/statement_map.yaml
+index d030bc6..448c64c 100644
+--- a/configs/statement_map.yaml
++++ b/configs/statement_map.yaml
+@@ -48,6 +48,7 @@ pr_borderline:              {aha: av_conduction, snomed: [], scp: [], code15: []
+ short_pr:                   {aha: av_conduction, snomed: [], scp: [], code15: []}   # D283: rule kept, not wired
+ slow_wide_escape_rhythm:    {aha: av_conduction, snomed: [], scp: [], code15: []}   # D206: a warning, not a block
+ complete_av_block:          {aha: av_conduction, snomed: ["27885002"], scp: [3AVB], code15: []}
++second_degree_av_block_mobitz1: {aha: av_conduction, snomed: ["54016002"], scp: [], code15: []}   # D394
+ wpw_preexcitation:          {aha: av_conduction, snomed: ["74390002"], scp: [WPW], code15: []}
+ lbbb:                       {aha: intraventricular_conduction, snomed: ["164909002", "733534002"], scp: [CLBBB], code15: ["LBBB"]}
+ rbbb:                       {aha: intraventricular_conduction, snomed: ["59118001", "713427006"], scp: [CRBBB], code15: ["RBBB"]}
+diff --git a/src/cardiolens/clinical_context.py b/src/cardiolens/clinical_context.py
+index 5e70745..4229ee7 100644
+--- a/src/cardiolens/clinical_context.py
++++ b/src/cardiolens/clinical_context.py
+@@ -27,15 +27,18 @@ ISCHEMIA_ORDER = ("st_elevation", "st_depression", "st_elevation_any", "patholog
+                   "st_elevation_nonspecific", "st_depression_minor")
+ # Findings that can explain a faint by an arrhythmia.
+ SYNCOPE_RHYTHM = frozenset({"long_qt", "short_qt", "complete_av_block", "probable_av_block_2to1", "sinus_bradycardia",
++                            "second_degree_av_block_mobitz1",   # D394
+                             "wpw_preexcitation", "brugada_pattern", "wide_complex_tachycardia",
+                             "wide_qrs_tachycardia", "supraventricular_tachycardia", "lbbb", "rbbb"})
+-SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "wide_complex_tachycardia", "wide_qrs_tachycardia", "long_qt",
++SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",   # D394
++                 "wide_complex_tachycardia", "wide_qrs_tachycardia", "long_qt",
+                  "brugada_pattern", "wpw_preexcitation", "short_qt", "supraventricular_tachycardia", "sinus_bradycardia", "lbbb",
+                  "rbbb")
+ # An arrhythmia on the record answers palpitations itself.
+ ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "supraventricular_tachycardia",
+                         "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm",
+                         "ventricular_ectopy", "irregular_rhythm_p_before_qrs",   # D393: it replaces irregular_rhythm
++                        "second_degree_av_block_mobitz1",   # D394: it replaces irregular_rhythm / AF
+                         "wpw_preexcitation"})
+ UNREADABLE = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
+ # Symptoms that send mode B to a doctor whatever the record shows.
+diff --git a/src/cardiolens/layer5_causal/engine.py b/src/cardiolens/layer5_causal/engine.py
+index 8ddf1ed..8f15f5c 100644
+--- a/src/cardiolens/layer5_causal/engine.py
++++ b/src/cardiolens/layer5_causal/engine.py
+@@ -142,6 +142,7 @@ def _standalone_codes() -> set[str]:
+         # "implausible, maybe an artefact" — D258 rr_pause_af, D282, D284, D292).
+         "rr_pause_af", "electrical_alternans", "ectopic_atrial_rhythm", "probable_av_block_2to1",
+         "irregular_rhythm_p_before_qrs",   # D393
++        "second_degree_av_block_mobitz1",  # D394
+     }
+ 
+ 
+diff --git a/src/cardiolens/pipeline.py b/src/cardiolens/pipeline.py
+index 9a85e8a..86ae628 100644
+--- a/src/cardiolens/pipeline.py
++++ b/src/cardiolens/pipeline.py
+@@ -311,6 +311,7 @@ def run_pipeline(
+                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
+     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
+     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
++    _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
+     _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
+     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
+     pc = cfg.pause
+@@ -1176,6 +1177,96 @@ def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[
+                  f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391/D392)")
+ 
+ 
++MOBITZ1_P = False                 # D394: not accepted 4.12 (5 false on controls, 4 AF withdrawn)
++MOBITZ1_LEADS = ("II", "V1", "III", "aVF")   # D394: an event in at least two of them
++MOBITZ1_MIN_LEADS = 2
++MOBITZ1_PAUSE = (1.25, 2.2)       # D394: the pause, in medians of RR
++MOBITZ1_PR_S = (0.08, 0.45)       # D394: PR = the latest P this far before the R
++MOBITZ1_PR_DROP_S = 0.04          # D394: PR before the pause minus PR after it
++MOBITZ1_PP_TOL = 0.2              # D394: the two P-P around the blocked P differ by at most this share of their mean
++MOBITZ1_PROG_TOL_S = 0.01         # D394: PR before the pause not shorter than the one before it
++_BLOCK_NAMED = ("complete_av_block", "probable_av_block_2to1")
++_D394_REPLACED = ("atrial_fibrillation", "possible_atrial_fibrillation", "irregular_rhythm", "sinus_arrhythmia",
++                  "sinus_bradycardia")
++
++
++def wenckebach_events(det, rp500) -> int:
++    """D394: Wenckebach events in one lead. A pause of 1.25-2.2 median RR holding exactly one P with no QRS within
++    0.45 s; the PR before the pause longer than the PR after it by >= 40 ms and not shorter than the PR before it;
++    the P-P before and after the blocked P within 20 % of their mean. ``det`` and ``rp500``: samples at 500 Hz."""
++    import numpy as np
++
++    if det is None or len(det) == 0 or len(rp500) < 4:
++        return 0
++    rp = np.asarray(rp500, float) / 500.0
++    p = np.sort(np.asarray(det, float)) / 500.0
++    lo, hi = MOBITZ1_PR_S
++    pr = np.full(rp.size, np.nan)
++    pt = np.full(rp.size, np.nan)
++    for j, r in enumerate(rp):
++        c = p[(p <= r - lo) & (p >= r - hi)]
++        if c.size:
++            pr[j], pt[j] = r - c[-1], c[-1]
++    rr = np.diff(rp)
++    med = float(np.median(rr))
++    n = 0
++    for i, d in enumerate(rr):
++        if not (MOBITZ1_PAUSE[0] * med <= d <= MOBITZ1_PAUSE[1] * med):
++            continue
++        if not (np.isfinite(pr[i]) and np.isfinite(pr[i + 1])) or pr[i] - pr[i + 1] < MOBITZ1_PR_DROP_S:
++            continue
++        blk = p[(p > rp[i] + 0.12) & (p < rp[i + 1] - hi)]
++        if blk.size != 1:
++            continue
++        pp1, pp2 = blk[0] - pt[i], pt[i + 1] - blk[0]
++        if abs(pp1 - pp2) > MOBITZ1_PP_TOL * (pp1 + pp2) / 2:
++            continue
++        if i >= 1 and np.isfinite(pr[i - 1]) and pr[i] < pr[i - 1] - MOBITZ1_PROG_TOL_S:
++            continue
++        n += 1
++    return n
++
++
++def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
++    """D394: second-degree AV block Mobitz I when Wenckebach events (see ``wenckebach_events``) are seen in at least
++    two of II / V1 / III / aVF. Adults; device records (on a photo these leads are 2.5 s); not under a pacemaker, with
++    flutter or a VT-family code; never where a complete or 2:1 block is named (that critical alert stays)."""
++    import numpy as np
++
++    from cardiolens.layer3_measure import p_resid
++
++    codes = findings.codes()
++    if (not MOBITZ1_P or norms.get("age_group") == "pediatric" or sig.provenance.digitized
++            or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY or codes & set(_BLOCK_NAMED)
++            or len(m.r_peaks_samples or []) < 4 or not p_resid.available()):
++        return
++    fs = float(sig.sampling_rate_hz)
++    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
++    got = {}
++    for ln in MOBITZ1_LEADS:
++        if ln in sig.lead_names:
++            k = wenckebach_events(p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500), rp500)
++            if k:
++                got[ln] = k
++    if len(got) < MOBITZ1_MIN_LEADS:
++        return
++    dropped = [x.code for x in findings.findings if x.code in _D394_REPLACED]
++    findings.findings = [x for x in findings.findings if x.code not in _D394_REPLACED]
++    if "atrial_fibrillation" in dropped:
++        _qt_after_af_withdrawn(findings, audit)
++    findings.findings.append(Finding(
++        code="second_degree_av_block_mobitz1", group="rhythm",
++        label_ru="АВ-блокада II степени, Мобитц I (Венкебах): PR удлиняется до выпадения QRS",
++        label_uz="II darajali AV blokada, Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi",
++        evidence=[Evidence(feature="wenckebach_events", value="D394")]
++        + [Evidence(feature=f"wenckebach_events_{ln}", value=str(k)) for ln, k in got.items()],
++        confidence=0.6))
++    if "atrial_fibrillation" in dropped or "possible_atrial_fibrillation" in dropped:
++        _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
++    audit.append("[L4] Mobitz I: Wenckebach events " + ", ".join(f"{ln} {k}" for ln, k in got.items())
++                 + f"; dropped {dropped} (D394)")
++
++
+ AF_P_BEFORE_QRS = True            # D393
+ AF_P_LEADS = ("II", "V1")         # D393: both
+ AF_P_SHARE = 0.8                  # D393: share of QRS (after the first) with a P 80-350 ms before
+@@ -1410,7 +1501,9 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
+         return None
+     # The ratio trigger (RR < finding_ms): not where sinus arrhythmia explains the long cycle (PTB-XL NORM SARRH
+     # at 1.82-1.87); the compensatory pause is excluded above.
+-    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio or "sinus_arrhythmia" in codes):
++    # D394: nor where Mobitz I is named — its pause is the dropped beat.
++    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio
++                                        or codes & {"sinus_arrhythmia", "second_degree_av_block_mobitz1"}):
+         return None
+     return Finding(code="sinus_pause", group="rhythm",
+                    label_ru=f"Пауза ритма {m.max_rr_ms:.0f} мс (RR ×{m.pause_ratio})",
+diff --git a/src/cardiolens/safety/critical.py b/src/cardiolens/safety/critical.py
+index 8730321..ef1e15e 100644
+--- a/src/cardiolens/safety/critical.py
++++ b/src/cardiolens/safety/critical.py
+@@ -35,7 +35,8 @@ SLOW_HINT = ((" — возможна дисфункция синусового 
+              "пересмотр препаратов, замедляющих ритм"),
+              (" — sinus tugunining disfunksiyasi (sinus tuguni zaifligi sindromi) yoki AV blokada bo'lishi mumkin: holat "
+              "barqaror bo'lsa — Xolter monitoringi, ritmni sekinlashtiruvchi dorilarni qayta ko'rib chiqish"))   # D327
+-_AV_BLOCK_NAMED = frozenset({"complete_av_block", "probable_av_block_2to1", "slow_wide_escape_rhythm"})
++_AV_BLOCK_NAMED = frozenset({"complete_av_block", "probable_av_block_2to1", "slow_wide_escape_rhythm",
++                             "second_degree_av_block_mobitz1"})   # D394
+ VF_REGULAR_ALERT = ("Правильная тахикардия — исключить ЖТ / ФЖ (D324)",
+                     "To'g'ri ritmli taxikardiya — JT / qorinchalar fibrillyatsiyasini istisno qilish")
+ LONG_QT_CRITICAL_MS = 500.0   # D241: QTc (as the long-QT rule judged it) that raises the critical alert
+diff --git a/tests/test_mobitz1_d394.py b/tests/test_mobitz1_d394.py
+new file mode 100644
+index 0000000..191b32f
+--- /dev/null
++++ b/tests/test_mobitz1_d394.py
+@@ -0,0 +1,182 @@
++"""D394: second-degree AV block Mobitz I (Wenckebach) by the D366 P detections — Wenckebach events in two leads."""
++from types import SimpleNamespace
++
++import numpy as np
++import pytest
++
++import cardiolens.pipeline as P
++from cardiolens.clinical_context import ARRHYTHMIA, SYNCOPE_ORDER, SYNCOPE_RHYTHM
++from cardiolens.contracts.features import Measurements
++from cardiolens.contracts.findings import Evidence, Finding, FindingSet
++from cardiolens.layer3_measure import p_resid
++from cardiolens.safety.critical import _AV_BLOCK_NAMED
++
++FS = 500
++LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
++CODE = "second_degree_av_block_mobitz1"
++
++
++@pytest.fixture(autouse=True)
++def _no_pr_rerun(monkeypatch):
++    """The stub signal has no patient for the PR rule (D371) the rule re-runs; tested on its own below. The rule is
++    tested switched on (the flag is off: D394 not accepted)."""
++    monkeypatch.setattr(P, "_pr_after_af_withdrawn", lambda *a, **k: None)
++    monkeypatch.setattr(P, "MOBITZ1_P", True)
++
++
++def _wenck(groups=3, pp=0.8, prs=(0.16, 0.22, 0.26)):
++    """4:3 Wenckebach: P every ``pp`` s, PR lengthening over the group, the last P of each group blocked.
++    Returns (P centres, R peaks) at 500 Hz."""
++    p, r = [], []
++    t = 0.3
++    for _ in range(groups):
++        for pr in prs:
++            p.append(t)
++            r.append(t + pr)
++            t += pp
++        p.append(t)                       # blocked
++        t += pp
++    p.append(t)
++    r.append(t + prs[0])
++    return (np.array(p) * FS).astype(int), (np.array(r) * FS).astype(int)
++
++
++def _sig(digitized=False, leads=LEADS):
++    return SimpleNamespace(sampling_rate_hz=FS, lead_names=leads, lead=lambda ln: np.full(5000, float(LEADS.index(ln))),
++                           provenance=SimpleNamespace(digitized=digitized))
++
++
++def _run(monkeypatch, codes, det=None, age_group="adult", digitized=False, leads=LEADS, rp=None):
++    p, r = _wenck()
++    rp = r if rp is None else rp
++    det = det if det is not None else {"II": p, "V1": p}
++    monkeypatch.setattr(p_resid, "available", lambda: True)
++    monkeypatch.setattr(p_resid, "p_raw", lambda x, fs, rp500: det.get(LEADS[int(x[0])]))
++    fs = FindingSet(findings=[Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.7) for c in codes])
++    m = Measurements(heart_rate_bpm=56.0, r_peaks_samples=list(map(int, rp)))
++    audit: list[str] = []
++    P._mobitz1_by_p(_sig(digitized, leads), m, {"age_group": age_group}, fs, audit)
++    return fs, audit
++
++
++def test_frozen(monkeypatch):
++    monkeypatch.undo()
++    assert P.MOBITZ1_P is False                   # D394 acceptance not passed (4.12)
++    assert P.MOBITZ1_LEADS == ("II", "V1", "III", "aVF") and P.MOBITZ1_MIN_LEADS == 2
++    assert (P.MOBITZ1_PAUSE, P.MOBITZ1_PR_S, P.MOBITZ1_PR_DROP_S, P.MOBITZ1_PP_TOL, P.MOBITZ1_PROG_TOL_S) == (
++        (1.25, 2.2), (0.08, 0.45), 0.04, 0.2, 0.01)
++
++
++def test_events_on_wenckebach():
++    p, r = _wenck()
++    assert P.wenckebach_events(p, r) == 3
++
++
++def test_no_events_on_sinus_or_without_the_pattern():
++    p, r = _wenck()
++    # Regular sinus rhythm, constant PR: no pause.
++    sp = np.arange(0.3, 9.5, 0.8)
++    assert P.wenckebach_events((sp * FS).astype(int), ((sp + 0.16) * FS).astype(int)) == 0
++    # The blocked P not seen (hidden in T): no event.
++    blocked = set(p.tolist()) - {int(x - 0.16 * FS) for x in r} - {int(x - 0.22 * FS) for x in r} \
++        - {int(x - 0.26 * FS) for x in r}
++    assert blocked and P.wenckebach_events(np.array(sorted(set(p.tolist()) - blocked)), r) == 0
++    # The PR does not shorten after the pause (constant PR): not Wenckebach.
++    p2, r2 = _wenck(prs=(0.2, 0.2, 0.2))
++    assert P.wenckebach_events(p2, r2) == 0
++    # A premature blocked P (blocked PAC): the P-P around it are unequal.
++    pac = np.array([x - int(0.3 * FS) if x in blocked else x for x in p.tolist()])
++    assert P.wenckebach_events(pac, r) == 0
++    assert P.wenckebach_events(None, r) == 0 and P.wenckebach_events(p, r[:3]) == 0
++
++
++def test_named_and_af_withdrawn(monkeypatch):
++    fs, audit = _run(monkeypatch, ["atrial_fibrillation", "irregular_rhythm", "sinus_bradycardia", "lvh"])
++    assert fs.codes() == {CODE, "lvh"}
++    f = fs.by_code(CODE)
++    assert "Мобитц I" in f.label_ru and "Venkebax" in f.label_uz and not f.critical
++    assert any(e.feature == "wenckebach_events_II" and e.value == "3" for e in f.evidence)
++    assert any("(D394)" in a for a in audit)
++
++
++def test_sinus_arrhythmia_and_possible_af_withdrawn(monkeypatch):
++    fs, _ = _run(monkeypatch, ["sinus_rhythm", "sinus_arrhythmia"])
++    assert fs.codes() == {"sinus_rhythm", CODE}
++    fs, _ = _run(monkeypatch, ["possible_atrial_fibrillation"])
++    assert fs.codes() == {CODE}
++
++
++def test_pr_rule_runs_only_after_af_withdrawn(monkeypatch):
++    seen = []
++    monkeypatch.setattr(P, "_pr_after_af_withdrawn", lambda sig, m, findings, audit, norms=None: seen.append(
++        findings.codes()))
++    _run(monkeypatch, ["sinus_rhythm"])
++    assert not seen
++    _run(monkeypatch, ["atrial_fibrillation"])
++    assert seen and "atrial_fibrillation" not in seen[0]
++
++
++def test_qtc_after_af_withdrawn(monkeypatch):
++    p, r = _wenck()
++    monkeypatch.setattr(p_resid, "available", lambda: True)
++    monkeypatch.setattr(p_resid, "p_raw", lambda x, fs, rp500: p)
++    q = Finding(code="qtc_unreliable_af", group="interval", label_ru="q", label_uz="q", confidence=0.6,
++                evidence=[Evidence(feature="qtc_ms", value="510"), Evidence(feature="formula", value="Fridericia")])
++    fs = FindingSet(findings=[Finding(code="atrial_fibrillation", group="rhythm", label_ru="a", label_uz="a",
++                                      confidence=0.8), q])
++    P._mobitz1_by_p(_sig(), Measurements(heart_rate_bpm=56.0, r_peaks_samples=r.tolist()), {}, fs, [])
++    assert "long_qt" in fs.codes() and "qtc_unreliable_af" not in fs.codes()
++
++
++def test_one_lead_is_not_enough_two_of_four_are(monkeypatch):
++    p, _ = _wenck()
++    fs, audit = _run(monkeypatch, ["atrial_fibrillation"], det={"II": p})
++    assert fs.codes() == {"atrial_fibrillation"} and not audit
++    fs, _ = _run(monkeypatch, ["atrial_fibrillation"], det={"III": p, "aVF": p})
++    assert fs.codes() == {CODE}
++
++
++@pytest.mark.parametrize("kw", [
++    {"age_group": "pediatric"},
++    {"digitized": True},
++    {"codes": ["paced_rhythm"]},
++    {"codes": ["atrial_flutter"]},
++    {"codes": ["wide_qrs_tachycardia"]},
++    {"codes": ["ventricular_tachycardia"]},
++    {"codes": ["complete_av_block", "irregular_rhythm"]},   # the critical alert stays (D394: owner's decision)
++    {"codes": ["probable_av_block_2to1"]},
++])
++def test_gates(monkeypatch, kw):
++    codes = kw.pop("codes", ["atrial_fibrillation"])
++    fs, audit = _run(monkeypatch, codes, **kw)
++    assert fs.codes() == set(codes) and not audit
++
++
++def test_too_few_qrs_flag_off_and_no_detector(monkeypatch):
++    _p, r = _wenck()
++    fs, audit = _run(monkeypatch, ["atrial_fibrillation"], rp=r[:3])
++    assert fs.codes() == {"atrial_fibrillation"} and not audit
++    monkeypatch.setattr(P, "MOBITZ1_P", False)
++    fs, audit = _run(monkeypatch, ["atrial_fibrillation"])
++    assert fs.codes() == {"atrial_fibrillation"} and not audit
++    monkeypatch.setattr(P, "MOBITZ1_P", True)
++    fs, audit = _run(monkeypatch, ["atrial_fibrillation"], det={})        # the detector returns None
++    assert fs.codes() == {"atrial_fibrillation"} and not audit
++    monkeypatch.setattr(p_resid, "available", lambda: False)
++    fs = FindingSet(findings=[])
++    P._mobitz1_by_p(_sig(), Measurements(heart_rate_bpm=56.0, r_peaks_samples=r.tolist()), {}, fs, [])
++    assert not fs.codes()
++
++
++def test_ratio_pause_not_named_under_mobitz1():
++    from cardiolens.config import load_app_config
++    pc = load_app_config().pause
++    m = Measurements(heart_rate_bpm=56.0, r_peaks_samples=[0, 400, 800, 1550, 1950], max_rr_ms=1500.0,
++                     pause_ratio=1.9)
++    assert pc.finding_ms > 1500 and pc.ratio <= 1.9
++    assert P._pause_finding(m, pc, {"sinus_rhythm"}, set()) is not None
++    assert P._pause_finding(m, pc, {"sinus_rhythm", CODE}, set()) is None
++
++
++def test_code_is_wired():
++    assert CODE in _AV_BLOCK_NAMED and CODE in SYNCOPE_RHYTHM and CODE in SYNCOPE_ORDER and CODE in ARRHYTHMIA
