@@ -66,6 +66,7 @@ class CaseMetrics:
     warnings: list[str] = field(default_factory=list)
     artifacts: dict = field(default_factory=dict)        # SD-198: wander / noise / mains / step measured on the output
     artifact_codes: list[str] = field(default_factory=list)
+    artifacts_truth: dict = field(default_factory=dict)  # the same four measures on the true signal (SD-198 control on real records)
     r_amp_err_median: float | None = None
     leads_missing: int = 0
     interval_err_ms: dict = field(default_factory=dict)   # name -> |Δ| ms or None
@@ -287,6 +288,12 @@ def score_case(case: Case, digitizer: str, run, reference: dict, cfg: dict) -> C
 
     found = assess_artifacts(res, load_yaml("pipeline").get("validate", {}).get("artifacts"))
     cm.artifacts, cm.artifact_codes = found["values"], found["codes"]
+    try:
+        from ecgscan.validate.artifacts import measure as measure_artifacts
+
+        cm.artifacts_truth = measure_artifacts(truth_scan_result(case))
+    except Exception:                                    # a truth that cannot be measured: the control skips the case
+        cm.artifacts_truth = {}
     st = [x.st_err_uv for x in cm.traces if x.st_err_uv is not None]
     cm.st_err_median_uv = _med(st)
     cm.st_abs_median_uv = _med([abs(v) for v in st])
