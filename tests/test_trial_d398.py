@@ -87,10 +87,17 @@ def test_deid_strips_exif_names_and_patient_fields(tmp_path):
 def test_deid_refuses_pdf_and_missing_files_before_writing(tmp_path):
     src, out = tmp_path / "clinic", tmp_path / "copy"
     src.mkdir()
+    _jpeg_with_exif(src / "good.jpg")
     (src / "a.pdf").write_bytes(b"%PDF-1.4 Ivanov")
-    _manifest(src, [{"id": "1", "photos": "a.pdf", "split": "tune"}])
-    with pytest.raises(ValueError, match="PDF"):
+    _manifest(src, [{"id": "1", "photos": "good.jpg", "split": "tune"}, {"id": "2", "photos": "a.pdf", "split": "tune"}])
+    with pytest.raises(ValueError, match="record 2: photo 1: PDF"):
         trial.deid(src, out)
+    assert not out.exists() and not list(tmp_path.glob(".deid_*"))     # no partial copy of record 1
+    (src / "bad.jpg").write_bytes(b"\xff\xd8\xff\xe0 Ivanov broken")
+    _manifest(src, [{"id": "1", "photos": "bad.jpg", "split": "tune"}])
+    with pytest.raises(ValueError, match=r"record 1: photo 1 not readable") as e:
+        trial.deid(src, out)
+    assert "bad.jpg" not in str(e.value) and not out.exists()
     _manifest(src, [{"id": "1", "photos": "missing.jpg", "split": "tune"}])
     with pytest.raises(ValueError, match="not found"):
         trial.deid(src, tmp_path / "copy2")
@@ -135,4 +142,41 @@ def test_run_reads_the_photo_the_site_way_and_reports_numbers_only(tmp_path):
     assert "refused" in rows[1]
     text = rep.read_text(encoding="utf-8")
     assert "## check: 1 записей" in text and "## tune: 1 записей" in text and "Прочитано снимков: 1 / 1" in text
-    assert "| SR | 1 |" in text and "p.png" not in text and "orig" not in text
+    assert "| SR | 1 | 1 / 1 | 1 / 1 |" in text and "p.png" not in text and "orig" not in text
+
+
+def test_deid_keeps_standard_leads_only_and_reads_semicolon_tables(tmp_path):
+    src, out = tmp_path / "clinic", tmp_path / "copy"
+    src.mkdir()
+    _jpeg_with_exif(src / "a.jpg")
+    t = np.arange(2500) / 500.0
+    rows = "\n".join(f"{100 * np.sin(2 * np.pi * x):.1f},{50 * np.cos(2 * np.pi * x):.1f}" for x in t)
+    (src / "a.csv").write_text("Ivanov Ivan 1980,II\n" + rows + "\n", encoding="utf-8")
+    (src / "manifest.csv").write_text("id;photos;original;split;csv_fs;csv_unit\n1;a.jpg;a.csv;check;500;uv\n",
+                                      encoding="utf-8-sig")
+    trial.deid(src, out)
+    z = np.load(out / "1/orig.npz", allow_pickle=False)
+    assert [str(v) for v in z["leads"]] == ["II"] and z["signal"].shape == (1, 2500)
+    with pytest.raises(ValueError, match="not empty"):
+        trial.deid(src, out)
+
+
+def test_ids_7_and_007_are_the_same_record(tmp_path):
+    _manifest(tmp_path, [{"id": "7", "photos": "a.jpg", "split": "check"}, {"id": "007", "photos": "b.jpg", "split": "tune"}])
+    with pytest.raises(ValueError, match="repeats"):
+        trial.read_manifest(tmp_path / "manifest.csv")
+
+
+def test_site_gates_count_as_flagged():
+    from types import SimpleNamespace
+
+    from cardiolens.contracts.features import Measurements
+    from cardiolens.contracts.findings import Finding, FindingSet
+
+    res = SimpleNamespace(measurements=Measurements(heart_rate_bpm=60.0),
+                          findings=FindingSet(findings=[Finding(code="no_ecg_signal", group="quality", label_ru="x",
+                                                                label_uz="x", confidence=0.9)]),
+                          signal=SimpleNamespace(provenance=SimpleNamespace(notes=[], confidence=0.5)),
+                          safety=SimpleNamespace(alerts=[]))
+    s = trial.summary(res)
+    assert s["gated"] and s["flagged"] and s["rr_ms"] == 1000.0

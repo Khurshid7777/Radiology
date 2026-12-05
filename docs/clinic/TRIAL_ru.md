@@ -14,7 +14,7 @@
   ST, блокады, экстрасистолы, записи с помехами.
 
 ## 2. Папка и таблица
-Одна папка, в ней файлы и `manifest.csv` (можно сделать в Excel → «Сохранить как CSV UTF-8»):
+Одна папка, в ней файлы и `manifest.csv` (можно сделать в Excel → «Сохранить как CSV UTF-8»; разделитель `,` или `;` — оба читаются):
 
 ```
 id,photos,original,split,device,phone,ref,age,sex,csv_fs,csv_unit
@@ -42,13 +42,13 @@ sudo mkdir -p /srv/cardiolens-trial && sudo chown ubuntu /srv/cardiolens-trial
 # с вашего компьютера:  scp -r ПАПКА ubuntu@149.202.70.147:/srv/cardiolens-trial/in1
 cd /opt/cardiolens
 C="sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm --no-deps -v /srv/cardiolens-trial:/trial cardiolens"
-$C python -m cardiolens.trial deid /trial/in1 /trial/out1     # обезличенная копия
-sudo rm -rf /srv/cardiolens-trial/in1                         # исходники больше не нужны на сервере
-$C python -m cardiolens.trial run /trial/out1                  # прогон тем же путём, что сайт
+$C python -m cardiolens.trial deid /trial/in1 /trial/out1 && sudo rm -rf /srv/cardiolens-trial/in1   # копия; исходники — только после успеха
+$C python -m cardiolens.trial run /trial/out1                  # прогон тем же путём, что сайт (лучше вне часов работы)
 cat /srv/cardiolens-trial/out1/_report/report.md
 ```
-`deid` сначала проверяет всю таблицу и наличие всех файлов; при ошибке ничего не копирует и пишет, какая строка
-неверна. В копии: фото — PNG без EXIF (без GPS, времени, модели телефона); оригинал — только сигнал (без имени, ID,
+`deid` сначала читает и очищает все файлы в памяти, а копию пишет во временную папку и переименовывает в `out1` только
+целиком; при ошибке копии нет, а сообщение называет номер записи и номер фото, без имён файлов. Папка `out1` должна быть
+новой. Прогон идёт на сервере сайта: для 20–30 записей это несколько минут, сайт в это время отвечает медленнее. В копии: фото — PNG без EXIF (без GPS, времени, модели телефона); оригинал — только сигнал (без имени, ID,
 даты рождения, адреса из файла).
 
 ## 4. Что прислать мне

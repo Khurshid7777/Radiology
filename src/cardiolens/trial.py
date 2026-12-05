@@ -31,6 +31,10 @@ from pathlib import Path
 
 import numpy as np
 
+from ecgscan.contract.models import STANDARD_LEADS
+
+PHOTO_GATES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})   # = telegram.analyze
+
 REF = {
     "SR": {"sinus_rhythm", "sinus_arrhythmia"},
     "SB": {"sinus_bradycardia"},
@@ -66,14 +70,18 @@ def read_manifest(path: Path) -> list[dict]:
     """The rows, checked: a bad id, split, ref category or sex stops everything (nothing half-copied)."""
     rows, seen = [], set()
     with path.open(encoding="utf-8-sig", newline="") as fh:
-        for n, r in enumerate(csv.DictReader(fh), start=2):
+        first = fh.readline()
+        fh.seek(0)
+        first = first.removeprefix("\ufeff")
+        delim = ";" if ";" in first and "," not in first else ","   # Excel in a Russian / Uzbek locale writes ";"
+        for n, r in enumerate(csv.DictReader(fh, delimiter=delim), start=2):
             r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
             rid = r.get("id", "")
             if not _ID.match(rid):
                 raise ValueError(f"manifest line {n}: id must be digits only (1-6), got {rid!r}")
-            if rid in seen:
+            if int(rid) in seen:
                 raise ValueError(f"manifest line {n}: id {rid} repeats")
-            seen.add(rid)
+            seen.add(int(rid))
             if r.get("split") not in SPLITS:
                 raise ValueError(f"manifest line {n}: split must be check or tune")
             bad = [c for c in _split_list(r.get("ref")) if c not in REF]
@@ -96,14 +104,14 @@ def _age(r: dict) -> float | None:
         raise ValueError(f"record {r['id']}: age must be a number") from e
 
 
-def deid_photo(src: Path, dst: Path) -> None:
-    """The picture upright, as PNG, with no metadata (EXIF, text chunks). HEIC is read; a PDF is refused (a device
-    PDF prints the patient's name in the page and carries it in the file)."""
+def clean_photo(src: Path):
+    """The picture upright, with no metadata (EXIF, XMP, ICC, text chunks): a fresh RGB image. HEIC is read; a PDF
+    is refused (a device PDF prints the patient's name in the page and carries it in the file)."""
     from PIL import Image, ImageOps
 
     head = src.read_bytes()[:16]
     if head.startswith(b"%PDF"):
-        raise ValueError(f"{src.name}: PDF is not taken — photograph or scan the page with the name covered")
+        raise ValueError("PDF is not taken — photograph or scan the page with the name covered")
     if head[4:8] == b"ftyp":
         import pillow_heif
 
@@ -112,11 +120,22 @@ def deid_photo(src: Path, dst: Path) -> None:
         clean = ImageOps.exif_transpose(im).convert("RGB")
     out = Image.new("RGB", clean.size)
     out.paste(clean)                    # a fresh image: no info dict, no EXIF, no ICC text
-    out.save(dst, format="PNG")
+    return out
+
+
+def deid_photo(src: Path, dst: Path) -> None:
+    clean_photo(src).save(dst, format="PNG")
+
+
+def _standard(name: str) -> str | None:
+    """The standard lead a file's label names, or None: a label that is not one of the 12 leads (a CSV header can
+    hold anything, a name too) is never copied."""
+    key = name.strip().upper().replace(" ", "")
+    return next((s for s in STANDARD_LEADS if s.upper() == key), None)
 
 
 def read_original(src: Path, r: dict) -> tuple[np.ndarray, float, list[str]]:
-    """(signal µV [leads, samples], rate, lead names) — the signal only."""
+    """(signal µV [leads, samples], rate, lead names) — the signal of the 12 standard leads only."""
     ext = src.suffix.lower()
     if ext == ".xml":
         from ecgscan.bench.real import read_muse_xml
@@ -125,51 +144,101 @@ def read_original(src: Path, r: dict) -> tuple[np.ndarray, float, list[str]]:
         leads, fs = read_muse_xml(src)
         if "I" in leads and "II" in leads:
             leads = {**derive_limb_leads(leads), **leads}
-        names = list(leads)
-        return np.vstack([leads[n] * 1000.0 for n in names]).astype(np.float32), float(fs), names
-    from cardiolens.layer1_ingestion import load
+        pairs = [(_standard(n), v * 1000.0) for n, v in leads.items()]
+    else:
+        from cardiolens.layer1_ingestion import load
 
-    kw = {}
-    if ext == ".csv":
-        if not r.get("csv_fs"):
-            raise ValueError(f"record {r['id']}: a CSV original needs csv_fs")
-        kw = {"sampling_rate_hz": float(r["csv_fs"]), "unit": r.get("csv_unit") or "uv"}
-    sig = load(src, **kw)
-    return np.asarray(sig.signal, np.float32), float(sig.sampling_rate_hz), list(sig.lead_names)
+        kw = {}
+        if ext == ".csv":
+            kw = {"sampling_rate_hz": float(r["csv_fs"]), "unit": r.get("csv_unit") or "uv"}
+        sig = load(src, **kw)
+        fs = sig.sampling_rate_hz
+        pairs = [(_standard(n), v) for n, v in zip(sig.lead_names, np.asarray(sig.signal), strict=True)]
+    pairs = [(n, np.asarray(v, np.float32)) for n, v in pairs if n is not None]
+    if not pairs:
+        raise ValueError("no standard lead (I, II, ... V6) in the original")
+    if len({len(v) for _, v in pairs}) != 1:
+        raise ValueError("the leads of the original differ in length")
+    return np.vstack([v for _, v in pairs]), float(fs), [n for n, _ in pairs]
+
+
+def _check_files(src_dir: Path, r: dict) -> None:
+    for name in [*_split_list(r["photos"]), *_split_list(r.get("original"))]:
+        if not (src_dir / Path(name).name).is_file():
+            raise ValueError(f"record {r['id']}: file not found in the folder")
+    orig = _split_list(r.get("original"))
+    if orig:
+        o = src_dir / Path(orig[0]).name
+        if o.suffix.lower() not in ORIGINALS:
+            raise ValueError(f"record {r['id']}: original must be one of {', '.join(ORIGINALS)}")
+        if o.suffix.lower() == ".hea" and not o.with_suffix(".dat").is_file():
+            raise ValueError(f"record {r['id']}: the WFDB original needs its .dat next to the .hea")
+        if o.suffix.lower() == ".csv":
+            try:
+                float(r.get("csv_fs") or "")
+            except ValueError as e:
+                raise ValueError(f"record {r['id']}: a CSV original needs csv_fs (Hz)") from e
+    _age(r)
 
 
 def deid(src_dir: Path, out_dir: Path) -> list[str]:
-    """Copy IN to OUT de-identified; returns the record numbers copied."""
+    """Copy IN to OUT de-identified; returns the record numbers copied. Every file is read and cleaned in memory
+    before anything is written, the copy is made in a temporary folder and renamed to OUT only when complete: a bad
+    file leaves no partial copy. Errors name the record and the photo's number, never the file's name."""
+    import shutil
+    import tempfile
+
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise ValueError(f"{out_dir} is not empty — choose a new folder")
     rows = read_manifest(src_dir / "manifest.csv")
-    for r in rows:                      # every file present before anything is written
-        for name in [*_split_list(r["photos"]), *_split_list(r.get("original"))]:
-            if not (src_dir / Path(name).name).is_file():
-                raise ValueError(f"record {r['id']}: file not found in the folder")
-        orig = _split_list(r.get("original"))
-        if orig and Path(orig[0]).suffix.lower() not in ORIGINALS:
-            raise ValueError(f"record {r['id']}: original must be one of {', '.join(ORIGINALS)}")
-        _age(r)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    keep = ("id", "split", "device", "phone", "ref", "age", "sex")
-    out_rows = []
     for r in rows:
-        d = out_dir / r["id"]
-        d.mkdir(exist_ok=True)
+        _check_files(src_dir, r)
+    done = []
+    for r in rows:
         photos = []
         for k, name in enumerate(_split_list(r["photos"]), start=1):
-            deid_photo(src_dir / Path(name).name, d / f"photo_{k}.png")
-            photos.append(f"photo_{k}.png")
-        orig = ""
+            try:
+                photos.append(clean_photo(src_dir / Path(name).name))
+            except ValueError as e:
+                raise ValueError(f"record {r['id']}: photo {k}: {e}") from None
+            except Exception as e:
+                raise ValueError(f"record {r['id']}: photo {k} not readable ({type(e).__name__})") from None
+        orig = None
         if _split_list(r.get("original")):
-            x, fs, names = read_original(src_dir / Path(_split_list(r["original"])[0]).name, r)
-            np.savez_compressed(d / "orig.npz", signal=x, fs=fs, leads=np.array(names))
-            orig = "orig.npz"
-        out_rows.append({**{k: r.get(k, "") for k in keep}, "sex": _SEX[r.get("sex", "").lower()] or "",
-                         "photos": ";".join(photos), "original": orig})
-    with (out_dir / "manifest.csv").open("w", encoding="utf-8", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=[*keep, "photos", "original"])
-        w.writeheader()
-        w.writerows(out_rows)
+            try:
+                orig = read_original(src_dir / Path(_split_list(r["original"])[0]).name, r)
+            except ValueError as e:
+                msg = str(e) if str(e).startswith(("no standard lead", "the leads of")) else "not readable"
+                raise ValueError(f"record {r['id']}: original {msg} (ValueError)") from None
+            except Exception as e:
+                raise ValueError(f"record {r['id']}: original not readable ({type(e).__name__})") from None
+        done.append((r, photos, orig))
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".deid_", dir=out_dir.parent))
+    try:
+        keep = ("id", "split", "device", "phone", "ref", "age", "sex")
+        out_rows = []
+        for r, photos, orig in done:
+            d = tmp / r["id"]
+            d.mkdir()
+            for k, im in enumerate(photos, start=1):
+                im.save(d / f"photo_{k}.png", format="PNG")
+            if orig is not None:
+                x, fs, names = orig
+                np.savez_compressed(d / "orig.npz", signal=x, fs=fs, leads=np.array(names))
+            out_rows.append({**{k: r.get(k, "") for k in keep}, "sex": _SEX[r.get("sex", "").lower()] or "",
+                             "photos": ";".join(f"photo_{k}.png" for k in range(1, len(photos) + 1)),
+                             "original": "orig.npz" if orig is not None else ""})
+        with (tmp / "manifest.csv").open("w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=[*keep, "photos", "original"])
+            w.writeheader()
+            w.writerows(out_rows)
+        if out_dir.exists():
+            out_dir.rmdir()
+        tmp.rename(out_dir)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return [r["id"] for r in out_rows]
 
 
@@ -188,10 +257,12 @@ def summary(res) -> dict:
     m, codes = res.measurements, set(res.findings.codes())
     hr = m.heart_rate_bpm
     notes = res.signal.provenance.notes or []
-    flagged = "photo_unreliable" in codes or any("status=needs_confirmation" in n for n in notes)
+    gated = bool(codes & PHOTO_GATES)    # the site says such a photo is not readable / not reliable (D139)
+    flagged = gated or any("status=needs_confirmation" in n for n in notes)
     return {"hr": hr, "rr_ms": 60000.0 / hr if hr else None, "pr_ms": m.intervals.pr_ms, "qrs_ms": m.intervals.qrs_ms,
             "qt_ms": m.intervals.qt_ms, "qtc_ms": m.intervals.qtc_bazett_ms, "codes": sorted(codes),
             "alerts": sorted({a.code for a in res.safety.alerts}), "rhythm": rhythm_group(codes), "flagged": flagged,
+            "gated": gated,
             "confidence": res.signal.provenance.confidence}
 
 
@@ -215,10 +286,11 @@ def run_one(d: Path, r: dict) -> dict:
 
     row: dict = {"id": r["id"], "split": r["split"], "device": r.get("device", ""), "phone": r.get("phone", ""),
                  "ref": _split_list(r.get("ref")), "n_photos": len(_split_list(r["photos"]))}
+    patient = _patient(r)
     t0 = time.monotonic()
     try:
         sig = digitize_photos([d / p for p in _split_list(r["photos"])])
-        sig.patient = _patient(r, sig.patient)
+        sig.patient = patient = _patient(r, sig.patient)
         row["photo"] = summary(run_pipeline(sig, mode="A", provider=StubProvider()))
     except ValueError as e:
         row["refused"] = str(e).split(". ")[0][:160]
@@ -226,12 +298,29 @@ def run_one(d: Path, r: dict) -> dict:
         row["refused"] = f"error {type(e).__name__}"
     row["seconds"] = round(time.monotonic() - t0, 2)
     if r.get("original"):
-        z = np.load(d / r["original"], allow_pickle=False)
-        x, fs, leads = z["signal"], float(z["fs"]), [str(v) for v in z["leads"]]
-        sig = SignalRepresentation(signal=x, sampling_rate_hz=fs, lead_names=leads, duration_s=x.shape[1] / fs,
-                                   source="trial-original", patient=_patient(r))
-        row["original"] = summary(run_pipeline(sig, mode="A", provider=StubProvider()))
+        try:       # the same patient as the photo got (its header's age when the table has none): a difference
+            z = np.load(d / r["original"], allow_pickle=False)     # in age-dependent findings is not the scan's
+            x, fs, leads = z["signal"], float(z["fs"]), [str(v) for v in z["leads"]]
+            sig = SignalRepresentation(signal=x, sampling_rate_hz=fs, lead_names=leads, duration_s=x.shape[1] / fs,
+                                       source="trial-original", patient=patient.model_copy())
+            row["original"] = summary(run_pipeline(sig, mode="A", provider=StubProvider()))
+        except Exception as e:  # one original that fails is counted, not the end of the run
+            row["original_error"] = type(e).__name__
     return row
+
+
+def warm_up() -> None:
+    """One synthetic page read and analysed before the first record: the models load once here, so the first record's
+    time is not a cold start (the site is warm)."""
+    import tempfile
+
+    from cardiolens.layer1_ingestion import generate_synthetic_ecg
+    from cardiolens.layer1_ingestion.digitize import render_ecg_page
+
+    with tempfile.TemporaryDirectory() as t:
+        page = Path(t) / "warm.png"
+        render_ecg_page(generate_synthetic_ecg(heart_rate_bpm=70, seed=1), page, px_per_mm=10, calibration_pulse=True)
+        run_one(Path(t), {"id": "0", "split": "tune", "photos": "warm.png"})
 
 
 def compare(row: dict) -> dict:
@@ -266,9 +355,11 @@ def report(rows: list[dict]) -> str:
         if not rs:
             continue
         read = [r for r in rs if "photo" in r]
+        gated = sum(r["photo"].get("gated", False) for r in read)
         lines += [f"## {split}: {len(rs)} записей", "",
-                  (f"- Прочитано снимков: {_pct(len(read), len(rs))}; с пометкой «проверьте»: "
-                  f"{sum(r['photo']['flagged'] for r in read)}."),
+                  (f"- Прочитано снимков: {_pct(len(read), len(rs))}; из них сайт назвал нечитаемыми или "
+                   f"ненадёжными (шлюз): {gated}; с пометкой «проверьте» (шлюз или сканер): "
+                   f"{sum(r['photo']['flagged'] for r in read)}."),
                   (f"- Время разбора, с: медиана {statistics.median([r['seconds'] for r in rs]):.1f}, "
                   f"больше 10 с — {sum(r['seconds'] > 10 for r in rs)} (ТЗ ≤ 10 с).")]
         reasons: dict[str, list[str]] = {}
@@ -277,6 +368,9 @@ def report(rows: list[dict]) -> str:
                 reasons.setdefault(r["refused"], []).append(r["id"])
         for reason, ids in sorted(reasons.items(), key=lambda t: -len(t[1])):
             lines.append(f"  - отказ ×{len(ids)} ({', '.join(ids)}): {reason}")
+        oerr = [r["id"] for r in rs if "original_error" in r]
+        if oerr:
+            lines.append(f"  - оригинал не разобран ×{len(oerr)} ({', '.join(oerr)})")
         pairs = [(r, compare(r)) for r in read if "original" in r]
         if pairs:
             lines += ["", f"**Фото против цифрового оригинала** ({len(pairs)} пар; ошибка = фото − оригинал)", "",
@@ -298,7 +392,7 @@ def report(rows: list[dict]) -> str:
                 lines.append(f"  - {cat}: по фото иначе, чем по оригиналу — {', '.join(ids)} (+ лишнее, − пропущено)")
         reffed = [r for r in rs if r["ref"]]
         if reffed:
-            lines += ["", "**Против заключения врача**", "", ("| категория | у врача | найдено по фото | по оригиналу | "
+            lines += ["", "**Против заключения врача**", "", ("| категория | у врача | найдено по фото | по оригиналу (из записей с оригиналом) | "
                       "по фото лишнее |"), "|---|---|---|---|---|"]
             for cat, s in REF.items():
                 if not s:
@@ -307,9 +401,9 @@ def report(rows: list[dict]) -> str:
                 ph = sum(bool(set(r.get("photo", {}).get("codes", [])) & s) for r in has)
                 og = [r for r in has if "original" in r]
                 extra = sum(1 for r in reffed if cat not in r["ref"] and set(r.get("photo", {}).get("codes", [])) & s)
+                ogs = f"{sum(bool(set(r['original']['codes']) & s) for r in og)} / {len(og)}" if og else "—"
                 if has or extra:
-                    lines.append(f"| {cat} | {len(has)} | {ph} | "
-                                 f"{sum(bool(set(r['original']['codes']) & s) for r in og) if og else '—'} | {extra} |")
+                    lines.append(f"| {cat} | {len(has)} | {ph} / {len(has)} | {ogs} | {extra} |")
         lines.append("")
     return "\n".join(lines)
 
@@ -318,6 +412,7 @@ def run(out_dir: Path) -> Path:
     rows = []
     rep = out_dir / "_report"
     rep.mkdir(exist_ok=True)
+    warm_up()
     with (rep / "rows.jsonl").open("w", encoding="utf-8") as fh:
         for r in read_manifest(out_dir / "manifest.csv"):
             row = run_one(out_dir / r["id"], r)
