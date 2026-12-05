@@ -78,7 +78,7 @@ def read_manifest(path: Path) -> list[dict]:
             r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
             rid = r.get("id", "")
             if not _ID.match(rid):
-                raise ValueError(f"manifest line {n}: id must be digits only (1-6), got {rid!r}")
+                raise ValueError(f"manifest line {n}: id must be digits only (1-6)")
             if int(rid) in seen:
                 raise ValueError(f"manifest line {n}: id {rid} repeats")
             seen.add(int(rid))
@@ -121,10 +121,6 @@ def clean_photo(src: Path):
     out = Image.new("RGB", clean.size)
     out.paste(clean)                    # a fresh image: no info dict, no EXIF, no ICC text
     return out
-
-
-def deid_photo(src: Path, dst: Path) -> None:
-    clean_photo(src).save(dst, format="PNG")
 
 
 def _standard(name: str) -> str | None:
@@ -182,9 +178,9 @@ def _check_files(src_dir: Path, r: dict) -> None:
 
 
 def deid(src_dir: Path, out_dir: Path) -> list[str]:
-    """Copy IN to OUT de-identified; returns the record numbers copied. Every file is read and cleaned in memory
-    before anything is written, the copy is made in a temporary folder and renamed to OUT only when complete: a bad
-    file leaves no partial copy. Errors name the record and the photo's number, never the file's name."""
+    """Copy IN to OUT de-identified; returns the record numbers copied. The copy is made in a temporary folder next to
+    OUT and renamed to OUT only when complete: a bad file leaves no partial copy. Errors name the record and the
+    photo's number, never the file's name or its content."""
     import shutil
     import tempfile
 
@@ -193,42 +189,36 @@ def deid(src_dir: Path, out_dir: Path) -> list[str]:
     rows = read_manifest(src_dir / "manifest.csv")
     for r in rows:
         _check_files(src_dir, r)
-    done = []
-    for r in rows:
-        photos = []
-        for k, name in enumerate(_split_list(r["photos"]), start=1):
-            try:
-                photos.append(clean_photo(src_dir / Path(name).name))
-            except ValueError as e:
-                raise ValueError(f"record {r['id']}: photo {k}: {e}") from None
-            except Exception as e:
-                raise ValueError(f"record {r['id']}: photo {k} not readable ({type(e).__name__})") from None
-        orig = None
-        if _split_list(r.get("original")):
-            try:
-                orig = read_original(src_dir / Path(_split_list(r["original"])[0]).name, r)
-            except ValueError as e:
-                msg = str(e) if str(e).startswith(("no standard lead", "the leads of")) else "not readable"
-                raise ValueError(f"record {r['id']}: original {msg} (ValueError)") from None
-            except Exception as e:
-                raise ValueError(f"record {r['id']}: original not readable ({type(e).__name__})") from None
-        done.append((r, photos, orig))
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".deid_", dir=out_dir.parent))
-    try:
+    try:                    # each photo is written as soon as it is clean (memory stays one photo); OUT appears whole
         keep = ("id", "split", "device", "phone", "ref", "age", "sex")
         out_rows = []
-        for r, photos, orig in done:
+        for r in rows:
             d = tmp / r["id"]
             d.mkdir()
-            for k, im in enumerate(photos, start=1):
-                im.save(d / f"photo_{k}.png", format="PNG")
-            if orig is not None:
-                x, fs, names = orig
-                np.savez_compressed(d / "orig.npz", signal=x, fs=fs, leads=np.array(names))
+            names = _split_list(r["photos"])
+            for k, name in enumerate(names, start=1):
+                try:
+                    clean_photo(src_dir / Path(name).name).save(d / f"photo_{k}.png", format="PNG")
+                except ValueError as e:
+                    raise ValueError(f"record {r['id']}: photo {k}: {e}") from None
+                except Exception as e:
+                    raise ValueError(f"record {r['id']}: photo {k} not readable ({type(e).__name__})") from None
+            orig = ""
+            if _split_list(r.get("original")):
+                try:
+                    x, fs, leads = read_original(src_dir / Path(_split_list(r["original"])[0]).name, r)
+                except ValueError as e:
+                    msg = str(e) if str(e).startswith(("no standard lead", "the leads of")) else "not readable"
+                    raise ValueError(f"record {r['id']}: original {msg} (ValueError)") from None
+                except Exception as e:
+                    raise ValueError(f"record {r['id']}: original not readable ({type(e).__name__})") from None
+                np.savez_compressed(d / "orig.npz", signal=x, fs=fs, leads=np.array(leads))
+                orig = "orig.npz"
             out_rows.append({**{k: r.get(k, "") for k in keep}, "sex": _SEX[r.get("sex", "").lower()] or "",
-                             "photos": ";".join(f"photo_{k}.png" for k in range(1, len(photos) + 1)),
-                             "original": "orig.npz" if orig is not None else ""})
+                             "photos": ";".join(f"photo_{k}.png" for k in range(1, len(names) + 1)),
+                             "original": orig})
         with (tmp / "manifest.csv").open("w", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=[*keep, "photos", "original"])
             w.writeheader()
