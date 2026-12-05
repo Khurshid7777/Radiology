@@ -10697,3 +10697,5 @@ CPSC-Extra — записи, которых нет в `data/at_d393` и `data/av
 blokada, ehtimol Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi — ritm lentasi bilan solishtiring, Mobits II ni
 istisno qiling». **Проверка:** тест на текст; коды и тревоги на 8 срабатываниях приёмки D395 те же (текст их не
 меняет); рецензия, полный набор, CI, выкладка по «да».
+
+**D396 — выложено (5.12, «да» владельца: «да, выкладывай D396»).** main → ceaf9f5; выкладка 47485453077 — все шаги зелёные, в журнале `deploying ceaf9f5`; `/`, `/health`, `/miniapp/probe`, `/miniapp/capture` — 200; POST `/miniapp/upload|send|live` без билета — 401; `/api/quality/summary`, `/scans/config/capture-qc` без ключа — 401.
