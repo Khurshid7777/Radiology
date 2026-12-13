@@ -51,6 +51,23 @@ cat /srv/cardiolens-trial/out1/_report/report.md
 новой. Прогон идёт на сервере сайта: для 20–30 записей это несколько минут, сайт в это время отвечает медленнее. В копии: фото — PNG без EXIF (без GPS, времени, модели телефона); оригинал — только сигнал (без имени, ID,
 даты рождения, адреса из файла).
 
+### 3а. Отчёт сканера (SD-201 сессии сканера; по желанию, после `deid`)
+Считает то, чего нет в `report.md`: сходство формы кривой с оригиналом (r, SNR100), ошибку уровня ST, дрейф, скачки,
+шум, f-волны при ФП — отдельно по аппарату и телефону. Берёт только записи с одним фото и цифровым оригиналом. Код
+сканера для отчёта новее того, что стоит на сайте, поэтому он берётся отдельной копией ветки сканера (репозиторий
+открытый, ключ не нужен) и запускается в том же контейнере; сайт не меняется.
+```
+SC=8b142d8599a53be99db001e674ce3f29e38676a1
+mkdir -p /srv/cardiolens-trial/scanner && curl -sL https://codeload.github.com/Khurshid7777/Radiology/tar.gz/$SC \
+  | tar xz --strip-components=1 -C /srv/cardiolens-trial/scanner
+cd /opt/cardiolens
+sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm --no-deps \
+  -v /srv/cardiolens-trial:/trial -e PYTHONPATH=/trial/scanner/src cardiolens \
+  python /trial/scanner/tools/scanner/trial_scanner_report.py /trial/out1
+cat /srv/cardiolens-trial/out1/_report/scanner_report.md
+```
+Около 13 с на запись. Мне прислать и текст `scanner_report.md` (только числа и номера записей).
+
 ## 4. Что прислать мне
 Текст `report.md` (или скриншот). В нём:
 - сколько снимков прочитано, причины отказов, время разбора (ТЗ ≤ 10 с);
