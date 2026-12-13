@@ -36,6 +36,8 @@
 - [REPO_AUDIT.md](REPO_AUDIT.md) — что уже есть в CardioLens, контракт сигнала,
   противоречия ТЗ, предлагаемая структура, вопросы.
 - [DECISIONS.md](DECISIONS.md) — журнал решений `SD-NNN`.
+- [STATE.md](STATE.md) — карта состояния (декабрь 2026): что выложено, что заготовка и выключено, инструменты, что ждёт данных.
+- [ARTIFACTS.md](ARTIFACTS.md) — критерии артефактов ЭКГ и что оцифровка сохраняет; [DATA_REQUEST.md](DATA_REQUEST.md) — какие реальные данные нужны.
 - [scan_result.schema.json](../../src/ecgscan/contract/scan_result.schema.json) — JSON Schema результата
   сканера; [scan_result.example.json](../../src/ecgscan/contract/scan_result.example.json) — пример.
 
