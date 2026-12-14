@@ -23,7 +23,7 @@ import numpy as np
 _PRE_S, _POST_S = 0.35, 0.65
 
 
-_WINDOW_PAD_S = 0.15   # an R this close to a lead's window edge has no whole QRS in it (as _beat_mask)
+_WINDOW_PAD_S = 0.15   # an R this close to a lead's window edge has no whole QRS in it (as measure.py's per-beat mask)
 
 
 def median_beats(signal: np.ndarray, rpeaks, fs: float,
