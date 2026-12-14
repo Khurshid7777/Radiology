@@ -822,10 +822,11 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
     min_beats = SHORT_RECORD_MIN_BEATS if sig.duration_s < SHORT_RECORD_S else 3
     if len(rpeaks) >= min_beats:
         names = list(sig.lead_names)
-        m.morphology.q_waves = global_q_waves(sig.signal, rpeaks, fs, names)
-        m.morphology.right_precordial_st = global_right_precordial_st(sig.signal, rpeaks, fs, names)
-        m.morphology.terminal_s_lateral = global_terminal_s(sig.signal, rpeaks, fs, names)
-        m.rsr_prime_lead = global_rsr_prime(sig.signal, rpeaks, fs, names)
+        win = getattr(sig.provenance, "lead_windows", None)   # a short lead's own beats only (D401)
+        m.morphology.q_waves = global_q_waves(sig.signal, rpeaks, fs, names, windows=win)
+        m.morphology.right_precordial_st = global_right_precordial_st(sig.signal, rpeaks, fs, names, windows=win)
+        m.morphology.terminal_s_lateral = global_terminal_s(sig.signal, rpeaks, fs, names, windows=win)
+        m.rsr_prime_lead = global_rsr_prime(sig.signal, rpeaks, fs, names, windows=win)
     m.n_beats = len(rpeaks)
 
     rr_s_mean = None

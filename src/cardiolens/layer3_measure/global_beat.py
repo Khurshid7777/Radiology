@@ -23,14 +23,48 @@ import numpy as np
 _PRE_S, _POST_S = 0.35, 0.65
 
 
-def median_beats(signal: np.ndarray, rpeaks, fs: float) -> tuple[np.ndarray | None, int]:
-    """Per-lead median beat (leads x samples) around the R peaks; R at index ``a``."""
+_WINDOW_PAD_S = 0.15   # an R this close to a lead's window edge has no whole QRS in it (as _beat_mask)
+
+
+def median_beats(signal: np.ndarray, rpeaks, fs: float,
+                 windows: dict[str, tuple[float, float]] | None = None,
+                 lead_names: list[str] | None = None) -> tuple[np.ndarray | None, int]:
+    """Per-lead median beat (leads x samples) around the R peaks; R at index ``a``.
+
+    ``windows`` (a digitised page's ``provenance.lead_windows``, lead -> (t0_s, t1_s)): a lead
+    with a window is medianed over its own beats only (R inside the window, 0.15 s from its
+    edges) and over samples inside the window (D401). A 3x4 sheet's lead holds 2.5 s and is
+    zero elsewhere, so a median over all 10 s was mostly zeros and its Q waves were lost.
+    Samples a lead's beats do not cover take the nearest covered value.
+    """
     a, b = int(_PRE_S * fs), int(_POST_S * fs)
     rp = [int(r) for r in rpeaks if r - a >= 0 and r + b < signal.shape[1]]
     if len(rp) < 3:
         return None, a
     beats = np.stack([signal[:, r - a:r + b] for r in rp]).astype(float)
-    return np.median(beats, axis=0), a
+    med = np.median(beats, axis=0)
+    if not windows or lead_names is None:
+        return med, a
+    n = signal.shape[1]
+    t_r = np.asarray(rp, dtype=float) / fs
+    offs = np.arange(-a, b)
+    for i, name in enumerate(lead_names):
+        if name not in windows:
+            continue
+        t0, t1 = windows[name]
+        own = (t_r >= t0 + _WINDOW_PAD_S) & (t_r <= t1 - _WINDOW_PAD_S)
+        if not own.any():
+            continue
+        s0, s1 = max(0, int(round(t0 * fs))), min(n, int(round(t1 * fs)))
+        x = beats[own, i, :].copy()
+        idx = np.asarray(rp)[own][:, None] + offs[None, :]
+        x[(idx < s0) | (idx >= s1)] = np.nan
+        valid = ~np.all(np.isnan(x), axis=0)
+        m = np.full(x.shape[1], np.nan)
+        m[valid] = np.nanmedian(x[:, valid], axis=0)
+        k = np.flatnonzero(valid)
+        med[i] = np.interp(np.arange(x.shape[1]), k, m[k])
+    return med, a
 
 
 def _smooth(x: np.ndarray, n: int) -> np.ndarray:
@@ -103,8 +137,8 @@ def global_fiducials(X: np.ndarray, a: int, fs: float, rr_s: float | None,
     return out
 
 
-def global_q_waves(signal: np.ndarray, rpeaks, fs: float,
-                   lead_names: list[str]) -> dict[str, tuple[float, float, float, bool]]:
+def global_q_waves(signal: np.ndarray, rpeaks, fs: float, lead_names: list[str],
+                   windows: dict[str, tuple[float, float]] | None = None) -> dict[str, tuple[float, float, float, bool]]:
     """Per-lead initial Q wave on the median beat within the global QRS (D36).
 
     Returns ``{lead: (q_ms, q_depth_uv, r_uv, qs)}``: the initial deflection (the first
@@ -112,7 +146,7 @@ def global_q_waves(signal: np.ndarray, rpeaks, fs: float,
     duration runs to the return across the baseline; ``qs`` is an all-negative complex
     (R < 50 µV with a trough below -200 µV). Empty when no median beat can be formed.
     """
-    X, a = median_beats(signal, rpeaks, fs)
+    X, a = median_beats(signal, rpeaks, fs, windows, lead_names)
     if X is None:
         return {}
     rp = np.asarray(rpeaks, dtype=float)
@@ -176,11 +210,12 @@ def global_st(signal: np.ndarray, rpeaks, fs: float,
 
 def global_right_precordial_st(signal: np.ndarray, rpeaks, fs: float, lead_names: list[str],
                                leads: tuple[str, ...] = ("V1", "V2"),
+                               windows: dict[str, tuple[float, float]] | None = None,
                                ) -> dict[str, tuple[float, float, float, float]]:
     """ST shape in the right precordial leads for the Brugada type-1 pattern (D89):
     ``{lead: (J, J+40, J+80, T min)}`` in µV against the PR baseline, J at the global QRS
     offset, T min the most negative value from J+60 ms to the global T end."""
-    X, a = median_beats(signal, rpeaks, fs)
+    X, a = median_beats(signal, rpeaks, fs, windows, lead_names)
     if X is None:
         return {}
     rp = np.asarray(rpeaks, dtype=float)
@@ -202,10 +237,11 @@ def global_right_precordial_st(signal: np.ndarray, rpeaks, fs: float, lead_names
 
 
 def global_terminal_s(signal: np.ndarray, rpeaks, fs: float, lead_names: list[str],
-                      leads: tuple[str, ...] = ("I", "V6")) -> dict[str, float]:
+                      leads: tuple[str, ...] = ("I", "V6"),
+                      windows: dict[str, tuple[float, float]] | None = None) -> dict[str, float]:
     """Deepest point of the last 40 ms of the QRS against the PR baseline (D90): the wide
     terminal S of a right bundle branch block in the lateral leads."""
-    X, a = median_beats(signal, rpeaks, fs)
+    X, a = median_beats(signal, rpeaks, fs, windows, lead_names)
     if X is None:
         return {}
     rp = np.asarray(rpeaks, dtype=float)
@@ -347,10 +383,11 @@ RSR_S_MIN_UV = 100.0
 
 
 def global_rsr_prime(signal: np.ndarray, rpeaks, fs: float, lead_names: list[str],
-                     leads: tuple[str, ...] = ("V1", "V2")) -> str | None:
+                     leads: tuple[str, ...] = ("V1", "V2"),
+                     windows: dict[str, tuple[float, float]] | None = None) -> str | None:
     """The first of ``leads`` whose median QRS is r-S-r' (D229): an initial r, an S below the PR baseline, then a
     second positive wave after the S within the QRS (+ 20 ms) — the incomplete RBBB pattern."""
-    X, a = median_beats(signal, rpeaks, fs)
+    X, a = median_beats(signal, rpeaks, fs, windows, lead_names)
     if X is None:
         return None
     f = global_fiducials(X, a, fs, None)
