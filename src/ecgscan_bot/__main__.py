@@ -130,6 +130,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     # The last records' files, in memory only, for re-running with another speed / gain.
     recent: dict[str, dict] = {}     # token -> {"files", "caption", "scale", "lang", "chat", "at"}
     wrong: dict[int, dict] = {}      # SD-108: chat -> {"aid", "at"}: "wrong" was pressed, the next text says why
+    answered: set[str] = set()       # D404: tokens of scale questions already answered (a second tap stays quiet)
     waiting: dict[int, list[asyncio.Task]] = {}   # SD-137: chat -> the tasks waiting for a photo from the capture page
 
     def keep(rec: dict) -> str:
@@ -757,6 +758,9 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         """D404: the speed / gain buttons under the question, then "correct" (the result already read
         at these values is shown) or "analyse" (read again at the user's values)."""
         rec, token, choice = own(query)
+        if rec is None and token in answered:      # a second tap on a question already answered: quiet
+            await query.answer()
+            return
         if rec is None or rec.get("kind") != "confirm":
             await expired(query)
             return
@@ -774,9 +778,10 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if None in pair:
             await query.answer(tr("scale_pick_both", lang), show_alert=True)
             return
-        if recent.pop(token, None) is None:          # a second press of the same button: already answered
-            await query.answer()
-            return
+        del recent[token]
+        if len(answered) > 500:
+            answered.clear()
+        answered.add(token)
         await query.answer()
         with contextlib.suppress(Exception):
             await query.message.edit_reply_markup(reply_markup=None)

@@ -108,6 +108,7 @@ def test_other_values_read_the_photo_again_at_them(tmp_path):
     assert api.scales == [(None, None), (25.0, 10.0)]
     res = _results(session.sent, 111)
     assert len(res) == 1 and "ЧСС 32" in res[0].text and "ЭКГ клуб" in res[0].text   # asked once, group kept
+    assert not [m for m in session.sent if isinstance(m, SendMessage) and "устарел" in (m.text or "")]   # second tap quiet
 
 
 def test_nothing_chosen_no_analysis(tmp_path):

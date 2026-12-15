@@ -1192,6 +1192,7 @@ function needsScale(d) {
 }
 function askScale(d) {
   pendingScale = d;
+  freshSet = true;     // D351 (D404 review): a photo held by the question is done — the next one chosen starts a new set
   const sc = d.scale || {};
   const SRC = { user: L('указано вами', 'siz ko‘rsatgansiz'), header_ocr: L('напечатано на ленте', 'lentada bosilgan'),
     format_registry: L('напечатано на ленте', 'lentada bosilgan'), calibration_pulse: L('по калибровочному импульсу', 'kalibrovka impulsi bo‘yicha') };
