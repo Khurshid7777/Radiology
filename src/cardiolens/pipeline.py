@@ -71,6 +71,7 @@ from cardiolens.layer4_findings.rules import paced_primary_elevation, pr_finding
 from cardiolens.layer5_causal import analyze
 from cardiolens.layer6_interpret import InterpretationInput, default_provider, interpret
 from cardiolens.layer6_interpret.provider import LLMProvider
+from cardiolens.paper_scale import paper_speed_assumed
 from cardiolens.safety import SafetyResult, scan_critical
 from cardiolens.safety.critical import SLOW_HINT, CriticalAlert
 from cardiolens.serial import SerialComparison, compare
@@ -660,6 +661,8 @@ def run_pipeline(
             # D330: the quality caveat goes right after the alert's name, before a D327 hint
             a.label_ru = _before_hint(a.label_ru, " — сигнал низкого качества, проверить по записи", SLOW_HINT[0])
             a.label_uz = _before_hint(a.label_uz, " — signal sifati past, yozuv bo'yicha tekshiring", SLOW_HINT[1])
+    if paper_speed_assumed(sig.provenance):
+        _speed_assumed_alerts(safety, m)
     # New critical dynamics on serial comparison force escalation (TZ §8.4, §10).
     if serial is not None:
         for d in serial.deltas:
@@ -1476,6 +1479,29 @@ def _af_second_path(sig, m, findings: FindingSet, audit: list[str]) -> None:
         evidence=[Evidence(feature="af_model_p", value=f"{p:.2f}")], confidence=round(min(0.7, p), 2)))
     audit.append(f"[L4] AF second path (D205): p={p:.2f}; withdrew {dropped}")
 
+
+
+def _speed_assumed_alerts(safety: SafetyResult, m) -> None:
+    """D403: a photo read at the assumed 25 mm/s. The rate and pause alerts stay (same code, same escalation) and
+    name the value a 50 mm/s strip would give, with what to do: a 64/min strip at 50 mm/s reads 32/min at 25."""
+    for a in safety.alerts:
+        if a.code == "severe_bradycardia" and m.heart_rate_bpm:
+            hr = m.heart_rate_bpm
+            ru = (f"; ЧСС {hr:.0f}/мин при 25 мм/с, если на ленте 50 мм/с — {2 * hr:.0f}/мин: проверьте скорость "
+                  "на ленте и повторите анализ, указав её")
+            uz = (f"; 25 mm/s da YuQS {hr:.0f}/daq, lentada 50 mm/s bo'lsa — {2 * hr:.0f}/daq: lentadagi tezlikni "
+                  "tekshiring va uni ko'rsatib tahlilni takrorlang")
+        elif a.code == "ventricular_pause" and m.max_rr_ms:
+            s = m.max_rr_ms / 1000.0
+            ru = (f"; пауза {s:.1f} с при 25 мм/с, если на ленте 50 мм/с — {s / 2:.1f} с: проверьте скорость на "
+                  "ленте и повторите анализ, указав её")
+            uz = (f"; 25 mm/s da pauza {s:.1f} s, lentada 50 mm/s bo'lsa — {s / 2:.1f} s: lentadagi tezlikni "
+                  "tekshiring va uni ko'rsatib tahlilni takrorlang")
+        else:
+            continue
+        a.label_ru = _before_hint(a.label_ru, ru, SLOW_HINT[0])
+        a.label_uz = _before_hint(a.label_uz, uz, SLOW_HINT[1])
+        safety.audit_log.append(f"[{a.log_id}] paper speed assumed 25 mm/s: the 50 mm/s value named (D403)")
 
 
 def _before_hint(label: str, note: str, hint: str) -> str:

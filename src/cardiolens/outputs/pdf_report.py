@@ -51,9 +51,6 @@ NO_TRACE_RU = "Кривая не показана: снимок прочитан
 NO_TRACE_UZ = "Egri chiziq ko‘rsatilmaydi: surat ishonchsiz o‘qildi, undan chizilgan narsa bemor EKGsi bo‘lmas edi."
 
 
-_SPEED_KNOWN = ("(header_ocr)", "(user)")
-
-
 def device_line(result, lang: str = "ru") -> str | None:
     """The recorder as its printed header names it (scanner S3, D183): model, filters, mains.
     Its own measurements are not repeated here: they appear only where they differ from ours
@@ -78,14 +75,9 @@ def speed_assumed_note(result, lang: str = "ru") -> str | None:
     """A photo whose paper speed was neither read from the strip nor given by the user: the
     time scale is the 25 mm/s default (D180). A strip printed at 50 mm/s read so halves the
     rate — said next to the numbers, with what to do."""
-    prov = result.signal.provenance
-    if not prov.digitized:
-        return None
-    notes = prov.notes
-    if any(n.startswith("scale given by the user") for n in notes):
-        return None
-    cal = next((n for n in notes if n.startswith("calibration: speed=")), None)
-    if cal is not None and any(k in cal.split(" gain=")[0] for k in _SPEED_KNOWN):
+    from cardiolens.paper_scale import paper_speed_assumed
+
+    if not paper_speed_assumed(result.signal.provenance):
         return None
     if lang == "uz":
         return ("Lenta tezligi suratdan o‘qilmadi — 25 mm/s deb olindi. Agar lentada 50 mm/s yozilgan bo‘lsa, "

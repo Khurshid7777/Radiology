@@ -20,6 +20,9 @@ Botdagi tugmani yoki `/scan` ni oching. Kadr tekshiruvdan o‘tganda ramka yashi
 ## B usul. Zaxira: telefon kamerasi (har doim ishlaydi)
 Oynada **qora ekran** bo‘lsa yoki maslahatlar chiqmasa, oynani yoping va «EKGni suratga olish» tugmasini (telefon kamerasi) bosing yoki suratni botga **fayl** sifatida yuboring (skrepka → «Fayl», «Foto» emas): Telegram faylni siqmaydi, sifat yuqori bo‘ladi.
 
+## Lentada 50 mm/s yoki 20 mm/mV bo‘lsa
+Lentaning pastki yoki yuqori chetiga qarang: u yerda tezlik va kuchaytirish yozilgan. Agar **50 mm/s** (yoki 50 mm/sec) yoki **20 mm/mV** bo‘lsa, buni suratga izohda yozing, masalan `50 mm/s 10 mm/mV`. Izohsiz bot 25 mm/s va 10 mm/mV deb hisoblaydi — shunda YuQS ikki baravar past, intervallar ikki baravar uzun chiqadi. Agar bot baribir «25 mm/s deb olindi» deb yozsa — suratni izoh bilan qayta yuboring.
+
 ## Bot rad etsa
 Bot sababini yozadi va qayta suratga olishni taklif qiladi. Eng ko‘p uchraydigan sabablar: «to‘r juda mayda ko‘rinadi» (yaqinroq keling), «xira» (qimirlamang), «varaq to‘liq emas» (varaqni to‘liq kadrga oling). Qayta suratga olib, yana yuboring.
 
