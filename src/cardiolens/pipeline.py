@@ -1486,10 +1486,10 @@ def _speed_assumed_alerts(safety: SafetyResult, m) -> None:
     name the value a 50 mm/s strip would give, with what to do: a 64/min strip at 50 mm/s reads 32/min at 25."""
     for a in safety.alerts:
         if a.code == "severe_bradycardia" and m.heart_rate_bpm:
-            hr = m.heart_rate_bpm
-            ru = (f"; ЧСС {hr:.0f}/мин при 25 мм/с, если на ленте 50 мм/с — {2 * hr:.0f}/мин: проверьте скорость "
+            hr = round(m.heart_rate_bpm)        # rounded first, so the two values read as x and 2x
+            ru = (f"; ЧСС {hr}/мин при 25 мм/с, если на ленте 50 мм/с — {2 * hr}/мин: проверьте скорость "
                   "на ленте и повторите анализ, указав её")
-            uz = (f"; 25 mm/s da YuQS {hr:.0f}/daq, lentada 50 mm/s bo'lsa — {2 * hr:.0f}/daq: lentadagi tezlikni "
+            uz = (f"; 25 mm/s da YuQS {hr}/daq, lentada 50 mm/s bo'lsa — {2 * hr}/daq: lentadagi tezlikni "
                   "tekshiring va uni ko'rsatib tahlilni takrorlang")
         elif a.code == "ventricular_pause" and m.max_rr_ms:
             s = m.max_rr_ms / 1000.0
