@@ -136,8 +136,12 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         now = asyncio.get_running_loop().time()
         for k in [k for k, v in recent.items() if now - v["at"] > RECALC_KEEP_S]:
             del recent[k]
+        # D404 (review): a held result (the scale question) is its only way out — the re-run records go first.
         while len(recent) >= RECALC_MAX:
-            del recent[min(recent, key=lambda k: recent[k]["at"])]
+            others = [k for k, v in recent.items() if v.get("kind") != "confirm"]
+            if not others:
+                break
+            del recent[min(others, key=lambda k: recent[k]["at"])]
         token = os.urandom(6).hex()
         recent[token] = {**rec, "at": now}
         return token
@@ -201,7 +205,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             found = found_scale(body)
             rec = {"kind": "confirm", "files": files, "caption": caption, "lang": lang, "chat": chat_id,
                    "aid": aid, "body": body, "text": text, "symptoms": symptoms, "onset": onset, "note": note,
-                   "head": head, "overlay": overlay, "pdf": pdf, "found": found,
+                   "head": head, "overlay": overlay, "pdf": pdf, "found": found, "scale": scale,
                    "chosen": PaperScale(found[0], found[1], scale.gain_chest_mm_mv)}
             token = keep(rec)
             await bot.send_message(chat_id, (f"{head}\n\n" if head else "") + scale_question(body, lang),
@@ -229,14 +233,15 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
 
     async def answer_analysis(message: Message, files: list[tuple[str, bytes]], caption: str | None,
                               lang: str, scale: PaperScale | None = None, symptoms: list[str] | None = None,
-                              onset: str | None = None, note: str | None = None) -> None:
+                              onset: str | None = None, note: str | None = None, head: str | None = None) -> None:
         busy = asyncio.create_task(keep_busy(message.chat.id))
         scale = scale if scale is not None else parse_scale(caption)
         try:
             text, aid, body = await asyncio.to_thread(analyse, cfg, api, files, lang, caption, scale,
                                                       symptoms, onset, note)
             log.info("analysis %s answered (%d file(s))", aid, len(files))
-            await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note)
+            await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note,
+                              head=head)
         finally:
             busy.cancel()
 
@@ -769,18 +774,21 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if None in pair:
             await query.answer(tr("scale_pick_both", lang), show_alert=True)
             return
+        if recent.pop(token, None) is None:          # a second press of the same button: already answered
+            await query.answer()
+            return
         await query.answer()
         with contextlib.suppress(Exception):
             await query.message.edit_reply_markup(reply_markup=None)
-        del recent[token]
         if pair == rec["found"]:
+            # The result already read at these values, as it was (its own scale line, its own buttons).
             await send_result(rec["chat"], rec["text"], rec["aid"], rec["body"], rec["files"], rec["caption"], lang,
-                              chosen, rec["symptoms"], rec["onset"], rec["note"], head=rec["head"],
+                              rec["scale"], rec["symptoms"], rec["onset"], rec["note"], head=rec["head"],
                               overlay=rec["overlay"], pdf=rec["pdf"], confirmed=True)
             return
         await query.message.answer(tr("analysing", lang))
         await answer_analysis(query.message, rec["files"], rec["caption"], lang, chosen,
-                              rec["symptoms"], rec["onset"], rec["note"])
+                              rec["symptoms"], rec["onset"], rec["note"], head=rec["head"])
 
     @dp.callback_query(F.data.startswith("sy:"))
     async def symptoms_open(query: CallbackQuery) -> None:

@@ -514,9 +514,14 @@ async def analyze(
 
     # D404: the speed and gain this result was read at and where each came from; a client asks
     # the user to confirm them before it shows a photo's result.
-    payload["scale"] = scale_info(result.signal.provenance, _allowed(paper_speed_mm_s, (12.5, 25.0, 50.0, 100.0)),
-                                  _allowed(gain_mm_mv, (2.5, 5.0, 10.0, 20.0, 40.0)),
-                                  _allowed(gain_chest_mm_mv, (2.5, 5.0, 10.0)))
+    def given(v, ok):       # a value the photo path validated; on the case path an odd one is simply not "given"
+        try:
+            return _allowed(v, ok)
+        except ValueError:
+            return None
+    payload["scale"] = scale_info(result.signal.provenance, given(paper_speed_mm_s, (12.5, 25.0, 50.0, 100.0)),
+                                  given(gain_mm_mv, (2.5, 5.0, 10.0, 20.0, 40.0)),
+                                  given(gain_chest_mm_mv, (2.5, 5.0, 10.0)))
     return JSONResponse(payload)
 
 

@@ -785,7 +785,7 @@ function syncFiles() {
 }
 let freshSet = false;    // D351 (review): after a result the next choice starts a new set — never another patient's photo
 function addFiles(list) {
-  if (freshSet) { kept = []; freshSet = false; }
+  if (freshSet) { kept = []; freshSet = false; resetScale(); }    // D404: each new photo is asked its own speed and gain
   for (const f of list) if (!kept.some(k => sameFile(k, f))) kept.push(f);
   syncFiles();
 }
@@ -1157,6 +1157,7 @@ $('run').addEventListener('click', async () => {
   if (symp.length) { fd.append('symptoms', symp.join(',')); if ($('onset').value) fd.append('symptom_onset', $('onset').value); }
 
   $('run').disabled = true; $('results').classList.add('hidden'); $('scalebox').classList.add('hidden'); startProgress();
+  lastData = null; pendingScale = null;     // D404 (review): a language switch never re-opens the previous photo's result
   let ok = false;
   try {
     const r = await authed('/api/analyze', { method: 'POST', body: fd });
@@ -1180,11 +1181,17 @@ $('run').addEventListener('click', async () => {
 });
 
 // D404: the paper speed and gain of a photo are confirmed by the user before its result is shown.
+let pendingScale = null;    // the response waiting for the user's answer to the scale question
+function resetScale() {     // the form's speed and gain back to "auto": the next photo is asked again
+  $('speed').value = ''; $('gain').value = '';
+  document.querySelectorAll('.seg4[data-for]').forEach(g => g._sync && g._sync());
+}
 function needsScale(d) {
   const sc = d.scale || {};
   return !!sc.photo && !(sc.speed_source === 'user' && sc.gain_source === 'user');
 }
 function askScale(d) {
+  pendingScale = d;
   const sc = d.scale || {};
   const SRC = { user: L('указано вами', 'siz ko‘rsatgansiz'), header_ocr: L('напечатано на ленте', 'lentada bosilgan'),
     format_registry: L('напечатано на ленте', 'lentada bosilgan'), calibration_pulse: L('по калибровочному импульсу', 'kalibrovka impulsi bo‘yicha') };
@@ -1209,6 +1216,7 @@ function askScale(d) {
       if (b.dataset.k === 's') cs = +b.dataset.v; else cg = +b.dataset.v; draw(); }));
     const go = $('scalego');
     if (go) go.addEventListener('click', () => {
+      pendingScale = null;
       if (same) { box.classList.add('hidden'); render(d); setStep(3); return; }
       $('speed').value = String(cs); $('gain').value = String(cg);              // the user's values: read again
       document.querySelectorAll('.seg4[data-for]').forEach(g => g._sync && g._sync());
@@ -1507,6 +1515,7 @@ function clearFile() {
   kept = []; files.value = ''; $('chosen').textContent = ''; $('filewarn').textContent = '';
   rot.pending = false; $('rotbox').classList.add('hidden'); $('csvrow').classList.add('hidden');
   $('results').classList.add('hidden'); $('scalebox').classList.add('hidden'); $('err').textContent = ''; lastData = null; lastId = null;
+  pendingScale = null; resetScale();
 }
 $('rescan').addEventListener('click', () => {
   clearFile();
@@ -1649,7 +1658,8 @@ function setLang(l) {
   try { localStorage.setItem('cardiolens_lang_v1', l); } catch (e) {}
   applyLang(); fillPrior(); fillHistory(); loadHealth();
   keyStatus();                                   // D350: the Telegram sign-in line survives a language change
-  if (lastData) render(lastData, true);
+  if (pendingScale && !$('scalebox').classList.contains('hidden')) askScale(pendingScale);   // D404: the question in the new language
+  else if (lastData) render(lastData, true);
 }
 // D272: the consent gate. The acceptance is kept in this browser with the terms' version; a new version asks again.
 const TERMS_KEY = 'cardiovision_terms_v1';
