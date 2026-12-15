@@ -1,0 +1,2982 @@
+[
+{
+"ecg_id": 10054,
+"file": "records500/10000/10054_hr",
+"cats": [
+"AF"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 569,
+"file": "records500/00000/00569_hr",
+"cats": [
+"AF"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 16591,
+"file": "records500/16000/16591_hr",
+"cats": [
+"AF"
+],
+"age": "74.0",
+"sex": "1"
+},
+{
+"ecg_id": 9095,
+"file": "records500/09000/09095_hr",
+"cats": [
+"AF",
+"LVH"
+],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 16782,
+"file": "records500/16000/16782_hr",
+"cats": [
+"AF"
+],
+"age": "82.0",
+"sex": "0"
+},
+{
+"ecg_id": 4769,
+"file": "records500/04000/04769_hr",
+"cats": [
+"AF"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 19906,
+"file": "records500/19000/19906_hr",
+"cats": [
+"AF",
+"MI",
+"RBBB"
+],
+"age": "85.0",
+"sex": "0"
+},
+{
+"ecg_id": 336,
+"file": "records500/00000/00336_hr",
+"cats": [
+"AF",
+"LVH"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 7811,
+"file": "records500/07000/07811_hr",
+"cats": [
+"AF",
+"AVB1",
+"RBBB"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 581,
+"file": "records500/00000/00581_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 7221,
+"file": "records500/07000/07221_hr",
+"cats": [
+"AF"
+],
+"age": "300.0",
+"sex": "0"
+},
+{
+"ecg_id": 18710,
+"file": "records500/18000/18710_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "70.0",
+"sex": "0"
+},
+{
+"ecg_id": 1901,
+"file": "records500/01000/01901_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "17.0",
+"sex": "1"
+},
+{
+"ecg_id": 5413,
+"file": "records500/05000/05413_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 19164,
+"file": "records500/19000/19164_hr",
+"cats": [
+"AF"
+],
+"age": "89.0",
+"sex": "1"
+},
+{
+"ecg_id": 20100,
+"file": "records500/20000/20100_hr",
+"cats": [
+"AF",
+"LBBB"
+],
+"age": "57.0",
+"sex": "1"
+},
+{
+"ecg_id": 3544,
+"file": "records500/03000/03544_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "84.0",
+"sex": "1"
+},
+{
+"ecg_id": 12147,
+"file": "records500/12000/12147_hr",
+"cats": [
+"AF"
+],
+"age": "61.0",
+"sex": "0"
+},
+{
+"ecg_id": 21085,
+"file": "records500/21000/21085_hr",
+"cats": [
+"AF",
+"LBBB"
+],
+"age": "84.0",
+"sex": "0"
+},
+{
+"ecg_id": 3947,
+"file": "records500/03000/03947_hr",
+"cats": [
+"AF",
+"RBBB"
+],
+"age": "70.0",
+"sex": "1"
+},
+{
+"ecg_id": 19097,
+"file": "records500/19000/19097_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "88.0",
+"sex": "1"
+},
+{
+"ecg_id": 5351,
+"file": "records500/05000/05351_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 11286,
+"file": "records500/11000/11286_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 1624,
+"file": "records500/01000/01624_hr",
+"cats": [
+"AF"
+],
+"age": "63.0",
+"sex": "0"
+},
+{
+"ecg_id": 10342,
+"file": "records500/10000/10342_hr",
+"cats": [
+"AF"
+],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 6471,
+"file": "records500/06000/06471_hr",
+"cats": [
+"AVB1",
+"LVH"
+],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 7769,
+"file": "records500/07000/07769_hr",
+"cats": [
+"AVB1",
+"RBBB"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 14166,
+"file": "records500/14000/14166_hr",
+"cats": [
+"AVB1"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 15101,
+"file": "records500/15000/15101_hr",
+"cats": [
+"AVB1",
+"LBBB"
+],
+"age": "79.0",
+"sex": "1"
+},
+{
+"ecg_id": 19695,
+"file": "records500/19000/19695_hr",
+"cats": [
+"AVB1"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 218,
+"file": "records500/00000/00218_hr",
+"cats": [
+"AVB1"
+],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 5343,
+"file": "records500/05000/05343_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "56.0",
+"sex": "0"
+},
+{
+"ecg_id": 12703,
+"file": "records500/12000/12703_hr",
+"cats": [
+"AVB1",
+"LBBB"
+],
+"age": "71.0",
+"sex": "1"
+},
+{
+"ecg_id": 14729,
+"file": "records500/14000/14729_hr",
+"cats": [
+"AVB1",
+"LVH",
+"MI"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 688,
+"file": "records500/00000/00688_hr",
+"cats": [
+"AVB1"
+],
+"age": "85.0",
+"sex": "0"
+},
+{
+"ecg_id": 14427,
+"file": "records500/14000/14427_hr",
+"cats": [
+"AVB1"
+],
+"age": "83.0",
+"sex": "1"
+},
+{
+"ecg_id": 9265,
+"file": "records500/09000/09265_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "64.0",
+"sex": "1"
+},
+{
+"ecg_id": 17937,
+"file": "records500/17000/17937_hr",
+"cats": [
+"AVB1"
+],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 2606,
+"file": "records500/02000/02606_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "74.0",
+"sex": "0"
+},
+{
+"ecg_id": 12770,
+"file": "records500/12000/12770_hr",
+"cats": [
+"AVB1"
+],
+"age": "71.0",
+"sex": "1"
+},
+{
+"ecg_id": 8744,
+"file": "records500/08000/08744_hr",
+"cats": [
+"AVB1",
+"LVH"
+],
+"age": "87.0",
+"sex": "1"
+},
+{
+"ecg_id": 14781,
+"file": "records500/14000/14781_hr",
+"cats": [
+"AVB1"
+],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 685,
+"file": "records500/00000/00685_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "85.0",
+"sex": "0"
+},
+{
+"ecg_id": 20902,
+"file": "records500/20000/20902_hr",
+"cats": [
+"AVB1",
+"MI",
+"RBBB"
+],
+"age": "66.0",
+"sex": "1"
+},
+{
+"ecg_id": 17700,
+"file": "records500/17000/17700_hr",
+"cats": [
+"AVB1"
+],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 13214,
+"file": "records500/13000/13214_hr",
+"cats": [
+"AVB1"
+],
+"age": "62.0",
+"sex": "1"
+},
+{
+"ecg_id": 18638,
+"file": "records500/18000/18638_hr",
+"cats": [
+"AVB1"
+],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 16077,
+"file": "records500/16000/16077_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "76.0",
+"sex": "1"
+},
+{
+"ecg_id": 7003,
+"file": "records500/07000/07003_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "85.0",
+"sex": "1"
+},
+{
+"ecg_id": 4893,
+"file": "records500/04000/04893_hr",
+"cats": [
+"LBBB"
+],
+"age": "55.0",
+"sex": "0"
+},
+{
+"ecg_id": 17906,
+"file": "records500/17000/17906_hr",
+"cats": [
+"LBBB"
+],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 7967,
+"file": "records500/07000/07967_hr",
+"cats": [
+"LBBB"
+],
+"age": "66.0",
+"sex": "1"
+},
+{
+"ecg_id": 16883,
+"file": "records500/16000/16883_hr",
+"cats": [
+"LBBB"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 4016,
+"file": "records500/04000/04016_hr",
+"cats": [
+"LBBB"
+],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 12178,
+"file": "records500/12000/12178_hr",
+"cats": [
+"LBBB"
+],
+"age": "61.0",
+"sex": "1"
+},
+{
+"ecg_id": 11441,
+"file": "records500/11000/11441_hr",
+"cats": [
+"LBBB"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 20120,
+"file": "records500/20000/20120_hr",
+"cats": [
+"LBBB"
+],
+"age": "57.0",
+"sex": "1"
+},
+{
+"ecg_id": 180,
+"file": "records500/00000/00180_hr",
+"cats": [
+"LBBB"
+],
+"age": "81.0",
+"sex": "1"
+},
+{
+"ecg_id": 598,
+"file": "records500/00000/00598_hr",
+"cats": [
+"AF",
+"LBBB"
+],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 19345,
+"file": "records500/19000/19345_hr",
+"cats": [
+"LBBB"
+],
+"age": "80.0",
+"sex": "1"
+},
+{
+"ecg_id": 1564,
+"file": "records500/01000/01564_hr",
+"cats": [
+"LBBB"
+],
+"age": "76.0",
+"sex": "0"
+},
+{
+"ecg_id": 16920,
+"file": "records500/16000/16920_hr",
+"cats": [
+"LBBB"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 4560,
+"file": "records500/04000/04560_hr",
+"cats": [
+"LBBB"
+],
+"age": "68.0",
+"sex": "0"
+},
+{
+"ecg_id": 15798,
+"file": "records500/15000/15798_hr",
+"cats": [
+"LBBB"
+],
+"age": "89.0",
+"sex": "0"
+},
+{
+"ecg_id": 20893,
+"file": "records500/20000/20893_hr",
+"cats": [
+"LBBB"
+],
+"age": "88.0",
+"sex": "1"
+},
+{
+"ecg_id": 3484,
+"file": "records500/03000/03484_hr",
+"cats": [
+"LBBB"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 16046,
+"file": "records500/16000/16046_hr",
+"cats": [
+"LBBB"
+],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 7919,
+"file": "records500/07000/07919_hr",
+"cats": [
+"LBBB",
+"LVH"
+],
+"age": "80.0",
+"sex": "1"
+},
+{
+"ecg_id": 18777,
+"file": "records500/18000/18777_hr",
+"cats": [
+"AF",
+"LBBB"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 15958,
+"file": "records500/15000/15958_hr",
+"cats": [
+"AF",
+"LBBB",
+"MI"
+],
+"age": "82.0",
+"sex": "0"
+},
+{
+"ecg_id": 172,
+"file": "records500/00000/00172_hr",
+"cats": [
+"RBBB"
+],
+"age": "62.0",
+"sex": "0"
+},
+{
+"ecg_id": 15526,
+"file": "records500/15000/15526_hr",
+"cats": [
+"RBBB"
+],
+"age": "77.0",
+"sex": "1"
+},
+{
+"ecg_id": 4758,
+"file": "records500/04000/04758_hr",
+"cats": [
+"RBBB"
+],
+"age": "80.0",
+"sex": "0"
+},
+{
+"ecg_id": 512,
+"file": "records500/00000/00512_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "77.0",
+"sex": "1"
+},
+{
+"ecg_id": 8504,
+"file": "records500/08000/08504_hr",
+"cats": [
+"RBBB"
+],
+"age": "68.0",
+"sex": "0"
+},
+{
+"ecg_id": 3582,
+"file": "records500/03000/03582_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "45.0",
+"sex": "0"
+},
+{
+"ecg_id": 8130,
+"file": "records500/08000/08130_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "85.0",
+"sex": "0"
+},
+{
+"ecg_id": 1093,
+"file": "records500/01000/01093_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 17920,
+"file": "records500/17000/17920_hr",
+"cats": [
+"RBBB"
+],
+"age": "85.0",
+"sex": "0"
+},
+{
+"ecg_id": 5212,
+"file": "records500/05000/05212_hr",
+"cats": [
+"RBBB"
+],
+"age": "56.0",
+"sex": "0"
+},
+{
+"ecg_id": 5951,
+"file": "records500/05000/05951_hr",
+"cats": [
+"RBBB"
+],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 20301,
+"file": "records500/20000/20301_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "76.0",
+"sex": "0"
+},
+{
+"ecg_id": 8712,
+"file": "records500/08000/08712_hr",
+"cats": [
+"RBBB"
+],
+"age": "69.0",
+"sex": "1"
+},
+{
+"ecg_id": 11500,
+"file": "records500/11000/11500_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 13855,
+"file": "records500/13000/13855_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "67.0",
+"sex": "1"
+},
+{
+"ecg_id": 14192,
+"file": "records500/14000/14192_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 10131,
+"file": "records500/10000/10131_hr",
+"cats": [
+"RBBB"
+],
+"age": "82.0",
+"sex": "0"
+},
+{
+"ecg_id": 20674,
+"file": "records500/20000/20674_hr",
+"cats": [
+"AF",
+"RBBB"
+],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 16748,
+"file": "records500/16000/16748_hr",
+"cats": [
+"AVB1",
+"RBBB"
+],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 10359,
+"file": "records500/10000/10359_hr",
+"cats": [
+"RBBB"
+],
+"age": "76.0",
+"sex": "0"
+},
+{
+"ecg_id": 3371,
+"file": "records500/03000/03371_hr",
+"cats": [
+"LVH"
+],
+"age": "40.0",
+"sex": "0"
+},
+{
+"ecg_id": 10950,
+"file": "records500/10000/10950_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "59.0",
+"sex": "0"
+},
+{
+"ecg_id": 20211,
+"file": "records500/20000/20211_hr",
+"cats": [
+"LVH"
+],
+"age": "43.0",
+"sex": "0"
+},
+{
+"ecg_id": 6353,
+"file": "records500/06000/06353_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "71.0",
+"sex": "1"
+},
+{
+"ecg_id": 11132,
+"file": "records500/11000/11132_hr",
+"cats": [
+"LVH"
+],
+"age": "64.0",
+"sex": "0"
+},
+{
+"ecg_id": 3660,
+"file": "records500/03000/03660_hr",
+"cats": [
+"LVH"
+],
+"age": "18.0",
+"sex": "0"
+},
+{
+"ecg_id": 13556,
+"file": "records500/13000/13556_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "67.0",
+"sex": "0"
+},
+{
+"ecg_id": 1522,
+"file": "records500/01000/01522_hr",
+"cats": [
+"LVH"
+],
+"age": "73.0",
+"sex": "0"
+},
+{
+"ecg_id": 8083,
+"file": "records500/08000/08083_hr",
+"cats": [
+"LVH"
+],
+"age": "54.0",
+"sex": "1"
+},
+{
+"ecg_id": 14350,
+"file": "records500/14000/14350_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 21325,
+"file": "records500/21000/21325_hr",
+"cats": [
+"LVH"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 17298,
+"file": "records500/17000/17298_hr",
+"cats": [
+"LVH"
+],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 6337,
+"file": "records500/06000/06337_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 7961,
+"file": "records500/07000/07961_hr",
+"cats": [
+"LVH"
+],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 18676,
+"file": "records500/18000/18676_hr",
+"cats": [
+"LVH"
+],
+"age": "82.0",
+"sex": "1"
+},
+{
+"ecg_id": 4458,
+"file": "records500/04000/04458_hr",
+"cats": [
+"LVH"
+],
+"age": "54.0",
+"sex": "0"
+},
+{
+"ecg_id": 5087,
+"file": "records500/05000/05087_hr",
+"cats": [
+"LVH"
+],
+"age": "69.0",
+"sex": "1"
+},
+{
+"ecg_id": 12679,
+"file": "records500/12000/12679_hr",
+"cats": [
+"LVH"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 16045,
+"file": "records500/16000/16045_hr",
+"cats": [
+"LVH"
+],
+"age": "61.0",
+"sex": "0"
+},
+{
+"ecg_id": 15857,
+"file": "records500/15000/15857_hr",
+"cats": [
+"PACED"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 1717,
+"file": "records500/01000/01717_hr",
+"cats": [
+"PACED"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 12027,
+"file": "records500/12000/12027_hr",
+"cats": [
+"PACED"
+],
+"age": "84.0",
+"sex": "1"
+},
+{
+"ecg_id": 13131,
+"file": "records500/13000/13131_hr",
+"cats": [
+"PACED"
+],
+"age": "84.0",
+"sex": "0"
+},
+{
+"ecg_id": 3990,
+"file": "records500/03000/03990_hr",
+"cats": [
+"PACED"
+],
+"age": "76.0",
+"sex": "0"
+},
+{
+"ecg_id": 3793,
+"file": "records500/03000/03793_hr",
+"cats": [
+"PACED"
+],
+"age": "64.0",
+"sex": "0"
+},
+{
+"ecg_id": 12516,
+"file": "records500/12000/12516_hr",
+"cats": [
+"PACED"
+],
+"age": "82.0",
+"sex": "0"
+},
+{
+"ecg_id": 5544,
+"file": "records500/05000/05544_hr",
+"cats": [
+"PACED"
+],
+"age": "83.0",
+"sex": "1"
+},
+{
+"ecg_id": 7783,
+"file": "records500/07000/07783_hr",
+"cats": [
+"PACED"
+],
+"age": "55.0",
+"sex": "0"
+},
+{
+"ecg_id": 2592,
+"file": "records500/02000/02592_hr",
+"cats": [
+"PACED"
+],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 8263,
+"file": "records500/08000/08263_hr",
+"cats": [
+"PACED"
+],
+"age": "63.0",
+"sex": "0"
+},
+{
+"ecg_id": 2587,
+"file": "records500/02000/02587_hr",
+"cats": [
+"PACED"
+],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 15841,
+"file": "records500/15000/15841_hr",
+"cats": [
+"PACED"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 11468,
+"file": "records500/11000/11468_hr",
+"cats": [
+"PACED"
+],
+"age": "80.0",
+"sex": "0"
+},
+{
+"ecg_id": 11487,
+"file": "records500/11000/11487_hr",
+"cats": [
+"PACED"
+],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 15444,
+"file": "records500/15000/15444_hr",
+"cats": [
+"PACED"
+],
+"age": "84.0",
+"sex": "0"
+},
+{
+"ecg_id": 3723,
+"file": "records500/03000/03723_hr",
+"cats": [
+"PACED"
+],
+"age": "70.0",
+"sex": "1"
+},
+{
+"ecg_id": 7445,
+"file": "records500/07000/07445_hr",
+"cats": [
+"PACED"
+],
+"age": "65.0",
+"sex": "0"
+},
+{
+"ecg_id": 21071,
+"file": "records500/21000/21071_hr",
+"cats": [
+"PACED"
+],
+"age": "75.0",
+"sex": "1"
+},
+{
+"ecg_id": 16605,
+"file": "records500/16000/16605_hr",
+"cats": [
+"PACED"
+],
+"age": "87.0",
+"sex": "1"
+},
+{
+"ecg_id": 11982,
+"file": "records500/11000/11982_hr",
+"cats": [
+"PACED"
+],
+"age": "83.0",
+"sex": "1"
+},
+{
+"ecg_id": 11371,
+"file": "records500/11000/11371_hr",
+"cats": [
+"PACED"
+],
+"age": "68.0",
+"sex": "0"
+},
+{
+"ecg_id": 16076,
+"file": "records500/16000/16076_hr",
+"cats": [
+"PACED"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 12532,
+"file": "records500/12000/12532_hr",
+"cats": [
+"PACED"
+],
+"age": "83.0",
+"sex": "1"
+},
+{
+"ecg_id": 9557,
+"file": "records500/09000/09557_hr",
+"cats": [
+"PACED"
+],
+"age": "84.0",
+"sex": "0"
+},
+{
+"ecg_id": 15674,
+"file": "records500/15000/15674_hr",
+"cats": [],
+"age": "76.0",
+"sex": "1"
+},
+{
+"ecg_id": 8277,
+"file": "records500/08000/08277_hr",
+"cats": [],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 12034,
+"file": "records500/12000/12034_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 15221,
+"file": "records500/15000/15221_hr",
+"cats": [],
+"age": "69.0",
+"sex": "1"
+},
+{
+"ecg_id": 14256,
+"file": "records500/14000/14256_hr",
+"cats": [],
+"age": "51.0",
+"sex": "0"
+},
+{
+"ecg_id": 4506,
+"file": "records500/04000/04506_hr",
+"cats": [],
+"age": "40.0",
+"sex": "1"
+},
+{
+"ecg_id": 11885,
+"file": "records500/11000/11885_hr",
+"cats": [],
+"age": "18.0",
+"sex": "1"
+},
+{
+"ecg_id": 16149,
+"file": "records500/16000/16149_hr",
+"cats": [],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 12033,
+"file": "records500/12000/12033_hr",
+"cats": [],
+"age": "56.0",
+"sex": "1"
+},
+{
+"ecg_id": 3515,
+"file": "records500/03000/03515_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 132,
+"file": "records500/00000/00132_hr",
+"cats": [],
+"age": "54.0",
+"sex": "0"
+},
+{
+"ecg_id": 17970,
+"file": "records500/17000/17970_hr",
+"cats": [],
+"age": "46.0",
+"sex": "1"
+},
+{
+"ecg_id": 17593,
+"file": "records500/17000/17593_hr",
+"cats": [],
+"age": "18.0",
+"sex": "1"
+},
+{
+"ecg_id": 478,
+"file": "records500/00000/00478_hr",
+"cats": [],
+"age": "39.0",
+"sex": "0"
+},
+{
+"ecg_id": 473,
+"file": "records500/00000/00473_hr",
+"cats": [],
+"age": "58.0",
+"sex": "0"
+},
+{
+"ecg_id": 619,
+"file": "records500/00000/00619_hr",
+"cats": [],
+"age": "55.0",
+"sex": "1"
+},
+{
+"ecg_id": 1133,
+"file": "records500/01000/01133_hr",
+"cats": [],
+"age": "62.0",
+"sex": "1"
+},
+{
+"ecg_id": 5916,
+"file": "records500/05000/05916_hr",
+"cats": [],
+"age": "43.0",
+"sex": "0"
+},
+{
+"ecg_id": 19432,
+"file": "records500/19000/19432_hr",
+"cats": [],
+"age": "21.0",
+"sex": "0"
+},
+{
+"ecg_id": 10215,
+"file": "records500/10000/10215_hr",
+"cats": [],
+"age": "22.0",
+"sex": "1"
+},
+{
+"ecg_id": 12172,
+"file": "records500/12000/12172_hr",
+"cats": [],
+"age": "50.0",
+"sex": "1"
+},
+{
+"ecg_id": 6776,
+"file": "records500/06000/06776_hr",
+"cats": [],
+"age": "84.0",
+"sex": "1"
+},
+{
+"ecg_id": 1697,
+"file": "records500/01000/01697_hr",
+"cats": [],
+"age": "44.0",
+"sex": "0"
+},
+{
+"ecg_id": 8922,
+"file": "records500/08000/08922_hr",
+"cats": [],
+"age": "49.0",
+"sex": "1"
+},
+{
+"ecg_id": 12179,
+"file": "records500/12000/12179_hr",
+"cats": [],
+"age": "50.0",
+"sex": "0"
+},
+{
+"ecg_id": 764,
+"file": "records500/00000/00764_hr",
+"cats": [],
+"age": "55.0",
+"sex": "1"
+},
+{
+"ecg_id": 9773,
+"file": "records500/09000/09773_hr",
+"cats": [],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 1172,
+"file": "records500/01000/01172_hr",
+"cats": [],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 7363,
+"file": "records500/07000/07363_hr",
+"cats": [],
+"age": "63.0",
+"sex": "0"
+},
+{
+"ecg_id": 3320,
+"file": "records500/03000/03320_hr",
+"cats": [],
+"age": "86.0",
+"sex": "1"
+},
+{
+"ecg_id": 795,
+"file": "records500/00000/00795_hr",
+"cats": [],
+"age": "60.0",
+"sex": "1"
+},
+{
+"ecg_id": 1589,
+"file": "records500/01000/01589_hr",
+"cats": [],
+"age": "55.0",
+"sex": "1"
+},
+{
+"ecg_id": 8170,
+"file": "records500/08000/08170_hr",
+"cats": [],
+"age": "47.0",
+"sex": "0"
+},
+{
+"ecg_id": 5428,
+"file": "records500/05000/05428_hr",
+"cats": [],
+"age": "35.0",
+"sex": "0"
+},
+{
+"ecg_id": 1825,
+"file": "records500/01000/01825_hr",
+"cats": [],
+"age": "51.0",
+"sex": "0"
+},
+{
+"ecg_id": 361,
+"file": "records500/00000/00361_hr",
+"cats": [],
+"age": "50.0",
+"sex": "0"
+},
+{
+"ecg_id": 15461,
+"file": "records500/15000/15461_hr",
+"cats": [],
+"age": "52.0",
+"sex": "0"
+},
+{
+"ecg_id": 1498,
+"file": "records500/01000/01498_hr",
+"cats": [],
+"age": "42.0",
+"sex": "0"
+},
+{
+"ecg_id": 19208,
+"file": "records500/19000/19208_hr",
+"cats": [],
+"age": "64.0",
+"sex": "1"
+},
+{
+"ecg_id": 12577,
+"file": "records500/12000/12577_hr",
+"cats": [],
+"age": "72.0",
+"sex": "1"
+},
+{
+"ecg_id": 975,
+"file": "records500/00000/00975_hr",
+"cats": [
+"MI"
+],
+"age": "44.0",
+"sex": "1"
+},
+{
+"ecg_id": 3910,
+"file": "records500/03000/03910_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 4362,
+"file": "records500/04000/04362_hr",
+"cats": [
+"MI"
+],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 564,
+"file": "records500/00000/00564_hr",
+"cats": [
+"MI"
+],
+"age": "62.0",
+"sex": "0"
+},
+{
+"ecg_id": 19409,
+"file": "records500/19000/19409_hr",
+"cats": [
+"MI"
+],
+"age": "82.0",
+"sex": "1"
+},
+{
+"ecg_id": 12176,
+"file": "records500/12000/12176_hr",
+"cats": [
+"MI"
+],
+"age": "87.0",
+"sex": "1"
+},
+{
+"ecg_id": 7998,
+"file": "records500/07000/07998_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "75.0",
+"sex": "1"
+},
+{
+"ecg_id": 11359,
+"file": "records500/11000/11359_hr",
+"cats": [
+"MI"
+],
+"age": "69.0",
+"sex": "0"
+},
+{
+"ecg_id": 14194,
+"file": "records500/14000/14194_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "86.0",
+"sex": "0"
+},
+{
+"ecg_id": 3579,
+"file": "records500/03000/03579_hr",
+"cats": [
+"MI"
+],
+"age": "58.0",
+"sex": "1"
+},
+{
+"ecg_id": 3908,
+"file": "records500/03000/03908_hr",
+"cats": [
+"MI"
+],
+"age": "55.0",
+"sex": "0"
+},
+{
+"ecg_id": 21306,
+"file": "records500/21000/21306_hr",
+"cats": [
+"MI"
+],
+"age": "49.0",
+"sex": "0"
+},
+{
+"ecg_id": 6925,
+"file": "records500/06000/06925_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "77.0",
+"sex": "1"
+},
+{
+"ecg_id": 19956,
+"file": "records500/19000/19956_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "71.0",
+"sex": "1"
+},
+{
+"ecg_id": 10807,
+"file": "records500/10000/10807_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "86.0",
+"sex": "1"
+},
+{
+"ecg_id": 9346,
+"file": "records500/09000/09346_hr",
+"cats": [
+"MI"
+],
+"age": "66.0",
+"sex": "0"
+},
+{
+"ecg_id": 723,
+"file": "records500/00000/00723_hr",
+"cats": [
+"MI"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 5163,
+"file": "records500/05000/05163_hr",
+"cats": [
+"AF",
+"LVH",
+"MI"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 17868,
+"file": "records500/17000/17868_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "67.0",
+"sex": "1"
+},
+{
+"ecg_id": 20313,
+"file": "records500/20000/20313_hr",
+"cats": [
+"MI"
+],
+"age": "71.0",
+"sex": "1"
+},
+{
+"ecg_id": 7016,
+"file": "records500/07000/07016_hr",
+"cats": [
+"MI"
+],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 1556,
+"file": "records500/01000/01556_hr",
+"cats": [
+"MI"
+],
+"age": "80.0",
+"sex": "1"
+},
+{
+"ecg_id": 12841,
+"file": "records500/12000/12841_hr",
+"cats": [
+"MI"
+],
+"age": "52.0",
+"sex": "0"
+},
+{
+"ecg_id": 15500,
+"file": "records500/15000/15500_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "83.0",
+"sex": "1"
+},
+{
+"ecg_id": 10076,
+"file": "records500/10000/10076_hr",
+"cats": [
+"MI"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 4153,
+"file": "records500/04000/04153_hr",
+"cats": [
+"MI"
+],
+"age": "73.0",
+"sex": "0"
+},
+{
+"ecg_id": 1853,
+"file": "records500/01000/01853_hr",
+"cats": [
+"MI"
+],
+"age": "56.0",
+"sex": "1"
+},
+{
+"ecg_id": 19316,
+"file": "records500/19000/19316_hr",
+"cats": [
+"MI"
+],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 2104,
+"file": "records500/02000/02104_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "51.0",
+"sex": "1"
+},
+{
+"ecg_id": 17719,
+"file": "records500/17000/17719_hr",
+"cats": [
+"AVB1",
+"LBBB",
+"MI"
+],
+"age": "86.0",
+"sex": "1"
+},
+{
+"ecg_id": 12426,
+"file": "records500/12000/12426_hr",
+"cats": [
+"MI"
+],
+"age": "72.0",
+"sex": "1"
+},
+{
+"ecg_id": 18737,
+"file": "records500/18000/18737_hr",
+"cats": [
+"MI"
+],
+"age": "79.0",
+"sex": "1"
+},
+{
+"ecg_id": 11664,
+"file": "records500/11000/11664_hr",
+"cats": [
+"MI"
+],
+"age": "67.0",
+"sex": "1"
+},
+{
+"ecg_id": 16061,
+"file": "records500/16000/16061_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 1571,
+"file": "records500/01000/01571_hr",
+"cats": [
+"MI"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 4177,
+"file": "records500/04000/04177_hr",
+"cats": [
+"MI"
+],
+"age": "70.0",
+"sex": "1"
+},
+{
+"ecg_id": 6313,
+"file": "records500/06000/06313_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "300.0",
+"sex": "1"
+},
+{
+"ecg_id": 8344,
+"file": "records500/08000/08344_hr",
+"cats": [
+"MI"
+],
+"age": "42.0",
+"sex": "0"
+},
+{
+"ecg_id": 3696,
+"file": "records500/03000/03696_hr",
+"cats": [
+"MI"
+],
+"age": "60.0",
+"sex": "1"
+},
+{
+"ecg_id": 19507,
+"file": "records500/19000/19507_hr",
+"cats": [
+"MI"
+],
+"age": "88.0",
+"sex": "1"
+},
+{
+"ecg_id": 3315,
+"file": "records500/03000/03315_hr",
+"cats": [
+"MI"
+],
+"age": "79.0",
+"sex": "0"
+},
+{
+"ecg_id": 16225,
+"file": "records500/16000/16225_hr",
+"cats": [
+"MI"
+],
+"age": "66.0",
+"sex": "1"
+},
+{
+"ecg_id": 6350,
+"file": "records500/06000/06350_hr",
+"cats": [
+"MI"
+],
+"age": "72.0",
+"sex": "1"
+},
+{
+"ecg_id": 12631,
+"file": "records500/12000/12631_hr",
+"cats": [
+"MI"
+],
+"age": "67.0",
+"sex": "0"
+},
+{
+"ecg_id": 9306,
+"file": "records500/09000/09306_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "84.0",
+"sex": "1"
+},
+{
+"ecg_id": 10837,
+"file": "records500/10000/10837_hr",
+"cats": [
+"LVH",
+"MI"
+],
+"age": "66.0",
+"sex": "1"
+},
+{
+"ecg_id": 12618,
+"file": "records500/12000/12618_hr",
+"cats": [
+"MI"
+],
+"age": "69.0",
+"sex": "0"
+},
+{
+"ecg_id": 9570,
+"file": "records500/09000/09570_hr",
+"cats": [
+"MI"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 7130,
+"file": "records500/07000/07130_hr",
+"cats": [
+"MI"
+],
+"age": "45.0",
+"sex": "0"
+},
+{
+"ecg_id": 15400,
+"file": "records500/15000/15400_hr",
+"cats": [
+"MI"
+],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 2019,
+"file": "records500/02000/02019_hr",
+"cats": [
+"MI"
+],
+"age": "300.0",
+"sex": "0"
+},
+{
+"ecg_id": 2605,
+"file": "records500/02000/02605_hr",
+"cats": [
+"MI"
+],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 11855,
+"file": "records500/11000/11855_hr",
+"cats": [
+"MI"
+],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 3855,
+"file": "records500/03000/03855_hr",
+"cats": [
+"AVB1",
+"MI"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 12235,
+"file": "records500/12000/12235_hr",
+"cats": [
+"MI"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 15024,
+"file": "records500/15000/15024_hr",
+"cats": [
+"MI"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 18739,
+"file": "records500/18000/18739_hr",
+"cats": [
+"AF",
+"MI"
+],
+"age": "82.0",
+"sex": "1"
+},
+{
+"ecg_id": 16135,
+"file": "records500/16000/16135_hr",
+"cats": [
+"MI"
+],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 10615,
+"file": "records500/10000/10615_hr",
+"cats": [
+"MI"
+],
+"age": "66.0",
+"sex": "0"
+},
+{
+"ecg_id": 6056,
+"file": "records500/06000/06056_hr",
+"cats": [
+"MI",
+"RBBB"
+],
+"age": "88.0",
+"sex": "1"
+},
+{
+"ecg_id": 10151,
+"file": "records500/10000/10151_hr",
+"cats": [],
+"age": "59.0",
+"sex": "0"
+},
+{
+"ecg_id": 3108,
+"file": "records500/03000/03108_hr",
+"cats": [],
+"age": "62.0",
+"sex": "0"
+},
+{
+"ecg_id": 18802,
+"file": "records500/18000/18802_hr",
+"cats": [],
+"age": "67.0",
+"sex": "1"
+},
+{
+"ecg_id": 5977,
+"file": "records500/05000/05977_hr",
+"cats": [],
+"age": "61.0",
+"sex": "0"
+},
+{
+"ecg_id": 21444,
+"file": "records500/21000/21444_hr",
+"cats": [],
+"age": "35.0",
+"sex": "1"
+},
+{
+"ecg_id": 3497,
+"file": "records500/03000/03497_hr",
+"cats": [],
+"age": "42.0",
+"sex": "0"
+},
+{
+"ecg_id": 21036,
+"file": "records500/21000/21036_hr",
+"cats": [],
+"age": "59.0",
+"sex": "0"
+},
+{
+"ecg_id": 9982,
+"file": "records500/09000/09982_hr",
+"cats": [],
+"age": "33.0",
+"sex": "1"
+},
+{
+"ecg_id": 694,
+"file": "records500/00000/00694_hr",
+"cats": [],
+"age": "49.0",
+"sex": "1"
+},
+{
+"ecg_id": 15094,
+"file": "records500/15000/15094_hr",
+"cats": [],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 949,
+"file": "records500/00000/00949_hr",
+"cats": [],
+"age": "64.0",
+"sex": "1"
+},
+{
+"ecg_id": 582,
+"file": "records500/00000/00582_hr",
+"cats": [],
+"age": "38.0",
+"sex": "1"
+},
+{
+"ecg_id": 14107,
+"file": "records500/14000/14107_hr",
+"cats": [],
+"age": "35.0",
+"sex": "1"
+},
+{
+"ecg_id": 16542,
+"file": "records500/16000/16542_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 11564,
+"file": "records500/11000/11564_hr",
+"cats": [],
+"age": "40.0",
+"sex": "0"
+},
+{
+"ecg_id": 5975,
+"file": "records500/05000/05975_hr",
+"cats": [],
+"age": "31.0",
+"sex": "1"
+},
+{
+"ecg_id": 5316,
+"file": "records500/05000/05316_hr",
+"cats": [],
+"age": "18.0",
+"sex": "1"
+},
+{
+"ecg_id": 15391,
+"file": "records500/15000/15391_hr",
+"cats": [],
+"age": "51.0",
+"sex": "0"
+},
+{
+"ecg_id": 4880,
+"file": "records500/04000/04880_hr",
+"cats": [],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 19955,
+"file": "records500/19000/19955_hr",
+"cats": [],
+"age": "69.0",
+"sex": "0"
+},
+{
+"ecg_id": 18620,
+"file": "records500/18000/18620_hr",
+"cats": [],
+"age": "55.0",
+"sex": "0"
+},
+{
+"ecg_id": 17827,
+"file": "records500/17000/17827_hr",
+"cats": [],
+"age": "81.0",
+"sex": "1"
+},
+{
+"ecg_id": 16129,
+"file": "records500/16000/16129_hr",
+"cats": [],
+"age": "38.0",
+"sex": "0"
+},
+{
+"ecg_id": 7644,
+"file": "records500/07000/07644_hr",
+"cats": [],
+"age": "18.0",
+"sex": "1"
+},
+{
+"ecg_id": 2560,
+"file": "records500/02000/02560_hr",
+"cats": [],
+"age": "52.0",
+"sex": "0"
+},
+{
+"ecg_id": 19287,
+"file": "records500/19000/19287_hr",
+"cats": [],
+"age": "36.0",
+"sex": "0"
+},
+{
+"ecg_id": 20684,
+"file": "records500/20000/20684_hr",
+"cats": [],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 6222,
+"file": "records500/06000/06222_hr",
+"cats": [],
+"age": "46.0",
+"sex": "1"
+},
+{
+"ecg_id": 2920,
+"file": "records500/02000/02920_hr",
+"cats": [],
+"age": "64.0",
+"sex": "1"
+},
+{
+"ecg_id": 17021,
+"file": "records500/17000/17021_hr",
+"cats": [],
+"age": "57.0",
+"sex": "1"
+},
+{
+"ecg_id": 19424,
+"file": "records500/19000/19424_hr",
+"cats": [],
+"age": "38.0",
+"sex": "1"
+},
+{
+"ecg_id": 931,
+"file": "records500/00000/00931_hr",
+"cats": [],
+"age": "32.0",
+"sex": "0"
+},
+{
+"ecg_id": 18639,
+"file": "records500/18000/18639_hr",
+"cats": [],
+"age": "74.0",
+"sex": "1"
+},
+{
+"ecg_id": 14620,
+"file": "records500/14000/14620_hr",
+"cats": [],
+"age": "46.0",
+"sex": "1"
+},
+{
+"ecg_id": 7491,
+"file": "records500/07000/07491_hr",
+"cats": [],
+"age": "19.0",
+"sex": "1"
+},
+{
+"ecg_id": 7007,
+"file": "records500/07000/07007_hr",
+"cats": [],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 1078,
+"file": "records500/01000/01078_hr",
+"cats": [],
+"age": "69.0",
+"sex": "0"
+},
+{
+"ecg_id": 2416,
+"file": "records500/02000/02416_hr",
+"cats": [],
+"age": "22.0",
+"sex": "1"
+},
+{
+"ecg_id": 10255,
+"file": "records500/10000/10255_hr",
+"cats": [],
+"age": "33.0",
+"sex": "0"
+},
+{
+"ecg_id": 6341,
+"file": "records500/06000/06341_hr",
+"cats": [],
+"age": "67.0",
+"sex": "0"
+},
+{
+"ecg_id": 16792,
+"file": "records500/16000/16792_hr",
+"cats": [],
+"age": "63.0",
+"sex": "0"
+},
+{
+"ecg_id": 7560,
+"file": "records500/07000/07560_hr",
+"cats": [],
+"age": "76.0",
+"sex": "1"
+},
+{
+"ecg_id": 1101,
+"file": "records500/01000/01101_hr",
+"cats": [],
+"age": "53.0",
+"sex": "1"
+},
+{
+"ecg_id": 14580,
+"file": "records500/14000/14580_hr",
+"cats": [],
+"age": "59.0",
+"sex": "1"
+},
+{
+"ecg_id": 19853,
+"file": "records500/19000/19853_hr",
+"cats": [],
+"age": "74.0",
+"sex": "1"
+},
+{
+"ecg_id": 1169,
+"file": "records500/01000/01169_hr",
+"cats": [],
+"age": "57.0",
+"sex": "0"
+},
+{
+"ecg_id": 15575,
+"file": "records500/15000/15575_hr",
+"cats": [],
+"age": "50.0",
+"sex": "0"
+},
+{
+"ecg_id": 1780,
+"file": "records500/01000/01780_hr",
+"cats": [],
+"age": "47.0",
+"sex": "1"
+},
+{
+"ecg_id": 15015,
+"file": "records500/15000/15015_hr",
+"cats": [],
+"age": "33.0",
+"sex": "1"
+},
+{
+"ecg_id": 3043,
+"file": "records500/03000/03043_hr",
+"cats": [],
+"age": "36.0",
+"sex": "0"
+},
+{
+"ecg_id": 10358,
+"file": "records500/10000/10358_hr",
+"cats": [],
+"age": "34.0",
+"sex": "0"
+},
+{
+"ecg_id": 14027,
+"file": "records500/14000/14027_hr",
+"cats": [],
+"age": "62.0",
+"sex": "1"
+},
+{
+"ecg_id": 1487,
+"file": "records500/01000/01487_hr",
+"cats": [],
+"age": "34.0",
+"sex": "1"
+},
+{
+"ecg_id": 6208,
+"file": "records500/06000/06208_hr",
+"cats": [],
+"age": "31.0",
+"sex": "1"
+},
+{
+"ecg_id": 14775,
+"file": "records500/14000/14775_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 4747,
+"file": "records500/04000/04747_hr",
+"cats": [],
+"age": "36.0",
+"sex": "0"
+},
+{
+"ecg_id": 17547,
+"file": "records500/17000/17547_hr",
+"cats": [],
+"age": "43.0",
+"sex": "0"
+},
+{
+"ecg_id": 14159,
+"file": "records500/14000/14159_hr",
+"cats": [],
+"age": "55.0",
+"sex": "0"
+},
+{
+"ecg_id": 2963,
+"file": "records500/02000/02963_hr",
+"cats": [],
+"age": "20.0",
+"sex": "1"
+},
+{
+"ecg_id": 20037,
+"file": "records500/20000/20037_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 7951,
+"file": "records500/07000/07951_hr",
+"cats": [],
+"age": "68.0",
+"sex": "1"
+},
+{
+"ecg_id": 15863,
+"file": "records500/15000/15863_hr",
+"cats": [
+"LVH"
+],
+"age": "68.0",
+"sex": "0"
+},
+{
+"ecg_id": 4432,
+"file": "records500/04000/04432_hr",
+"cats": [
+"LBBB"
+],
+"age": "68.0",
+"sex": "0"
+},
+{
+"ecg_id": 15899,
+"file": "records500/15000/15899_hr",
+"cats": [],
+"age": "51.0",
+"sex": "1"
+},
+{
+"ecg_id": 9108,
+"file": "records500/09000/09108_hr",
+"cats": [
+"AVB1"
+],
+"age": "83.0",
+"sex": "0"
+},
+{
+"ecg_id": 573,
+"file": "records500/00000/00573_hr",
+"cats": [],
+"age": "73.0",
+"sex": "1"
+},
+{
+"ecg_id": 14026,
+"file": "records500/14000/14026_hr",
+"cats": [
+"LVH"
+],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 17539,
+"file": "records500/17000/17539_hr",
+"cats": [
+"AF"
+],
+"age": "84.0",
+"sex": "0"
+},
+{
+"ecg_id": 1940,
+"file": "records500/01000/01940_hr",
+"cats": [],
+"age": "76.0",
+"sex": "1"
+},
+{
+"ecg_id": 12568,
+"file": "records500/12000/12568_hr",
+"cats": [
+"AF"
+],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 1268,
+"file": "records500/01000/01268_hr",
+"cats": [],
+"age": "35.0",
+"sex": "0"
+},
+{
+"ecg_id": 1394,
+"file": "records500/01000/01394_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 20602,
+"file": "records500/20000/20602_hr",
+"cats": [],
+"age": "89.0",
+"sex": "1"
+},
+{
+"ecg_id": 2734,
+"file": "records500/02000/02734_hr",
+"cats": [],
+"age": "70.0",
+"sex": "1"
+},
+{
+"ecg_id": 19251,
+"file": "records500/19000/19251_hr",
+"cats": [],
+"age": "55.0",
+"sex": "1"
+},
+{
+"ecg_id": 10205,
+"file": "records500/10000/10205_hr",
+"cats": [
+"LVH"
+],
+"age": "41.0",
+"sex": "0"
+},
+{
+"ecg_id": 6852,
+"file": "records500/06000/06852_hr",
+"cats": [],
+"age": "58.0",
+"sex": "0"
+},
+{
+"ecg_id": 18548,
+"file": "records500/18000/18548_hr",
+"cats": [
+"AVB1",
+"LBBB"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 15064,
+"file": "records500/15000/15064_hr",
+"cats": [
+"AVB1"
+],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 18017,
+"file": "records500/18000/18017_hr",
+"cats": [
+"LVH"
+],
+"age": "67.0",
+"sex": "1"
+},
+{
+"ecg_id": 20242,
+"file": "records500/20000/20242_hr",
+"cats": [
+"LVH"
+],
+"age": "78.0",
+"sex": "0"
+},
+{
+"ecg_id": 15796,
+"file": "records500/15000/15796_hr",
+"cats": [
+"AF"
+],
+"age": "45.0",
+"sex": "1"
+},
+{
+"ecg_id": 17909,
+"file": "records500/17000/17909_hr",
+"cats": [],
+"age": "65.0",
+"sex": "1"
+},
+{
+"ecg_id": 13867,
+"file": "records500/13000/13867_hr",
+"cats": [],
+"age": "53.0",
+"sex": "1"
+},
+{
+"ecg_id": 4687,
+"file": "records500/04000/04687_hr",
+"cats": [],
+"age": "58.0",
+"sex": "1"
+},
+{
+"ecg_id": 347,
+"file": "records500/00000/00347_hr",
+"cats": [
+"AF",
+"AVB1",
+"LVH"
+],
+"age": "75.0",
+"sex": "0"
+},
+{
+"ecg_id": 3708,
+"file": "records500/03000/03708_hr",
+"cats": [],
+"age": "78.0",
+"sex": "1"
+},
+{
+"ecg_id": 17690,
+"file": "records500/17000/17690_hr",
+"cats": [
+"LBBB",
+"LVH"
+],
+"age": "79.0",
+"sex": "1"
+},
+{
+"ecg_id": 9063,
+"file": "records500/09000/09063_hr",
+"cats": [],
+"age": "41.0",
+"sex": "1"
+},
+{
+"ecg_id": 19328,
+"file": "records500/19000/19328_hr",
+"cats": [
+"AF"
+],
+"age": "67.0",
+"sex": "0"
+},
+{
+"ecg_id": 17297,
+"file": "records500/17000/17297_hr",
+"cats": [],
+"age": "81.0",
+"sex": "0"
+},
+{
+"ecg_id": 14315,
+"file": "records500/14000/14315_hr",
+"cats": [],
+"age": "53.0",
+"sex": "0"
+},
+{
+"ecg_id": 1009,
+"file": "records500/01000/01009_hr",
+"cats": [],
+"age": "60.0",
+"sex": "1"
+},
+{
+"ecg_id": 18296,
+"file": "records500/18000/18296_hr",
+"cats": [],
+"age": "61.0",
+"sex": "1"
+},
+{
+"ecg_id": 4410,
+"file": "records500/04000/04410_hr",
+"cats": [],
+"age": "67.0",
+"sex": "0"
+},
+{
+"ecg_id": 299,
+"file": "records500/00000/00299_hr",
+"cats": [
+"LVH"
+],
+"age": "59.0",
+"sex": "1"
+},
+{
+"ecg_id": 12195,
+"file": "records500/12000/12195_hr",
+"cats": [],
+"age": "71.0",
+"sex": "0"
+},
+{
+"ecg_id": 2180,
+"file": "records500/02000/02180_hr",
+"cats": [],
+"age": "57.0",
+"sex": "1"
+},
+{
+"ecg_id": 7882,
+"file": "records500/07000/07882_hr",
+"cats": [
+"RBBB"
+],
+"age": "69.0",
+"sex": "0"
+},
+{
+"ecg_id": 2279,
+"file": "records500/02000/02279_hr",
+"cats": [],
+"age": "55.0",
+"sex": "1"
+},
+{
+"ecg_id": 20049,
+"file": "records500/20000/20049_hr",
+"cats": [],
+"age": "78.0",
+"sex": "0"
+},
+{
+"ecg_id": 7054,
+"file": "records500/07000/07054_hr",
+"cats": [],
+"age": "75.0",
+"sex": "1"
+},
+{
+"ecg_id": 1416,
+"file": "records500/01000/01416_hr",
+"cats": [],
+"age": "66.0",
+"sex": "1"
+},
+{
+"ecg_id": 4926,
+"file": "records500/04000/04926_hr",
+"cats": [],
+"age": "74.0",
+"sex": "0"
+},
+{
+"ecg_id": 4619,
+"file": "records500/04000/04619_hr",
+"cats": [],
+"age": "62.0",
+"sex": "0"
+},
+{
+"ecg_id": 6796,
+"file": "records500/06000/06796_hr",
+"cats": [],
+"age": "72.0",
+"sex": "0"
+},
+{
+"ecg_id": 6579,
+"file": "records500/06000/06579_hr",
+"cats": [],
+"age": "58.0",
+"sex": "0"
+},
+{
+"ecg_id": 3317,
+"file": "records500/03000/03317_hr",
+"cats": [],
+"age": "77.0",
+"sex": "0"
+},
+{
+"ecg_id": 5337,
+"file": "records500/05000/05337_hr",
+"cats": [],
+"age": "63.0",
+"sex": "1"
+},
+{
+"ecg_id": 2602,
+"file": "records500/02000/02602_hr",
+"cats": [
+"LVH"
+],
+"age": "88.0",
+"sex": "1"
+},
+{
+"ecg_id": 9176,
+"file": "records500/09000/09176_hr",
+"cats": [],
+"age": "60.0",
+"sex": "0"
+},
+{
+"ecg_id": 8065,
+"file": "records500/08000/08065_hr",
+"cats": [],
+"age": "63.0",
+"sex": "1"
+},
+{
+"ecg_id": 15744,
+"file": "records500/15000/15744_hr",
+"cats": [],
+"age": "61.0",
+"sex": "1"
+},
+{
+"ecg_id": 19226,
+"file": "records500/19000/19226_hr",
+"cats": [],
+"age": "33.0",
+"sex": "1"
+},
+{
+"ecg_id": 2403,
+"file": "records500/02000/02403_hr",
+"cats": [],
+"age": "31.0",
+"sex": "0"
+},
+{
+"ecg_id": 8185,
+"file": "records500/08000/08185_hr",
+"cats": [],
+"age": "63.0",
+"sex": "0"
+},
+{
+"ecg_id": 14244,
+"file": "records500/14000/14244_hr",
+"cats": [],
+"age": "80.0",
+"sex": "1"
+},
+{
+"ecg_id": 3326,
+"file": "records500/03000/03326_hr",
+"cats": [],
+"age": "69.0",
+"sex": "1"
+},
+{
+"ecg_id": 618,
+"file": "records500/00000/00618_hr",
+"cats": [
+"LBBB"
+],
+"age": "81.0",
+"sex": "1"
+},
+{
+"ecg_id": 7374,
+"file": "records500/07000/07374_hr",
+"cats": [],
+"age": "78.0",
+"sex": "1"
+}
+]
