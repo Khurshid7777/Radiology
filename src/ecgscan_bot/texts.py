@@ -116,6 +116,24 @@ _T = {
                         "Bu davrda shifokor baholari yo'q — tahlil ostida «to'g'ri / noto'g'ri»ni bosing."),
     "rep_fail": ("Сводку получить не удалось — сервер недоступен.", "Hisobotni olib bo'lmadi — server mavjud emas."),
     "group_head": ("📥 Из группы «{title}»", "📥 «{title}» guruhidan"),
+    # D404: the paper speed and gain are confirmed by the user before a photo's result is shown.
+    "scale_ask": (("Перед результатом проверьте скорость и усиление на ленте (аппарат печатает их внизу или вверху, "
+                   "например «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}"),
+                  ("Natijadan oldin lentadagi tezlik va kuchaytirishni tekshiring (apparat ularni pastda yoki tepada "
+                   "bosadi, masalan «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}")),
+    "scale_speed_line": ("• скорость: {value}", "• tezlik: {value}"),
+    "scale_gain_line": ("• усиление: {value}", "• kuchaytirish: {value}"),
+    "scale_src_user": ("указано вами", "siz ko‘rsatgansiz"),
+    "scale_src_print": ("напечатано на ленте", "lentada bosilgan"),
+    "scale_src_pulse": ("по калибровочному импульсу", "kalibrovka impulsi bo‘yicha"),
+    "scale_not_found": ("не найдено на снимке — выберите", "suratda topilmadi — tanlang"),
+    "scale_tail_ok": ("Верно? Если нет — выберите значения кнопками.",
+                      "To‘g‘rimi? Agar yo‘q bo‘lsa — tugmalar bilan tanlang."),
+    "scale_tail_pick": ("Выберите значения кнопками, затем «Анализировать».",
+                        "Qiymatlarni tugmalar bilan tanlang, so‘ng «Tahlil qilish»."),
+    "btn_scale_ok": ("✅ Верно", "✅ To‘g‘ri"),
+    "btn_scale_go": ("▶️ Анализировать", "▶️ Tahlil qilish"),
+    "scale_pick_both": ("Выберите и скорость, и усиление.", "Tezlikni ham, kuchaytirishni ham tanlang."),
     "expired": ("Этот ответ устарел — пришлите ЭКГ ещё раз.", "Bu javob eskirgan — EKGni qayta yuboring."),
 }
 

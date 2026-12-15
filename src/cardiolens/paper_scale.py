@@ -14,3 +14,45 @@ def paper_speed_assumed(prov) -> bool:
         return False
     cal = next((n for n in notes if n.startswith("calibration: speed=")), None)
     return not (cal is not None and any(k in cal.split(" gain=")[0] for k in SPEED_KNOWN))
+
+
+def _note_value(part: str) -> tuple[float | None, str | None]:
+    """'speed=50 (header_ocr)' → (50.0, 'header_ocr'); None values and sources stay None."""
+    try:
+        _, rest = part.split("=", 1)
+        val, src = rest.strip().split(" ", 1)
+    except ValueError:
+        return None, None
+    src = src.strip().strip("()") or None
+    try:
+        v = float(val)
+    except ValueError:
+        v = None
+    return (v, src if v is not None and src not in (None, "None") else None)
+
+
+def scale_info(prov, speed_given: float | None, gain_given: float | None,
+               chest_given: float | None = None) -> dict:
+    """The paper speed and gain a result was read at, and where each came from (D404): ``user``
+    when given, else the scanner's own source (``header_ocr``, ``calibration_pulse``,
+    ``format_registry``), else None — not found, the 25 mm/s and 10 mm/mV defaults were used.
+    Numbers only: no header text."""
+    speed = gain = s_src = g_src = None
+    if prov is not None and prov.digitized:
+        cal = next((n for n in (prov.notes or []) if n.startswith("calibration: speed=")), None)
+        if cal is not None:
+            s_part, _, g_part = cal[len("calibration: "):].partition(" gain=")
+            speed, s_src = _note_value(s_part)
+            gain, g_src = _note_value("gain=" + g_part.split(" px/mm=")[0])
+    if speed_given:
+        speed, s_src = float(speed_given), "user"
+    if gain_given:
+        gain, g_src = float(gain_given), "user"
+    if s_src is None:
+        speed = None
+    if g_src is None:
+        gain = None
+    return {"photo": bool(prov is not None and prov.digitized),
+            "paper_speed_mm_s": speed, "speed_source": s_src,
+            "gain_mm_mv": gain, "gain_source": g_src,
+            "gain_chest_mm_mv": float(chest_given) if chest_given else None}

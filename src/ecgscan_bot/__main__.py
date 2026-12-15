@@ -30,8 +30,10 @@ from ecgscan_bot.logic import (
     apply_choice,
     clean_comment,
     command_list,
+    confirm_buttons,
     feedback_buttons,
     first_question,
+    found_scale,
     group_head,
     handle_file,
     intake,
@@ -41,6 +43,7 @@ from ecgscan_bot.logic import (
     miniapp_button_url,
     miniapp_take,
     miniapp_url,
+    needs_scale_confirm,
     next_weekly,
     parse_caption,
     parse_feedback,
@@ -51,6 +54,7 @@ from ecgscan_bot.logic import (
     render,
     report_text,
     scale_buttons,
+    scale_question,
     site_url,
     symptom_buttons,
     toggle_symptom,
@@ -152,6 +156,11 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         rows.append([InlineKeyboardButton(text=tr("btn_lang", lang), callback_data=f"lg:{token}")])
         return InlineKeyboardMarkup(inline_keyboard=rows)
 
+    def confirm_keyboard(token: str, rec: dict) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=label, callback_data=f"cf:{token}:{choice}") for label, choice in row]
+            for row in confirm_buttons(rec["chosen"], rec["found"], rec["lang"])])
+
     def symptom_keyboard(token: str, rec: dict, lang: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=label, callback_data=f"yt:{token}:{choice}") for label, choice in row]
@@ -182,10 +191,22 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     async def send_result(chat_id: int, text: str, aid: str | None, body: dict | None,
                           files: list[tuple[str, bytes]], caption: str | None, lang: str, scale: PaperScale,
                           symptoms: list[str] | None, onset: str | None, note: str | None,
-                          head: str | None = None, overlay: bytes | None = None, pdf: bytes | None = None) -> None:
+                          head: str | None = None, overlay: bytes | None = None, pdf: bytes | None = None,
+                          confirmed: bool = False) -> None:
         """The reply to one chat: the conclusion, what was read drawn over the page (D163 — the doctor
         checks that the coloured lines lie on the curves before trusting it), the PDF, the buttons.
-        ``head`` names the group a photo came from (SD-107)."""
+        ``head`` names the group a photo came from (SD-107). D404: a photo's result waits until the
+        user gave or confirmed the paper speed and gain."""
+        if aid and not confirmed and needs_scale_confirm(body):
+            found = found_scale(body)
+            rec = {"kind": "confirm", "files": files, "caption": caption, "lang": lang, "chat": chat_id,
+                   "aid": aid, "body": body, "text": text, "symptoms": symptoms, "onset": onset, "note": note,
+                   "head": head, "overlay": overlay, "pdf": pdf, "found": found,
+                   "chosen": PaperScale(found[0], found[1], scale.gain_chest_mm_mv)}
+            token = keep(rec)
+            await bot.send_message(chat_id, (f"{head}\n\n" if head else "") + scale_question(body, lang),
+                                   reply_markup=confirm_keyboard(token, rec))
+            return
         await bot.send_message(chat_id, f"{head}\n\n{text}" if head else text)
         if not aid:
             return
@@ -725,6 +746,41 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         del recent[token]
         await answer_analysis(query.message, rec["files"], rec["caption"], rec["lang"], scale,
                               rec["symptoms"], rec["onset"], rec.get("note"))
+
+    @dp.callback_query(F.data.startswith("cf:"))
+    async def scale_confirm(query: CallbackQuery) -> None:
+        """D404: the speed / gain buttons under the question, then "correct" (the result already read
+        at these values is shown) or "analyse" (read again at the user's values)."""
+        rec, token, choice = own(query)
+        if rec is None or rec.get("kind") != "confirm":
+            await expired(query)
+            return
+        lang = rec["lang"]
+        if choice != "go":
+            await query.answer()
+            chosen = apply_choice(rec["chosen"], choice)
+            if chosen != rec["chosen"]:
+                rec["chosen"] = chosen
+                with contextlib.suppress(Exception):
+                    await query.message.edit_reply_markup(reply_markup=confirm_keyboard(token, rec))
+            return
+        chosen = rec["chosen"]
+        pair = (chosen.paper_speed_mm_s, chosen.gain_mm_mv)
+        if None in pair:
+            await query.answer(tr("scale_pick_both", lang), show_alert=True)
+            return
+        await query.answer()
+        with contextlib.suppress(Exception):
+            await query.message.edit_reply_markup(reply_markup=None)
+        del recent[token]
+        if pair == rec["found"]:
+            await send_result(rec["chat"], rec["text"], rec["aid"], rec["body"], rec["files"], rec["caption"], lang,
+                              chosen, rec["symptoms"], rec["onset"], rec["note"], head=rec["head"],
+                              overlay=rec["overlay"], pdf=rec["pdf"], confirmed=True)
+            return
+        await query.message.answer(tr("analysing", lang))
+        await answer_analysis(query.message, rec["files"], rec["caption"], lang, chosen,
+                              rec["symptoms"], rec["onset"], rec["note"])
 
     @dp.callback_query(F.data.startswith("sy:"))
     async def symptoms_open(query: CallbackQuery) -> None:

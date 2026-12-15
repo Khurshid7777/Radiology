@@ -510,6 +510,13 @@ async def analyze(
 
     payload["speed_note_ru"] = speed_assumed_note(result)       # D180
     payload["device_ru"] = device_line(result)                  # D183
+    from cardiolens.paper_scale import scale_info
+
+    # D404: the speed and gain this result was read at and where each came from; a client asks
+    # the user to confirm them before it shows a photo's result.
+    payload["scale"] = scale_info(result.signal.provenance, _allowed(paper_speed_mm_s, (12.5, 25.0, 50.0, 100.0)),
+                                  _allowed(gain_mm_mv, (2.5, 5.0, 10.0, 20.0, 40.0)),
+                                  _allowed(gain_chest_mm_mv, (2.5, 5.0, 10.0)))
     return JSONResponse(payload)
 
 

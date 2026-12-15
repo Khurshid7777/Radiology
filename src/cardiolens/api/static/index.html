@@ -456,6 +456,8 @@
     <div id="scanbox" class="hidden" aria-hidden="true"><img id="scanimg" alt=""><div class="veil"></div><div class="bar"></div></div>
     <div class="progress" id="progress" role="status" aria-live="polite"></div>
     <div class="err" id="err" role="alert"></div>
+    <!-- D404: a photo's result is shown only after the speed and gain are given or confirmed. -->
+    <div id="scalebox" class="notice hidden" role="group" aria-live="polite"></div>
     <div class="stepnav"><button type="button" id="back2">Назад</button><span class="stepof">Шаг 2 из 3</span></div>
   </div>
 
@@ -1154,7 +1156,7 @@ $('run').addEventListener('click', async () => {
   const symp = [...document.querySelectorAll('input[name=symptom]:checked')].map(x => x.value);   // D195
   if (symp.length) { fd.append('symptoms', symp.join(',')); if ($('onset').value) fd.append('symptom_onset', $('onset').value); }
 
-  $('run').disabled = true; $('results').classList.add('hidden'); startProgress();
+  $('run').disabled = true; $('results').classList.add('hidden'); $('scalebox').classList.add('hidden'); startProgress();
   let ok = false;
   try {
     const r = await authed('/api/analyze', { method: 'POST', body: fd });
@@ -1167,14 +1169,56 @@ $('run').addEventListener('click', async () => {
       try { detail = (await r.json()).detail || detail; } catch (e) {}
       throw new Error(detail);
     }
-    render(await r.json());
+    const d = await r.json();
     ok = true;
-    setStep(3);
+    if (needsScale(d)) askScale(d);
+    else { $('scalebox').classList.add('hidden'); render(d); setStep(3); }
   } catch (e) {
     $('err').textContent = (e.message === 'Failed to fetch' || e.message === 'Load failed')
       ? t('Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.') : e.message;
   } finally { $('run').disabled = false; stopProgress(ok); }
 });
+
+// D404: the paper speed and gain of a photo are confirmed by the user before its result is shown.
+function needsScale(d) {
+  const sc = d.scale || {};
+  return !!sc.photo && !(sc.speed_source === 'user' && sc.gain_source === 'user');
+}
+function askScale(d) {
+  const sc = d.scale || {};
+  const SRC = { user: L('указано вами', 'siz ko‘rsatgansiz'), header_ocr: L('напечатано на ленте', 'lentada bosilgan'),
+    format_registry: L('напечатано на ленте', 'lentada bosilgan'), calibration_pulse: L('по калибровочному импульсу', 'kalibrovka impulsi bo‘yicha') };
+  const fs = sc.speed_source && [25, 50].includes(sc.paper_speed_mm_s) ? sc.paper_speed_mm_s : null;
+  const fg = sc.gain_source && [5, 10, 20].includes(sc.gain_mm_mv) ? sc.gain_mm_mv : null;
+  let cs = fs, cg = fg;
+  const box = $('scalebox');
+  const val = (v, src, u) => v == null ? L('не найдено на снимке — выберите', 'suratda topilmadi — tanlang') : `${v} ${u} (${SRC[src] || SRC.header_ocr})`;
+  const draw = () => {
+    const btn = (v, cur, u, k) => `<button type="button" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}" class="${cur === v ? 'on' : ''}">${cur === v ? '✓ ' : ''}${v} ${u}</button>`;
+    const su = L('мм/с', 'mm/s'), gu = L('мм/мВ', 'mm/mV');
+    const same = cs === fs && cg === fg && fs != null && fg != null;
+    box.innerHTML = `<div>${esc(L('Перед результатом проверьте скорость и усиление на ленте (аппарат печатает их внизу или вверху, например «50 mm/sec 10 mm/mV»):',
+        'Natijadan oldin lentadagi tezlik va kuchaytirishni tekshiring (apparat ularni pastda yoki tepada bosadi, masalan «50 mm/sec 10 mm/mV»):'))}</div>
+      <div>• ${L('скорость', 'tezlik')}: ${esc(val(fs, sc.speed_source, su))}</div>
+      <div>• ${L('усиление', 'kuchaytirish')}: ${esc(val(fg, sc.gain_source, gu))}</div>
+      <div class="seg4">${[25, 50].map(v => btn(v, cs, su, 's')).join('')}</div>
+      <div class="seg4">${[5, 10, 20].map(v => btn(v, cg, gu, 'g')).join('')}</div>
+      ${cs != null && cg != null ? `<button type="button" class="primary" id="scalego">${same ? L('✅ Верно', '✅ To‘g‘ri') : L('▶️ Анализировать', '▶️ Tahlil qilish')}</button>`
+        : `<div class="muted">${esc(L('Выберите и скорость, и усиление.', 'Tezlikni ham, kuchaytirishni ham tanlang.'))}</div>`}`;
+    box.querySelectorAll('button[data-k]').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.k === 's') cs = +b.dataset.v; else cg = +b.dataset.v; draw(); }));
+    const go = $('scalego');
+    if (go) go.addEventListener('click', () => {
+      if (same) { box.classList.add('hidden'); render(d); setStep(3); return; }
+      $('speed').value = String(cs); $('gain').value = String(cg);              // the user's values: read again
+      document.querySelectorAll('.seg4[data-for]').forEach(g => g._sync && g._sync());
+      box.classList.add('hidden'); $('run').click();
+    });
+  };
+  draw();
+  box.classList.remove('hidden');
+  box.scrollIntoView({ block: 'center' });
+}
 
 let lastData = null;
 function render(d, redraw = false) {
@@ -1462,7 +1506,7 @@ for (const [id, other] of [['tab_res', 'tab_lab'], ['tab_lab', 'tab_res']])
 function clearFile() {
   kept = []; files.value = ''; $('chosen').textContent = ''; $('filewarn').textContent = '';
   rot.pending = false; $('rotbox').classList.add('hidden'); $('csvrow').classList.add('hidden');
-  $('results').classList.add('hidden'); $('err').textContent = ''; lastData = null; lastId = null;
+  $('results').classList.add('hidden'); $('scalebox').classList.add('hidden'); $('err').textContent = ''; lastData = null; lastId = null;
 }
 $('rescan').addEventListener('click', () => {
   clearFile();

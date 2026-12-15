@@ -621,6 +621,60 @@ def apply_choice(scale: PaperScale, choice: str) -> PaperScale:
     return scale
 
 
+_SOURCE_TEXT = {"user": "scale_src_user", "header_ocr": "scale_src_print", "calibration_pulse": "scale_src_pulse",
+                "format_registry": "scale_src_print"}
+
+
+def found_scale(body: dict | None) -> tuple[float | None, float | None]:
+    """D404: the speed and gain the server read the photo at, each None when not found (or given)."""
+    sc = (body or {}).get("scale") or {}
+    speed = sc.get("paper_speed_mm_s") if sc.get("speed_source") else None
+    gain = sc.get("gain_mm_mv") if sc.get("gain_source") else None
+    return (float(speed) if speed in SPEEDS_MM_S else None, float(gain) if gain in GAINS_MM_MV else None)
+
+
+def needs_scale_confirm(body: dict | None) -> bool:
+    """D404: a photo's result is shown only once the user gave or confirmed both the paper speed
+    and the gain. A server without the ``scale`` field (older) is not asked."""
+    sc = (body or {}).get("scale") or {}
+    return bool(sc.get("photo")) and not (sc.get("speed_source") == "user" and sc.get("gain_source") == "user")
+
+
+def scale_question(body: dict, lang: str) -> str:
+    """The question before a photo's result: what was found and where, or that it was not."""
+    from ecgscan_bot.texts import tr
+
+    sc = body.get("scale") or {}
+    speed, gain = found_scale(body)
+
+    def value(v, src, unit):
+        if v is None:
+            return tr("scale_not_found", lang)
+        return f"{v:g} {unit} ({tr(_SOURCE_TEXT.get(src, 'scale_src_print'), lang)})"
+
+    s_unit, g_unit = ("mm/s", "mm/mV") if lang == "uz" else ("мм/с", "мм/мВ")
+    lines = "\n".join([tr("scale_speed_line", lang, value=value(speed, sc.get("speed_source"), s_unit)),
+                       tr("scale_gain_line", lang, value=value(gain, sc.get("gain_source"), g_unit))])
+    tail = tr("scale_tail_ok" if speed is not None and gain is not None else "scale_tail_pick", lang)
+    return tr("scale_ask", lang, lines=lines, tail=tail)
+
+
+def confirm_buttons(chosen: PaperScale, found: tuple[float | None, float | None],
+                    lang: str = "ru") -> list[list[tuple[str, str]]]:
+    """Rows of (label, choice) under the question: speed 25 / 50, gain 5 / 10 / 20 (the chosen
+    value marked), then "correct" when the choice is what was found, else "analyse" once both
+    are chosen."""
+    from ecgscan_bot.texts import tr
+
+    s_unit, g_unit = ("mm/s", "mm/mV") if lang == "uz" else ("мм/с", "мм/мВ")
+    rows = [[(("✓ " if chosen.paper_speed_mm_s == v else "") + f"{v:g} {s_unit}", f"s={v:g}") for v in (25.0, 50.0)],
+            [(("✓ " if chosen.gain_mm_mv == v else "") + f"{v:g} {g_unit}", f"g={v:g}") for v in (5.0, 10.0, 20.0)]]
+    pair = (chosen.paper_speed_mm_s, chosen.gain_mm_mv)
+    if None not in pair:
+        rows.append([(tr("btn_scale_ok" if pair == found else "btn_scale_go", lang), "go")])
+    return rows
+
+
 def conclusion_reply(body: dict, lang: str, *, patient_given: bool = True) -> str:
     """The reply in ``analyze`` mode: the critical alerts first, then the conclusion as the
     web page prints it (it ends with the disclaimer), why a doctor must look, if so, and a
