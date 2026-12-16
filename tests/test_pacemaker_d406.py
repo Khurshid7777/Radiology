@@ -28,9 +28,13 @@ def test_api_rejects_an_odd_answer_before_reading_anything():
     assert r.status_code == 400 and "pacemaker" in r.json()["detail"]
 
 
-def test_api_yes_names_the_pacemaker_from_the_doctor_and_no_changes_nothing():
+def test_api_yes_on_a_photo_names_the_pacemaker_and_no_changes_nothing(tmp_path):
+    from test_api import _page_png
+
+    png = _page_png(tmp_path).read_bytes()
+
     def run(**form):
-        r = client.post("/api/analyze", data={"case": "stemi", "mode": "A", **form})
+        r = client.post("/api/analyze", data={"mode": "A", **form}, files={"files": ("page.png", png, "image/png")})
         assert r.status_code == 200, r.text
         return r.json()
 
@@ -40,8 +44,31 @@ def test_api_yes_names_the_pacemaker_from_the_doctor_and_no_changes_nothing():
     assert codes(plain) == codes(no) and plain["critical_alerts"] == no["critical_alerts"]
     paced = next(f for f in yes["findings"] if f["code"] == "paced_rhythm")
     assert "со слов врача" in paced["label_ru"]
-    if "st_elevation" in codes(plain) and "st_elevation" not in codes(yes):
-        assert "Не оценивались при ЭКС" in paced["label_ru"]                 # what was withheld is named
+
+
+def test_api_a_signal_reads_its_own_spikes_the_answer_is_not_used():
+    r = client.post("/api/analyze", data={"case": "normal", "mode": "A", "pacemaker": "yes"})
+    assert r.status_code == 200 and not any(f["code"] == "paced_rhythm" for f in r.json()["findings"])
+
+
+def _run(case, pacemaker):
+    from cardiolens.api import service
+    from cardiolens.pipeline import run_pipeline
+
+    sig = service.signal_from_case(case)
+    sig.context.pacemaker = pacemaker
+    return run_pipeline(sig, mode="A")
+
+
+def test_a_narrow_qrs_is_the_patients_own_beat_the_stemi_alert_stays():
+    """Review of D406: most pacemakers pace on demand; a doctor's honest "yes" must not hide a STEMI."""
+    plain, yes = _run("stemi", None), _run("stemi", True)
+    alerts = lambda r: sorted(a.code for a in r.safety.alerts)
+    assert "st_elevation" in alerts(plain) and alerts(yes) == alerts(plain)
+    paced = yes.findings.by_code("paced_rhythm")
+    assert paced is not None and "узкий" in paced.label_ru and "не снимались" in paced.label_ru
+    others = lambda r: sorted(f.code for f in r.findings.findings if f.code != "paced_rhythm")
+    assert others(yes) == others(plain)
 
 
 def test_the_bot_asks_until_the_pacemaker_is_answered():

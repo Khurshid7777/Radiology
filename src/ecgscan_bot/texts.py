@@ -137,6 +137,9 @@ _T = {
     # D406: whether the patient has a pacemaker — its spikes are not read on a photo.
     "scale_pace_line": ("• кардиостимулятор у пациента: по фото не определяется — выберите",
                         "• bemorda kardiostimulyator: fotodan aniqlanmaydi — tanlang"),
+    "scale_tail_pace": ("Проверьте значения, отметьте, есть ли кардиостимулятор, и нажмите «Верно» или «Анализировать».",
+                        ("Qiymatlarni tekshiring, kardiostimulyator bor-yo‘qligini belgilang va «To‘g‘ri» yoki "
+                         "«Tahlil qilish» ni bosing.")),
     "btn_pace_no": ("ЭКС нет", "EKS yo‘q"),
     "btn_pace_yes": ("ЭКС есть", "EKS bor"),
     "scale_pick_all": ("Выберите скорость, усиление и есть ли кардиостимулятор.",

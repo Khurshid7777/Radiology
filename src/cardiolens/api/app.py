@@ -487,8 +487,8 @@ async def analyze(
         else:
             raise ValueError("provide a 'case' or upload 'files'")
 
-        if paced_said:
-            sig.context.pacemaker = True      # D406: "no" changes nothing in the analysis
+        if paced_said and sig.provenance.digitized:
+            sig.context.pacemaker = True      # D406: a photo only (a signal reads its spikes); "no" changes nothing
         service.apply_patient_overrides(
             sig, age_years=age_years, age_days=age_days, sex=sex,
             potassium=potassium, calcium=calcium,

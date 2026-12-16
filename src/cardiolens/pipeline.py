@@ -280,7 +280,24 @@ def run_pipeline(
                 or atrial >= cfg.pacing.multilead_coupling_min)
     # D406: on a photo spikes are not read (D114); the doctor's "the patient has a pacemaker" stands in for them.
     said = not detected and sig.context.pacemaker is True
-    if detected or said:
+    # D406 (review): the doctor's word says a pacemaker is implanted, not that these beats are paced: most pace on
+    # demand. A narrow (or unmeasured) QRS is taken as the patient's own conduction — nothing is withheld, the
+    # STEMI alert stays; only a wide QRS gets the paced rules.
+    said_own = said and (m.intervals.qrs_ms or 0) < SAID_PACED_QRS_MIN_MS
+    if said_own:
+        q = m.intervals.qrs_ms
+        q_ru = f"QRS {q:.0f} мс — узкий" if q else "ширина QRS не измерена"
+        q_uz = f"QRS {q:.0f} ms — tor" if q else "QRS kengligi o'lchanmadi"
+        findings.findings.append(Finding(
+            code="paced_rhythm", group="rhythm",
+            label_ru=f"Электрокардиостимулятор — со слов врача; {q_ru}: вероятно собственный ритм, находки не снимались",
+            label_uz=f"Elektrokardiostimulyator — shifokor so'zi bo'yicha; {q_uz}: ehtimol o'z ritmi, topilmalar olib "
+                     "tashlanmadi",
+            evidence=[Evidence(feature="pacemaker_said_by_doctor", value="true"),
+                      Evidence(feature="qrs_ms", value=str(q))],
+            confidence=0.5))
+        audit.append(f"[L4] pacemaker by the doctor's word, QRS {q} ms: own conduction taken, nothing withheld (D406)")
+    elif detected or said:
         if said:
             paced = Finding(code="paced_rhythm", group="rhythm",
                             label_ru="Электрокардиостимулятор — со слов врача (спайки по фото не оцениваются)",
@@ -1561,6 +1578,7 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
                    label_uz=f"Ritm pauzasi {m.max_rr_ms:.0f} ms (RR ×{m.pause_ratio})",
                    evidence=ev, confidence=0.8, critical=m.max_rr_ms >= pc.critical_ms)
 
+SAID_PACED_QRS_MIN_MS = 120.0   # D406: a ventricular-paced QRS is wide; narrower — the patient's own beats
 _PACED_EXCLUDES = ("lbbb", "rbbb", "wide_qrs_nonspecific", "lvh", "lvh_probable",
                    "first_degree_av_block", "sinus_rhythm", "left_axis_deviation", "st_depression",
                    "t_inversion", "secondary_st_t_change", "pathological_q_waves", "brugada_pattern",

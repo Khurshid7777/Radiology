@@ -673,6 +673,8 @@ def scale_question(body: dict, lang: str) -> str:
         rows.append(tr("scale_pace_line", lang))
     lines = "\n".join(rows)
     tail = tr("scale_tail_ok" if speed is not None and gain is not None else "scale_tail_pick", lang)
+    if "pacemaker" in sc:          # D406 (review): "correct?" alone read as if nothing else was asked
+        tail = tr("scale_tail_pace", lang)
     return tr("scale_ask", lang, lines=lines, tail=tail)
 
 
