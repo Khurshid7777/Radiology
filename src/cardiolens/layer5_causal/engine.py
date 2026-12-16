@@ -143,6 +143,7 @@ def _standalone_codes() -> set[str]:
         "rr_pause_af", "electrical_alternans", "ectopic_atrial_rhythm", "probable_av_block_2to1",
         "irregular_rhythm_p_before_qrs",   # D393
         "second_degree_av_block_mobitz1",  # D394
+        "pacemaker_said",                  # D406: the doctor's word, not an artefact
     }
 
 

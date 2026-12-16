@@ -29,6 +29,8 @@ ventricular_trigeminy:      {aha: rhythm, snomed: ["251180001"], scp: [TRIGU], c
 sinus_arrhythmia:           {aha: rhythm, snomed: ["427393009"], scp: [SARRH], code15: []}
 supraventricular_tachycardia: {aha: rhythm, snomed: ["426761007", "67198005", "713422000"], scp: [SVTAC, PSVT], code15: []}
 paced_rhythm:               {aha: pacemaker, snomed: ["10370003"], scp: [PACE], code15: []}
+# D406: the doctor said a pacemaker is implanted, the beats were taken as the patient's own — no pacing label counts.
+pacemaker_said:             {aha: pacemaker, snomed: [], scp: [], code15: []}
 ventricular_ectopy:         {aha: rhythm, snomed: ["427172004", "17338001"], scp: [PVC], code15: []}
 ventricular_bigeminy:       {aha: rhythm, snomed: ["11157007"], scp: [BIGU], code15: []}
 ventricular_tachycardia:    {aha: rhythm, snomed: ["164895002"], scp: [], code15: []}
