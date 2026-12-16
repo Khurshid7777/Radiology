@@ -276,31 +276,46 @@ def run_pipeline(
     # Atrial pacing (D98): the spike precedes its QRS by the AV delay, beyond the coupling
     # window; beats whose detection was moved off such a spike are the paced ones.
     atrial = m.atrial_paced_beats / max(1, len(r_times))
-    if single or ml_coupling >= cfg.pacing.multilead_coupling_min or atrial >= cfg.pacing.multilead_coupling_min:
-        how_ru = (f"спайк ×{pacing_ratio}, связан с QRS в {coupling:.0%} ударов" if single else
-                  f"спайк в ≥ {cfg.pacing.multilead_min_leads} отведениях, связан с QRS в {ml_coupling:.0%} ударов"
-                  if ml_coupling >= cfg.pacing.multilead_coupling_min else
-                  f"предсердная стимуляция: спайк за АВ-задержку до QRS в {atrial:.0%} ударов")
-        findings.findings.append(Finding(
-            code="paced_rhythm", group="rhythm",
-            label_ru=f"Ритм электрокардиостимулятора ({how_ru})",
-            label_uz="Kardiostimulyator ritmi",
-            evidence=[Evidence(feature="pacing_spike_ratio", value=str(pacing_ratio)),
-                      Evidence(feature="spike_qrs_coupling", value=str(coupling)),
-                      Evidence(feature="multilead_spike_qrs_coupling", value=str(ml_coupling))],
-            confidence=0.8))
-        dropped = [f.code for f in findings.findings if f.code in _PACED_EXCLUDES]
+    detected = (single or ml_coupling >= cfg.pacing.multilead_coupling_min
+                or atrial >= cfg.pacing.multilead_coupling_min)
+    # D406: on a photo spikes are not read (D114); the doctor's "the patient has a pacemaker" stands in for them.
+    said = not detected and sig.context.pacemaker is True
+    if detected or said:
+        if said:
+            paced = Finding(code="paced_rhythm", group="rhythm",
+                            label_ru="Электрокардиостимулятор — со слов врача (спайки по фото не оцениваются)",
+                            label_uz="Elektrokardiostimulyator — shifokor so'zi bo'yicha (fotoda spayklar baholanmaydi)",
+                            evidence=[Evidence(feature="pacemaker_said_by_doctor", value="true")],
+                            confidence=0.5)
+        else:
+            how_ru = (f"спайк ×{pacing_ratio}, связан с QRS в {coupling:.0%} ударов" if single else
+                      f"спайк в ≥ {cfg.pacing.multilead_min_leads} отведениях, связан с QRS в {ml_coupling:.0%} ударов"
+                      if ml_coupling >= cfg.pacing.multilead_coupling_min else
+                      f"предсердная стимуляция: спайк за АВ-задержку до QRS в {atrial:.0%} ударов")
+            paced = Finding(
+                code="paced_rhythm", group="rhythm",
+                label_ru=f"Ритм электрокардиостимулятора ({how_ru})",
+                label_uz="Kardiostimulyator ritmi",
+                evidence=[Evidence(feature="pacing_spike_ratio", value=str(pacing_ratio)),
+                          Evidence(feature="spike_qrs_coupling", value=str(coupling)),
+                          Evidence(feature="multilead_spike_qrs_coupling", value=str(ml_coupling))],
+                confidence=0.8)
+        findings.findings.append(paced)
+        withheld = [f for f in findings.findings if f.code in _PACED_EXCLUDES]
+        dropped = [f.code for f in withheld]
         findings.findings = [f for f in findings.findings if f.code not in _PACED_EXCLUDES]
         # D217: ST elevation discordant to a paced QRS is expected (as under LBBB); the STEMI alert
         # stays only with a concordant or proportionally large discordant elevation (Sgarbossa-Smith).
         # A ventricular-paced QRS is wide; measured under 100 ms its end was not found and the "J point"
         # lies inside the QRS (PTB-XL PACE: QRS 54-64 ms, "elevation" 1-1.3 mV) — ST is not assessable.
-        ventricular = single or ml_coupling >= cfg.pacing.multilead_coupling_min
+        # D406: by the doctor's word the pacing is taken as ventricular (the commonest; the spikes are not seen).
+        ventricular = said or single or ml_coupling >= cfg.pacing.multilead_coupling_min
         qrs_unreliable = ventricular and ((m.intervals.qrs_ms or 0) < 100 or m.qrs_width_from_retry)
         stemi = findings.by_code("st_elevation")
         if stemi is not None and (qrs_unreliable or not paced_primary_elevation(m, norms, sig.patient)):
             findings.findings = [f for f in findings.findings if f.code != "st_elevation"]
             dropped.append("st_elevation")
+            withheld.append(stemi)
             any_el = findings.by_code("st_elevation_any")
             if any_el is not None and qrs_unreliable:
                 any_el.label_ru += " — при ЭКС не оценивается: граница стимулированного QRS не найдена"
@@ -310,6 +325,9 @@ def run_pipeline(
                 any_el.label_uz += " — stimullangan QRS ga diskordant (EKS da kutiladi)"
         audit.append(f"[L4] paced rhythm: spike_ratio={pacing_ratio} coupling={coupling} "
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
+        if said and withheld:      # D406: the doctor sees what was not assessed (with an own rhythm it may be true)
+            paced.label_ru += ". Не оценивались при ЭКС: " + "; ".join(f.label_ru for f in withheld)
+            paced.label_uz += ". EKS da baholanmadi: " + "; ".join(f.label_uz for f in withheld)
     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
     _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393

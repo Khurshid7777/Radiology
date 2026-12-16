@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ecgscan.config import load_yaml
 from ecgscan.i18n import t
@@ -143,6 +143,7 @@ class PaperScale:
     paper_speed_mm_s: float | None = None
     gain_mm_mv: float | None = None
     gain_chest_mm_mv: float | None = None     # SD-154: chest leads at their own gain (mixed 10/5)
+    pacemaker: bool | None = None             # D406: the doctor's answer (photo only); None — not answered
 
 
 def parse_scale(text: str | None) -> PaperScale:
@@ -509,6 +510,8 @@ class AnalyzeApi:
             form["gain_mm_mv"] = f"{scale.gain_mm_mv:g}"
         if scale.gain_chest_mm_mv is not None:
             form["gain_chest_mm_mv"] = f"{scale.gain_chest_mm_mv:g}"
+        if scale.pacemaker is not None:            # D406
+            form["pacemaker"] = "yes" if scale.pacemaker else "no"
         if patient.age_years is not None:
             form["age_years"] = str(patient.age_years)
         if patient.age_days is not None:
@@ -611,13 +614,20 @@ def scale_buttons(scale: PaperScale, lang: str = "ru") -> list[list[tuple[str, s
 def apply_choice(scale: PaperScale, choice: str) -> PaperScale:
     """A button's choice ("s=50", "g=", ...) applied to the scale in use."""
     key, _, value = choice.partition("=")
-    v = float(value) if value else None
+    if key == "p" and value in ("yes", "no"):        # D406: the pacemaker row
+        return replace(scale, pacemaker=value == "yes")
+    if key not in ("s", "g", "c"):
+        return scale
+    try:
+        v = float(value) if value else None
+    except ValueError:                                # a forged button: nothing changes
+        return scale
     if key == "s" and (v is None or v in SPEEDS_MM_S):
-        return PaperScale(v, scale.gain_mm_mv, scale.gain_chest_mm_mv)
+        return replace(scale, paper_speed_mm_s=v)
     if key == "g" and (v is None or v in GAINS_MM_MV):
-        return PaperScale(scale.paper_speed_mm_s, v, scale.gain_chest_mm_mv)
+        return replace(scale, gain_mm_mv=v)
     if key == "c" and (v is None or v in CHEST_GAINS_MM_MV):
-        return PaperScale(scale.paper_speed_mm_s, scale.gain_mm_mv, v)
+        return replace(scale, gain_chest_mm_mv=v)
     return scale
 
 
@@ -637,7 +647,11 @@ def needs_scale_confirm(body: dict | None) -> bool:
     """D404: a photo's result is shown only once the user gave or confirmed both the paper speed
     and the gain. A server without the ``scale`` field (older) is not asked."""
     sc = (body or {}).get("scale") or {}
-    return bool(sc.get("photo")) and not (sc.get("speed_source") == "user" and sc.get("gain_source") == "user")
+    # D406: and whether the patient has a pacemaker (spikes are not read on a photo); a server without
+    # the field (older) is asked as before.
+    pace_asked = "pacemaker" not in sc or sc.get("pacemaker") is not None
+    return bool(sc.get("photo")) and not (sc.get("speed_source") == "user" and sc.get("gain_source") == "user"
+                                          and pace_asked)
 
 
 def scale_question(body: dict, lang: str) -> str:
@@ -653,26 +667,42 @@ def scale_question(body: dict, lang: str) -> str:
         return f"{v:g} {unit} ({tr(_SOURCE_TEXT.get(src, 'scale_src_print'), lang)})"
 
     s_unit, g_unit = ("mm/s", "mm/mV") if lang == "uz" else ("мм/с", "мм/мВ")
-    lines = "\n".join([tr("scale_speed_line", lang, value=value(speed, sc.get("speed_source"), s_unit)),
-                       tr("scale_gain_line", lang, value=value(gain, sc.get("gain_source"), g_unit))])
+    rows = [tr("scale_speed_line", lang, value=value(speed, sc.get("speed_source"), s_unit)),
+            tr("scale_gain_line", lang, value=value(gain, sc.get("gain_source"), g_unit))]
+    if "pacemaker" in sc:          # D406: a server that asks it
+        rows.append(tr("scale_pace_line", lang))
+    lines = "\n".join(rows)
     tail = tr("scale_tail_ok" if speed is not None and gain is not None else "scale_tail_pick", lang)
     return tr("scale_ask", lang, lines=lines, tail=tail)
 
 
 def confirm_buttons(chosen: PaperScale, found: tuple[float | None, float | None],
-                    lang: str = "ru") -> list[list[tuple[str, str]]]:
+                    lang: str = "ru", ask_pace: bool = False) -> list[list[tuple[str, str]]]:
     """Rows of (label, choice) under the question: speed 25 / 50, gain 5 / 10 / 20 (the chosen
-    value marked), then "correct" when the choice is what was found, else "analyse" once both
-    are chosen."""
+    value marked), with ``ask_pace`` the pacemaker no / yes (D406), then "correct" when the choice
+    is what was found (and no pacemaker), else "analyse" once all are chosen."""
     from ecgscan_bot.texts import tr
 
     s_unit, g_unit = ("mm/s", "mm/mV") if lang == "uz" else ("мм/с", "мм/мВ")
     rows = [[(("✓ " if chosen.paper_speed_mm_s == v else "") + f"{v:g} {s_unit}", f"s={v:g}") for v in (25.0, 50.0)],
             [(("✓ " if chosen.gain_mm_mv == v else "") + f"{v:g} {g_unit}", f"g={v:g}") for v in (5.0, 10.0, 20.0)]]
-    pair = (chosen.paper_speed_mm_s, chosen.gain_mm_mv)
-    if None not in pair:
-        rows.append([(tr("btn_scale_ok" if pair == found else "btn_scale_go", lang), "go")])
+    if ask_pace:
+        rows.append([(("✓ " if chosen.pacemaker is v else "") + tr(k, lang), f"p={a}")
+                     for v, k, a in ((False, "btn_pace_no", "no"), (True, "btn_pace_yes", "yes"))])
+    if scale_ready(chosen, ask_pace):
+        rows.append([(tr("btn_scale_ok" if reuse_result(chosen, found) else "btn_scale_go", lang), "go")])
     return rows
+
+
+def scale_ready(chosen: PaperScale, ask_pace: bool) -> bool:
+    """Every row of the question answered."""
+    return None not in (chosen.paper_speed_mm_s, chosen.gain_mm_mv) and not (ask_pace and chosen.pacemaker is None)
+
+
+def reuse_result(chosen: PaperScale, found: tuple[float | None, float | None]) -> bool:
+    """The result already read stands: the values found, and no pacemaker (an answered "no" changes
+    nothing in the analysis; "yes" is analysed again — D406)."""
+    return (chosen.paper_speed_mm_s, chosen.gain_mm_mv) == found and chosen.pacemaker is not True
 
 
 def conclusion_reply(body: dict, lang: str, *, patient_given: bool = True) -> str:

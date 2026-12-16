@@ -457,10 +457,14 @@ async def analyze(
     paper_speed_mm_s: float | None = Form(default=None),   # D179: printed on the strip, given by the user
     gain_mm_mv: float | None = Form(default=None),
     gain_chest_mm_mv: float | None = Form(default=None),   # D355: the chest leads' own gain (the bot's button, SD-154)
+    pacemaker: str | None = Form(default=None),  # D406: the doctor's answer on a photo, "yes" | "no"
     capture: str | None = Form(default=None),    # D369: how the photo was taken (JSON, allow-listed), for the log
     files: list[UploadFile] = File(default=[]),
     who: str = Depends(site_actor),
 ) -> JSONResponse:
+    if pacemaker not in (None, "", "yes", "no"):      # D406: checked before any photo is read
+        raise HTTPException(status_code=400, detail="pacemaker must be 'yes' or 'no'")
+    paced_said = {"yes": True, "no": False}.get(pacemaker or "")
     try:
         if files:
             uploads, budget = [], service.MAX_UPLOAD_BYTES
@@ -483,6 +487,8 @@ async def analyze(
         else:
             raise ValueError("provide a 'case' or upload 'files'")
 
+        if paced_said:
+            sig.context.pacemaker = True      # D406: "no" changes nothing in the analysis
         service.apply_patient_overrides(
             sig, age_years=age_years, age_days=age_days, sex=sex,
             potassium=potassium, calcium=calcium,
@@ -522,6 +528,7 @@ async def analyze(
     payload["scale"] = scale_info(result.signal.provenance, given(paper_speed_mm_s, (12.5, 25.0, 50.0, 100.0)),
                                   given(gain_mm_mv, (2.5, 5.0, 10.0, 20.0, 40.0)),
                                   given(gain_chest_mm_mv, (2.5, 5.0, 10.0)))
+    payload["scale"]["pacemaker"] = paced_said      # D406: None — not asked
     return JSONResponse(payload)
 
 

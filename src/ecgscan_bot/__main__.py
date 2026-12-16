@@ -53,8 +53,10 @@ from ecgscan_bot.logic import (
     photo_name,
     render,
     report_text,
+    reuse_result,
     scale_buttons,
     scale_question,
+    scale_ready,
     site_url,
     symptom_buttons,
     toggle_symptom,
@@ -164,7 +166,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     def confirm_keyboard(token: str, rec: dict) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text=label, callback_data=f"cf:{token}:{choice}") for label, choice in row]
-            for row in confirm_buttons(rec["chosen"], rec["found"], rec["lang"])])
+            for row in confirm_buttons(rec["chosen"], rec["found"], rec["lang"], rec.get("ask_pace", False))])
 
     def symptom_keyboard(token: str, rec: dict, lang: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(inline_keyboard=[
@@ -207,7 +209,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             rec = {"kind": "confirm", "files": files, "caption": caption, "lang": lang, "chat": chat_id,
                    "aid": aid, "body": body, "text": text, "symptoms": symptoms, "onset": onset, "note": note,
                    "head": head, "overlay": overlay, "pdf": pdf, "found": found, "scale": scale,
-                   "chosen": PaperScale(found[0], found[1], scale.gain_chest_mm_mv)}
+                   "chosen": PaperScale(found[0], found[1], scale.gain_chest_mm_mv, scale.pacemaker),
+                   "ask_pace": "pacemaker" in (body.get("scale") or {})}     # D406: a server that asks it
             token = keep(rec)
             await bot.send_message(chat_id, (f"{head}\n\n" if head else "") + scale_question(body, lang),
                                    reply_markup=confirm_keyboard(token, rec))
@@ -774,9 +777,9 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                     await query.message.edit_reply_markup(reply_markup=confirm_keyboard(token, rec))
             return
         chosen = rec["chosen"]
-        pair = (chosen.paper_speed_mm_s, chosen.gain_mm_mv)
-        if None in pair:
-            await query.answer(tr("scale_pick_both", lang), show_alert=True)
+        if not scale_ready(chosen, rec.get("ask_pace", False)):
+            await query.answer(tr("scale_pick_all" if rec.get("ask_pace") else "scale_pick_both", lang),
+                               show_alert=True)
             return
         del recent[token]
         if len(answered) > 500:
@@ -785,7 +788,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         await query.answer()
         with contextlib.suppress(Exception):
             await query.message.edit_reply_markup(reply_markup=None)
-        if pair == rec["found"]:
+        if reuse_result(chosen, rec["found"]):
             # The result already read at these values, as it was (its own scale line, its own buttons).
             await send_result(rec["chat"], rec["text"], rec["aid"], rec["body"], rec["files"], rec["caption"], lang,
                               rec["scale"], rec["symptoms"], rec["onset"], rec["note"], head=rec["head"],

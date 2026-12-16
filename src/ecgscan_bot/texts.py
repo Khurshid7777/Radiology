@@ -134,6 +134,13 @@ _T = {
     "btn_scale_ok": ("✅ Верно", "✅ To‘g‘ri"),
     "btn_scale_go": ("▶️ Анализировать", "▶️ Tahlil qilish"),
     "scale_pick_both": ("Выберите и скорость, и усиление.", "Tezlikni ham, kuchaytirishni ham tanlang."),
+    # D406: whether the patient has a pacemaker — its spikes are not read on a photo.
+    "scale_pace_line": ("• кардиостимулятор у пациента: по фото не определяется — выберите",
+                        "• bemorda kardiostimulyator: fotodan aniqlanmaydi — tanlang"),
+    "btn_pace_no": ("ЭКС нет", "EKS yo‘q"),
+    "btn_pace_yes": ("ЭКС есть", "EKS bor"),
+    "scale_pick_all": ("Выберите скорость, усиление и есть ли кардиостимулятор.",
+                       "Tezlik, kuchaytirish va kardiostimulyator bor-yo‘qligini tanlang."),
     "expired": ("Этот ответ устарел — пришлите ЭКГ ещё раз.", "Bu javob eskirgan — EKGni qayta yuboring."),
 }
 

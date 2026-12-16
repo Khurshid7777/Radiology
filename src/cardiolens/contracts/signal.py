@@ -54,6 +54,9 @@ class PatientContext(BaseModel):
     # the PDF as "the doctor's words"; never sent to the narrative (it may hold a name), never logged.
     clinical_note: str | None = None
     prior_ecg_id: str | None = None
+    # D406: the doctor's answer on a photo (spikes are not read there): True — the patient has a pacemaker;
+    # None — not asked (a signal file reads its own spikes).
+    pacemaker: bool | None = None
 
 
 class Patient(BaseModel):

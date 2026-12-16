@@ -1146,6 +1146,7 @@ $('run').addEventListener('click', async () => {
   // D179: the speed and gain printed on the strip, when the user gives them.
   if ($('speed').value) fd.append('paper_speed_mm_s', $('speed').value);
   if ($('gain').value) fd.append('gain_mm_mv', $('gain').value);
+  if (pacedAnswer) fd.append('pacemaker', pacedAnswer);     // D406: the answer to the question, for this photo only
   fd.append('age_years', String(age));
   fd.append('sex', sex);
   if ($('fs').value) fd.append('sampling_rate_hz', $('fs').value);
@@ -1182,13 +1183,15 @@ $('run').addEventListener('click', async () => {
 
 // D404: the paper speed and gain of a photo are confirmed by the user before its result is shown.
 let pendingScale = null;    // the response waiting for the user's answer to the scale question
+let pacedAnswer = '';       // D406: '' | 'yes' | 'no' — whether the patient has a pacemaker (not read on a photo)
 function resetScale() {     // the form's speed and gain back to "auto": the next photo is asked again
-  $('speed').value = ''; $('gain').value = '';
+  $('speed').value = ''; $('gain').value = ''; pacedAnswer = '';
   document.querySelectorAll('.seg4[data-for]').forEach(g => g._sync && g._sync());
 }
 function needsScale(d) {
   const sc = d.scale || {};
-  return !!sc.photo && !(sc.speed_source === 'user' && sc.gain_source === 'user');
+  const paceAsked = !('pacemaker' in sc) || sc.pacemaker != null;     // D406: a server that asks it
+  return !!sc.photo && !(sc.speed_source === 'user' && sc.gain_source === 'user' && paceAsked);
 }
 function askScale(d) {
   pendingScale = d;
@@ -1199,27 +1202,35 @@ function askScale(d) {
   const fs = sc.speed_source && [25, 50].includes(sc.paper_speed_mm_s) ? sc.paper_speed_mm_s : null;
   const fg = sc.gain_source && [5, 10, 20].includes(sc.gain_mm_mv) ? sc.gain_mm_mv : null;
   let cs = fs, cg = fg;
+  const askPace = 'pacemaker' in sc;                                  // D406
+  let cp = sc.pacemaker === true ? 'yes' : sc.pacemaker === false ? 'no' : null;
   const box = $('scalebox');
   const val = (v, src, u) => v == null ? L('не найдено на снимке — выберите', 'suratda topilmadi — tanlang') : `${v} ${u} (${SRC[src] || SRC.header_ocr})`;
   const draw = () => {
     const btn = (v, cur, u, k) => `<button type="button" data-k="${k}" data-v="${v}" aria-pressed="${cur === v}" class="${cur === v ? 'on' : ''}">${cur === v ? '✓ ' : ''}${v} ${u}</button>`;
     const su = L('мм/с', 'mm/s'), gu = L('мм/мВ', 'mm/mV');
-    const same = cs === fs && cg === fg && fs != null && fg != null;
+    const same = cs === fs && cg === fg && fs != null && fg != null && cp !== 'yes';   // D406: "yes" is read again
+    const ready = cs != null && cg != null && (!askPace || cp != null);
+    const pbtn = (v, label) => `<button type="button" data-k="p" data-v="${v}" aria-pressed="${cp === v}" class="${cp === v ? 'on' : ''}">${cp === v ? '✓ ' : ''}${esc(label)}</button>`;
     box.innerHTML = `<div>${esc(L('Перед результатом проверьте скорость и усиление на ленте (аппарат печатает их внизу или вверху, например «50 mm/sec 10 mm/mV»):',
         'Natijadan oldin lentadagi tezlik va kuchaytirishni tekshiring (apparat ularni pastda yoki tepada bosadi, masalan «50 mm/sec 10 mm/mV»):'))}</div>
       <div>• ${L('скорость', 'tezlik')}: ${esc(val(fs, sc.speed_source, su))}</div>
       <div>• ${L('усиление', 'kuchaytirish')}: ${esc(val(fg, sc.gain_source, gu))}</div>
       <div class="seg4">${[25, 50].map(v => btn(v, cs, su, 's')).join('')}</div>
       <div class="seg4">${[5, 10, 20].map(v => btn(v, cg, gu, 'g')).join('')}</div>
-      ${cs != null && cg != null ? `<button type="button" class="primary" id="scalego">${same ? L('✅ Верно', '✅ To‘g‘ri') : L('▶️ Анализировать', '▶️ Tahlil qilish')}</button>`
-        : `<div class="muted">${esc(L('Выберите и скорость, и усиление.', 'Tezlikni ham, kuchaytirishni ham tanlang.'))}</div>`}`;
+      ${askPace ? `<div>• ${esc(L('кардиостимулятор у пациента: по фото не определяется — выберите', 'bemorda kardiostimulyator: fotodan aniqlanmaydi — tanlang'))}</div>
+      <div class="seg4">${pbtn('no', L('ЭКС нет', 'EKS yo‘q'))}${pbtn('yes', L('ЭКС есть', 'EKS bor'))}</div>` : ''}
+      ${ready ? `<button type="button" class="primary" id="scalego">${same ? L('✅ Верно', '✅ To‘g‘ri') : L('▶️ Анализировать', '▶️ Tahlil qilish')}</button>`
+        : `<div class="muted">${esc(askPace ? L('Выберите скорость, усиление и есть ли кардиостимулятор.', 'Tezlik, kuchaytirish va kardiostimulyator bor-yo‘qligini tanlang.')
+                                          : L('Выберите и скорость, и усиление.', 'Tezlikni ham, kuchaytirishni ham tanlang.'))}</div>`}`;
     box.querySelectorAll('button[data-k]').forEach(b => b.addEventListener('click', () => {
-      if (b.dataset.k === 's') cs = +b.dataset.v; else cg = +b.dataset.v; draw(); }));
+      if (b.dataset.k === 's') cs = +b.dataset.v; else if (b.dataset.k === 'p') cp = b.dataset.v; else cg = +b.dataset.v; draw(); }));
     const go = $('scalego');
     if (go) go.addEventListener('click', () => {
       pendingScale = null;
       if (same) { box.classList.add('hidden'); render(d); setStep(3); return; }
       $('speed').value = String(cs); $('gain').value = String(cg);              // the user's values: read again
+      pacedAnswer = askPace ? cp : '';
       document.querySelectorAll('.seg4[data-for]').forEach(g => g._sync && g._sync());
       box.classList.add('hidden'); $('run').click();
     });
