@@ -42,13 +42,14 @@ def test_api_yes_on_a_photo_names_the_pacemaker_and_no_changes_nothing(tmp_path)
     assert plain["scale"]["pacemaker"] is None and no["scale"]["pacemaker"] is False and yes["scale"]["pacemaker"] is True
     codes = lambda d: sorted(f["code"] for f in d["findings"])
     assert codes(plain) == codes(no) and plain["critical_alerts"] == no["critical_alerts"]
-    paced = next(f for f in yes["findings"] if f["code"] == "paced_rhythm")
+    paced = next(f for f in yes["findings"] if f["code"] in ("paced_rhythm", "pacemaker_said"))
     assert "со слов врача" in paced["label_ru"]
 
 
 def test_api_a_signal_reads_its_own_spikes_the_answer_is_not_used():
     r = client.post("/api/analyze", data={"case": "normal", "mode": "A", "pacemaker": "yes"})
-    assert r.status_code == 200 and not any(f["code"] == "paced_rhythm" for f in r.json()["findings"])
+    assert r.status_code == 200
+    assert not any(f["code"] in ("paced_rhythm", "pacemaker_said") for f in r.json()["findings"])
 
 
 def _run(case, pacemaker):
@@ -65,9 +66,10 @@ def test_a_narrow_qrs_is_the_patients_own_beat_the_stemi_alert_stays():
     plain, yes = _run("stemi", None), _run("stemi", True)
     alerts = lambda r: sorted(a.code for a in r.safety.alerts)
     assert "st_elevation" in alerts(plain) and alerts(yes) == alerts(plain)
-    paced = yes.findings.by_code("paced_rhythm")
-    assert paced is not None and "узкий" in paced.label_ru and "не снимались" in paced.label_ru
-    others = lambda r: sorted(f.code for f in r.findings.findings if f.code != "paced_rhythm")
+    assert yes.findings.by_code("paced_rhythm") is None          # the block / brady rules keyed on it stay on
+    said = yes.findings.by_code("pacemaker_said")
+    assert said is not None and "узкий" in said.label_ru and "не снимались" in said.label_ru
+    others = lambda r: sorted(f.code for f in r.findings.findings if f.code != "pacemaker_said")
     assert others(yes) == others(plain)
 
 
@@ -123,3 +125,13 @@ def test_the_page_asks_and_sends_the_answer():
     page = (Path(__file__).resolve().parents[1] / "src/cardiolens/api/static/index.html").read_text()
     assert "if (pacedAnswer) fd.append('pacemaker', pacedAnswer);" in page
     assert "pacedAnswer = '';" in page and "cp !== 'yes'" in page and "'pacemaker' in sc" in page
+
+
+def test_a_pacemaker_by_word_does_not_switch_off_the_complete_block_rule(monkeypatch):
+    """Review 2 of D406: a pacemaker not pacing over a complete block (narrow escape) must still be named (D391)."""
+    from test_complete_block_p_d391 import _run as block_run
+
+    fs, _ = block_run(monkeypatch, ["sinus_bradycardia", "pacemaker_said"], digitized=True)
+    assert "complete_av_block" in fs.codes()
+    fs, _ = block_run(monkeypatch, ["sinus_bradycardia", "paced_rhythm"], digitized=True)
+    assert "complete_av_block" not in fs.codes()          # a detected pacemaker keeps its own rule, as before

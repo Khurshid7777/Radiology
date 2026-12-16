@@ -288,8 +288,10 @@ def run_pipeline(
         q = m.intervals.qrs_ms
         q_ru = f"QRS {q:.0f} мс — узкий" if q else "ширина QRS не измерена"
         q_uz = f"QRS {q:.0f} ms — tor" if q else "QRS kengligi o'lchanmadi"
+        # Its own code, not "paced_rhythm": that one switches off the P-wave block rules (D391) and the
+        # brady hints — a pacemaker not pacing over a complete block must still raise it (review 2).
         findings.findings.append(Finding(
-            code="paced_rhythm", group="rhythm",
+            code="pacemaker_said", group="rhythm",
             label_ru=f"Электрокардиостимулятор — со слов врача; {q_ru}: вероятно собственный ритм, находки не снимались",
             label_uz=f"Elektrokardiostimulyator — shifokor so'zi bo'yicha; {q_uz}: ehtimol o'z ritmi, topilmalar olib "
                      "tashlanmadi",
