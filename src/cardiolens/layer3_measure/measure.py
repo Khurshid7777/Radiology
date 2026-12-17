@@ -870,11 +870,16 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         # pacing spikes are locked to the QRS the envelope looks further (other records: unchanged).
         paced_wide = bool(pacing_spikes_s) and pacing_spike_coupling(
             list(pacing_spikes_s), [r / fs for r in rpeaks]) >= PACED_QRS_COUPLING_MIN
+        # D407: a photo shows no spikes (D114); when the doctor says the patient has a pacemaker (D406)
+        # the search widens the same way, or a paced QRS falls back to the dwt bounds (30-90 ms).
+        said_paced = bool(getattr(sig.provenance, "digitized", False)) and sig.context.pacemaker is True
+        paced_wide = paced_wide or said_paced
         qrs_on, qrs_off = qrs_bounds_envelope(sig.signal, rpeaks, fs, hump_fraction=qrs_hump_fraction,
                                               **({"search_ms": PACED_QRS_SEARCH_MS, "max_ms": PACED_QRS_MAX_MS}
                                                  if paced_wide else {}))
         if paced_wide:
-            m.notes.append("paced QRS: envelope search widened (D220)")
+            m.notes.append("paced QRS: envelope search widened (" + ("D407, doctor's answer" if said_paced
+                                                                     else "D220") + ")")
         # D236: a wide QRS (bundle branch block) often has no quiet envelope within +-150 ms of R, so the
         # beat came back empty and its dwt bounds (which cut a BBB at 60-100 ms) stood in. Those beats are
         # retried with a wider search -- for the QRS width only (D238): the PR / QT marks keep the bounds

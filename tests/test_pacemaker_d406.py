@@ -135,3 +135,40 @@ def test_a_pacemaker_by_word_does_not_switch_off_the_complete_block_rule(monkeyp
     assert "complete_av_block" in fs.codes()
     fs, _ = block_run(monkeypatch, ["sinus_bradycardia", "paced_rhythm"], digitized=True)
     assert "complete_av_block" not in fs.codes()          # a detected pacemaker keeps its own rule, as before
+
+
+def _page(pacemaker, digitized):
+    import numpy as np
+
+    from cardiolens.contracts.signal import Provenance, SignalRepresentation
+
+    fs, n = 500.0, 5000
+    tt = np.arange(n) / fs
+    x = np.zeros((3, n))
+    for t in np.arange(0.5, 9.6, 0.8):
+        x += 1000 * np.exp(-((tt - t) / 0.04) ** 2) + 250 * np.exp(-((tt - t - 0.36) / 0.06) ** 2)
+    sig = SignalRepresentation(signal=x.astype(np.float32), sampling_rate_hz=fs, lead_names=["II", "V1", "V5"],
+                               duration_s=n / fs, source="synthetic", provenance=Provenance(digitized=digitized))
+    sig.context.pacemaker = pacemaker
+    return sig
+
+
+def test_d407_the_qrs_search_widens_only_on_a_photo_with_the_doctors_yes(monkeypatch):
+    """D407: a paced QRS (~200 ms) does not fit the +-150 ms envelope search; with no spikes on a photo (D114)
+    the doctor's "yes" widens it as D220 does. No answer, "no", or a recorded signal: the search is unchanged."""
+    from cardiolens.layer3_measure import delineation
+    m_mod = __import__("cardiolens.layer3_measure.measure", fromlist=["measure"])
+
+    calls = []
+    real = delineation.qrs_bounds_envelope
+
+    def spy(*a, **kw):
+        calls.append(kw.get("search_ms"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(m_mod, "qrs_bounds_envelope", spy)
+    for pace, photo, wide in ((True, True, True), (None, True, False), (False, True, False), (True, False, False)):
+        calls.clear()
+        m = m_mod.measure(_page(pace, photo))
+        assert (calls[0] == m_mod.PACED_QRS_SEARCH_MS) is wide, (pace, photo, calls)
+        assert any("D407" in n for n in m.notes) is wide
