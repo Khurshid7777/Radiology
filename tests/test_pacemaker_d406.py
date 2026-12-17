@@ -172,3 +172,28 @@ def test_d407_the_qrs_search_widens_only_on_a_photo_with_the_doctors_yes(monkeyp
         m = m_mod.measure(_page(pace, photo))
         assert (calls[0] == m_mod.PACED_QRS_SEARCH_MS) is wide, (pace, photo, calls)
         assert any("D407" in n for n in m.notes) is wide
+
+
+def test_d407_a_stemi_photo_with_yes_keeps_its_width_and_alert(tmp_path):
+    """Review of D407: on the photo route (where the widened search runs) a narrow own-rhythm STEMI
+    with the doctor's "yes" keeps its QRS, ST and alert, and is not put under the paced rules."""
+    from cardiolens.layer1_ingestion import generate_synthetic_ecg
+    from cardiolens.layer1_ingestion.digitize import render_ecg_page
+    from cardiolens.layer6_interpret.stub import StubProvider
+    from cardiolens.pipeline import run_pipeline
+    from cardiolens.telegram.analyze import digitize_photos
+
+    sig = generate_synthetic_ecg(heart_rate_bpm=70, st_elevation_uv=250, st_leads=["II", "III", "aVF"], seed=0)
+    png = tmp_path / "stemi.png"
+    render_ecg_page(sig, png, px_per_mm=8)
+    photo = digitize_photos([png])
+    out = []
+    for answer in (None, True):
+        ph = photo.model_copy(deep=True)
+        ph.context.pacemaker = answer
+        r = run_pipeline(ph, mode="A", provider=StubProvider())
+        m = r.measurements
+        out.append((m.intervals.qrs_ms, sorted(a.code for a in r.safety.alerts),
+                    {s.lead: s.j60_uv for s in m.morphology.st}, r.findings.by_code("paced_rhythm") is None))
+    assert "st_elevation" in out[0][1]
+    assert out[1] == out[0]
