@@ -741,6 +741,19 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         except Exception:
             reasons.append("GRID_NOT_FOUND")
             return result("rejected", ppm=raw_ppm)
+        dw_cfg = g_cfg.get("dewarp") or {}
+        if dw_cfg.get("enabled") and coarse is None:
+            # SD-204 step 2: a sheet whose grid drifts locally (crumpled, curved) is put back on its lattice.
+            from ecgscan.geometry.dewarp import dewarp
+
+            try:
+                dw = dewarp(rect.bgr, rect.px_per_mm, min_drift_mm=float(dw_cfg.get("min_drift_mm", 1.5)),
+                            min_valid=float(dw_cfg.get("min_valid", 0.5)), max_drift_mm=float(dw_cfg.get("max_drift_mm", 3.0)))
+                if dw.applied:
+                    rect = dataclasses.replace(rect, bgr=dw.bgr, gray=cv2.cvtColor(dw.bgr, cv2.COLOR_BGR2GRAY))
+                    dbg.timings["dewarp_mm"] = round(dw.drift_mm, 2)
+            except Exception:
+                dbg.timings["dewarp_mm"] = -1.0     # the rectified page stands
         dbg.rectified = rect
         t = tick("rectify", t)
     ppm = rect.px_per_mm

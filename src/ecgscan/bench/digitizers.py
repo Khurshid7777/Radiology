@@ -250,6 +250,8 @@ class Ecgscan:
 def default_digitizers(cfg: dict) -> list:
     out: list = [Ecgscan(), Ecgscan("ecgscan-classic", {"kind": "classic"}),
                  Ecgscan("ecgscan-reread", overrides={"reread": {"enabled": True}}),      # SD-203 B
+                 Ecgscan("ecgscan-dewarp", overrides={"geometry": {"dewarp": {"enabled": True, "min_drift_mm": 0.5,
+                                                                              "max_drift_mm": 4.0, "min_valid": 0.5}}}),   # SD-204
                  CardiolensV0(), CardiolensV0(oracle=True)]
     for name, ext in (cfg.get("external") or {}).items():
         out.append(ExternalCommand(name, ext))

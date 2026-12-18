@@ -49,3 +49,27 @@ def test_vary_changes_size_and_brightness_only_as_asked():
 def test_the_switch_is_off_by_default():
     c = pipeline_config()["reread"]
     assert c["enabled"] is False and c["variants"] and copy.deepcopy(c)
+
+
+def test_dewarp_leaves_a_flat_grid_alone_and_straightens_a_warped_one():
+    import cv2
+
+    from ecgscan.geometry.dewarp import dewarp, measure
+    ppm = 10.0
+    h, w = 600, 900
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    def page(dx=0.0, dy=0.0):
+        gx, gy = xx + dx, yy + dy
+        img = np.full((h, w, 3), 255, np.uint8)
+        line = ((gx % 50) < 2.0) | ((gy % 50) < 2.0)
+        img[line] = (80, 80, 255)                           # a red 5-mm grid
+        return cv2.GaussianBlur(img, (0, 0), 1.0)
+
+    flat = dewarp(page(), ppm)
+    assert not flat.applied and flat.drift_mm < 0.3
+    wave = 12.0 * np.sin(2 * np.pi * yy / 400.0) * np.sin(2 * np.pi * xx / 600.0)      # up to 1.2 mm
+    warped = page(wave, 0.6 * wave)
+    before = measure(warped, ppm)[2]
+    out = dewarp(warped, ppm, min_drift_mm=0.3)
+    assert out.applied and measure(out.bgr, ppm)[2] < 0.6 * before
