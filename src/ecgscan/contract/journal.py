@@ -63,6 +63,11 @@ def recalc_fields(raw: Any) -> dict | None:
     return out
 
 
+def _short(v: Any) -> str | None:
+    """A short plain string (a commit or a configuration hash) or None; never anything longer or odd."""
+    return v if isinstance(v, str) and re.fullmatch(r"[0-9a-z._-]{1,40}", v) else None
+
+
 def scan_fields(result, capture: Any = None) -> dict:
     """The scanner's derived values for one log line (any status, a refusal included)."""
     cal, lay, src, q = result.calibration, result.layout, result.source, result.quality
@@ -83,6 +88,8 @@ def scan_fields(result, capture: Any = None) -> dict:
         "megapixels": mp,
         "seconds": None if q.processing_ms is None else int(round(q.processing_ms / 1000)),
         "capture": capture_fields(capture),
+        "scanner_build": _short(getattr(getattr(result, "build", None), "build", None)),       # SD-202: which scanner
+        "config_sha": _short(getattr(getattr(result, "build", None), "config_sha", None)),
     }
 
 

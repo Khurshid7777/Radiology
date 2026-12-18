@@ -39,7 +39,8 @@ def test_the_fields_of_every_status():
     assert f == {"scanner_status": "ok", "scanner_reasons": [], "scanner_warnings": ["SPEED_UNCERTAIN"],
                  "scan_px_per_mm": 11.9, "speed_source": "header_ocr", "gain_source": "calibration_pulse",
                  "layout": "3x4+rhythm", "layout_conf": 1.0, "layout_by_doctor": False, "megapixels": 12, "seconds": 8,
-                 "capture": {"via": "miniapp_live", "parts": 2, "turned": True}}
+                 "capture": {"via": "miniapp_live", "parts": 2, "turned": True},
+                 "scanner_build": None, "config_sha": None}
     c = scan_fields(confirm)
     assert c["layout"] == "6x2" and c["layout_conf"] == 0.73 and c["layout_by_doctor"] and c["capture"] is None
     r = scan_fields(refused, {"via": "telegram_photo", "parts": 1})

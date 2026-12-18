@@ -101,6 +101,14 @@ class Source(_Strict):
     pipeline_version: str = PIPELINE_VERSION
 
 
+class BuildInfo(_Strict):
+    """SD-202: which scanner made a result: version, build (commit), the hash of the configuration it ran with, the models by hash."""
+    version: str
+    build: str = "dev"
+    config_sha: str = Field(pattern=r"^[0-9a-f]{12}$")
+    models: dict[str, str] = Field(default_factory=dict)
+
+
 class Candidate(_Strict):
     value: float
     source: Literal["calibration_pulse", "header_ocr", "format_registry"]
@@ -265,6 +273,7 @@ class ScanResult(_Strict):
     confirmation: Confirmation | None = None
     pages: list[Page] | None = None          # a multi-page study (S2): the sheets, stitched in this order
     header_ocr: HeaderOcr | None = None      # the printed header's other fields (S3)
+    build: BuildInfo | None = None           # SD-202: the scanner's version, build, configuration hash and models
     subject_ref: str | None = Field(default=None, pattern=SUBJECT_REF_PATTERN)   # P2: the patient's pseudonym
 
     @model_validator(mode="after")

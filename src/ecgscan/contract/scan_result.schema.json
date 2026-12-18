@@ -749,6 +749,36 @@
       ],
       "pattern": "^sub_[A-Za-z0-9_-]{8,64}$",
       "description": "P2 (TZ 18.11): the patient as the clinic's own system knows them, by an issued pseudonym. Never a name, birth date or raw record number. Binds a scan to the patient's archive and serial comparison. Nothing fills it yet."
+    },
+    "build": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "SD-202: which scanner made the result: version, build (commit or 'dev'), the hash of the configuration it ran with and the models by hash.",
+      "required": [
+        "version",
+        "config_sha"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        },
+        "config_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$"
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -981,7 +1011,14 @@
         "PR_UNSTABLE",
         "LEAD_INCOHERENT",
         "NARROW_FILTER",
-        "MIXED_GAIN"
+        "MIXED_GAIN",
+        "SPEED_HR_MISMATCH",
+        "GRID_FROM_NET",
+        "ST_UNRELIABLE",
+        "ECG_WANDER",
+        "ECG_NOISE",
+        "ECG_MAINS",
+        "ECG_STEP"
       ]
     },
     "capture": {

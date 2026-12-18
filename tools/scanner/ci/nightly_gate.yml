@@ -1,0 +1,31 @@
+# TEMPLATE for the core zone (SD-202): the scanner acceptance gate at night (~30 min, 114 sheets).
+# Core installs it as .github/workflows/scanner_nightly_gate.yml (scheduled workflows run only on the default branch).
+name: scanner-nightly-gate
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OPENCV_FOR_THREADS_NUM: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - name: Acceptance gate
+        run: mkdir -p gate_out && python tools/scanner/accept_gate.py run --report gate_out/report.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scanner-gate
+          path: gate_out
+          retention-days: 14

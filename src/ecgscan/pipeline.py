@@ -29,6 +29,7 @@ import numpy as np
 
 from ecgscan import PIPELINE_VERSION
 from ecgscan.board import compose_zone, detect_board, load_boards, warp_zone
+from ecgscan.buildinfo import build_info
 from ecgscan.calibration.header_fields import parse_fields
 from ecgscan.calibration.header_ocr import group_lines, mixed_gain, read_bands
 from ecgscan.calibration.pulse import (
@@ -42,7 +43,7 @@ from ecgscan.calibration.pulse import (
 from ecgscan.calibration.resolve import resolve
 from ecgscan.config import load_yaml, repo_root
 from ecgscan.contract import Calibration, Layout, QualitySummary, ScanResult, Source
-from ecgscan.contract.models import RHYTHM_MISMATCH, DeviceMeasurements, HeaderOcr
+from ecgscan.contract.models import RHYTHM_MISMATCH, BuildInfo, DeviceMeasurements, HeaderOcr
 from ecgscan.geometry.grid import (
     GridEstimate,
     estimate_coarse_grid,
@@ -487,9 +488,40 @@ def scan(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHin
                                     "warnings": sorted({*again.warnings, "SEGMENTER_FALLBACK"})})
 
 
+class _ScanTimeout(Exception):
+    """SD-202: the cooperative deadline ``limits.max_scan_s`` passed at a stage boundary."""
+
+
 def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
                fs_out: float = 500.0, debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
                config: dict | None = None) -> ScanResult:
+    """``_scan_once_inner`` under the cooperative deadline (SD-202): a scan that runs past
+    ``limits.max_scan_s`` at a stage boundary is refused PROCESSING_ERROR, it never hangs."""
+    t0 = time.perf_counter()
+    try:
+        return _scan_once_inner(image, hints=hints, fs_out=fs_out, debug=debug, artifacts_dir=artifacts_dir,
+                                config=config)
+    except _ScanTimeout:
+        first = image[0] if isinstance(image, (list, tuple)) and image else image
+        try:
+            data = first if isinstance(first, bytes) else Path(first).read_bytes()
+        except Exception:
+            data = b""
+        h = hints or ScanHints()
+        return ScanResult(
+            scan_id=str(uuid.uuid4()), status="rejected", reject_reasons=["PROCESSING_ERROR"],
+            source=Source(modality="photo", original_sha256=hashlib.sha256(data).hexdigest(),
+                          original_bytes=len(data), mime_type=_mime(data), client=h.client,
+                          capture=_capture(h), client_crop=_client_crop(h), device=h.device,
+                          header_masked=h.header_masked, pipeline_version=PIPELINE_VERSION),
+            calibration=Calibration(confidence=0.0), layout=Layout(confidence=0.0), sampling_rate_hz=fs_out,
+            quality=QualitySummary(overall=0.0, processing_ms=int((time.perf_counter() - t0) * 1000)),
+            build=BuildInfo(**build_info(config or pipeline_config())))
+
+
+def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
+                     fs_out: float = 500.0, debug: ScanDebug | None = None,
+                     artifacts_dir: str | Path | None = None, config: dict | None = None) -> ScanResult:
     """Digitise one photo/scan. ``artifacts_dir``: write rectified / mask / overlay images there.
 
     A list: one page photographed in parts on a capture board (SD-066); the parts are
@@ -507,9 +539,14 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
     dbg = debug if debug is not None else ScanDebug()
     q_cfg, g_cfg = cfg["quality"], cfg["geometry"]
 
+    max_scan_s = float((cfg.get("limits") or {}).get("max_scan_s", 0) or 0)
+
     def tick(name: str, t0: float) -> float:
         dbg.timings[name] = round(time.perf_counter() - t0, 3)
-        return time.perf_counter()
+        now = time.perf_counter()
+        if max_scan_s > 0 and now - t_start > max_scan_s:
+            raise _ScanTimeout(name)
+        return now
 
     parts = list(image) if isinstance(image, (list, tuple)) else [image]
     if not parts:
@@ -576,7 +613,7 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
                                    sharpness=None if frame_qc is None else frame_qc.sharpness,
                                    glare_fraction=None if frame_qc is None else frame_qc.glare,
                                    processing_ms=int((time.perf_counter() - t_start) * 1000)),
-            header_ocr=header)
+            header_ocr=header, build=BuildInfo(**build_info(cfg)))
 
     # 0. A dark photo (indoor light): the working copy is divided by the local paper level so
     # the segmenter, trained on lit pages, sees paper as paper (SD-062). Deterministic

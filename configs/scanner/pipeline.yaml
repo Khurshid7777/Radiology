@@ -1,5 +1,8 @@
 # ecgscan pipeline thresholds (TZ §0.3: everything tunable lives here).
 
+limits:
+  max_scan_s: 120               # SD-202: cooperative deadline, checked at stage boundaries -> rejected PROCESSING_ERROR (0 = off)
+
 quality:
   min_px_per_mm: 7.0             # TZ §5.3, SD-099: below this -> rejected LOW_RESOLUTION (was 8.0: a 200-dpi scan is 7.5-7.9)
   max_megapixels: 60             # D136: checked from the file header before decoding -> rejected IMAGE_TOO_LARGE

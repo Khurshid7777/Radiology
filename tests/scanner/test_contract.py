@@ -66,3 +66,13 @@ def test_trace_roundtrip_keeps_nan():
     tr = Trace.from_array(np.array([1.0, np.nan, np.nan, 2.0]), start_s=1.0, fs=4.0, quality=1.0)
     assert tr.duration_s == 1.0 and tr.missing_fraction == 0.5
     np.testing.assert_array_equal(np.isnan(tr.array()), [False, True, True, False])
+
+
+def test_the_schema_lists_exactly_the_codes_the_model_knows():
+    """SD-202: SPEED_HR_MISMATCH (SD-188, on by default) and six newer warnings were missing from the shipped schema: a result with one
+    of them did not validate against it. The two lists must not drift apart again."""
+    from ecgscan.contract.models import REJECT_CODES, WARNING_CODES
+
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    assert set(schema["$defs"]["warning_code"]["enum"]) == set(WARNING_CODES)
+    assert set(schema["$defs"]["reject_code"]["enum"]) == set(REJECT_CODES)
