@@ -1,0 +1,4 @@
+id,photos,original,split,device,phone,ref,age,sex,csv_fs,csv_unit
+1,a1.jpg,a1.dcm,check,Edan SE-1200,Redmi Note 12,SR,61,male,,
+2,b1.jpg,b1.xml,tune,Edan SE-1200,iPhone 13,AF;PVC,74,female,,
+3,c1.jpg,c1.csv,check,Schiller AT-2,Redmi Note 12,SB,55,,500,uv
