@@ -855,7 +855,8 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                              overlap_px=int(o_cfg.get("tile_overlap_mm", 0) * ppm),
                              colour_frac=float(o_cfg.get("colour_retry_frac", 0.0)),
                              rec_model=str(repo_root() / rec) if rec else None, rec_sha256=o_cfg.get("rec_sha256"),
-                             whole_header=bool(o_cfg.get("whole_header", False)))
+                             whole_header=bool(o_cfg.get("whole_header", False)),
+                             tile_threads=int(o_cfg.get("tile_threads", 1)))
         dbg.ocr_texts = reading.texts            # in-process only: may hold a name; never stored or logged
         ocr_speeds, ocr_gains = reading.speeds, reading.gains
         mixed = mixed_gain(reading.texts, c_cfg["gains_mm_mv"])

@@ -14,6 +14,7 @@ and loses the small print (a 50 mm/s page is ~7000 px wide at 12 px/mm).
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -181,10 +182,20 @@ def _coloured(band: np.ndarray, frac: float, chroma: int = 60) -> bool:
     return float((c > chroma).mean()) >= frac
 
 
+_TILE_POOLS: dict[int, ThreadPoolExecutor] = {}
+
+
+def _TILE_POOL(n: int) -> ThreadPoolExecutor:
+    if n not in _TILE_POOLS:
+        _TILE_POOLS[n] = ThreadPoolExecutor(max_workers=n, thread_name_prefix="ecgscan-ocr")
+    return _TILE_POOLS[n]
+
+
 def read_bands(bgr: np.ndarray, *, header_frac: float = 0.25, footer_frac: float = 0.12,
                tile_aspect: float = 3.0, min_band_px: int = 8, min_tile_px: int = 0,
                overlap_px: int = 0, colour_frac: float = 0.0, rec_model: str | None = None,
-               rec_sha256: str | None = None, whole_header: bool = False) -> HeaderReading:
+               rec_sha256: str | None = None, whole_header: bool = False,
+               tile_threads: int = 1) -> HeaderReading:
     """Speed and gain read from the header band, then the footer band, in overlapping ``tiles``:
     a setting as wide as the overlap is whole in some tile (Kit 12390: "25mm/s", 15 mm wide,
     was cut into "25mm/" and "mm/s" by a 9-mm overlap, SD-087). Bands that left speed or gain
@@ -214,8 +225,13 @@ def read_bands(bgr: np.ndarray, *, header_frac: float = 0.25, footer_frac: float
             header = y_off == 0
             if texts and settled() and not (header and whole_header):
                 break                               # the header already gave speed and gain
-            for x0, x1 in tiles(w, bh, tile_aspect=tile_aspect, min_tile_px=min_tile_px, overlap_px=overlap_px):
-                res, _ = engine(band[:, x0:x1])
+            spans = tiles(w, bh, tile_aspect=tile_aspect, min_tile_px=min_tile_px, overlap_px=overlap_px)
+            # SD-203 A2: the tiles are independent, so they are read together; the results are used in
+            # the same order and with the same stop rule, the tiles not needed are simply dropped.
+            futs = ([_TILE_POOL(tile_threads).submit(engine, band[:, a:b]) for a, b in spans]
+                    if tile_threads > 1 and len(spans) > 1 else None)
+            for i, (x0, x1) in enumerate(spans):
+                res, _ = futs[i].result() if futs else engine(band[:, x0:x1])
                 for r in res or []:
                     texts.append(r[1])
                     if r[0] is not None:
