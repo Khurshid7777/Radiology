@@ -1018,7 +1018,8 @@
         "ECG_WANDER",
         "ECG_NOISE",
         "ECG_MAINS",
-        "ECG_STEP"
+        "ECG_STEP",
+        "REREAD_VARIANT"
       ]
     },
     "capture": {

@@ -1,5 +1,14 @@
 # ecgscan pipeline thresholds (TZ §0.3: everything tunable lives here).
 
+reread:                          # SD-203 B: a weak reading is read again on small variations; the most consistent reading is kept
+  enabled: false                 # off until accepted (stand + PM-ECG-ID control)
+  on_warnings: [LIMB_LEADS_INCONSISTENT, TRACE_GAPS]     # B-1: 20 of 21 weak sheets, 12 of 93 good ones
+  variants:
+    - {scale: 0.96, gamma: 0.85}
+    - {scale: 1.04, gamma: 1.18}
+  min_agreement: 0.8
+  margin: 0.02
+
 limits:
   max_scan_s: 120               # SD-202: cooperative deadline, checked at stage boundaries -> rejected PROCESSING_ERROR (0 = off)
 

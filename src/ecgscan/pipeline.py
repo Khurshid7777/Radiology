@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from ecgscan import PIPELINE_VERSION
@@ -468,6 +469,38 @@ def pulses_at_row_edges(ink: np.ndarray, pulses: list, edge_frac: float) -> list
 def scan(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None, fs_out: float = 500.0,
          debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
          config: dict | None = None) -> ScanResult:
+    """Digitise one photo/scan: the reading with its segmenter fallback (``_scan_fb``), then, for a weak
+    reading only and only when ``reread.enabled``, the re-reading on small variations (SD-203 B)."""
+    cfg = config or pipeline_config()
+    res = _scan_fb(image, hints=hints, fs_out=fs_out, debug=debug, artifacts_dir=artifacts_dir, config=cfg)
+    rr = cfg.get("reread") or {}
+    if (not rr.get("enabled") or isinstance(image, (list, tuple)) or res.status == "rejected"
+            or not set(rr.get("on_warnings", [])) & set(res.warnings)):
+        return res
+    from ecgscan import reread
+
+    try:
+        first = load_image(image, max_megapixels=float(cfg["quality"].get("max_megapixels", 60)),
+                           min_side_px=int(cfg["quality"].get("min_side_px", 200)))
+        readings = [res]
+        for v in rr.get("variants", []):
+            png = cv2.imencode(".png", reread.vary(first.bgr, float(v["scale"]), float(v.get("gamma", 1.0))))[1].tobytes()
+            one = _scan_fb(png, hints=hints, fs_out=fs_out, artifacts_dir=None, config={**cfg, "reread": {}})
+            if one.status != "rejected":
+                readings.append(one)
+        pick = reread.choose(readings, min_agreement=float(rr.get("min_agreement", 0.8)),
+                             margin=float(rr.get("margin", 0.02)))
+    except Exception:
+        return res                              # the first reading stands; a re-reading never makes a result fail
+    if pick == 0:
+        return res
+    return readings[pick].model_copy(update={"source": res.source, "status": "needs_confirmation",
+                                              "warnings": sorted({*readings[pick].warnings, "REREAD_VARIANT"})})
+
+
+def _scan_fb(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
+             fs_out: float = 500.0, debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
+             config: dict | None = None) -> ScanResult:
     """Digitise one photo/scan (``_scan_once``). R5, SD-105: a page the main segmenter leaves
     unread for its layout (on a phone photo it takes the grid for trace) is read once more with
     the photo segmenter (``segmentation.fallback``); that reading is never "ok" by itself and
