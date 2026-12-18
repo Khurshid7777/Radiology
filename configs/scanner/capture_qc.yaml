@@ -39,6 +39,11 @@ thresholds:                # PROVISIONAL until real phone frames (M5 data): see 
   sideways_ratio: 1.15        # SD-138: the sheet's vertical side / horizontal side at or above this = it stands on end (not a hint:
                               # the capture page asks the doctor which way is up); the number of the core's portrait check (D171)
 
+distance:                  # SD-205: one distance advice (FrameQC.distance); stand + SD-099/SD-199 measurements
+  good_px_per_mm: 10.0     # at or above: read without a resolution warning (marginal below 10, SD-099); fine detail kept from 12 (SD-199)
+  min_px_per_mm: 8.0       # = thresholds.min_px_per_mm (the scanner's own floor is 7: rejected below)
+  room_area: 0.8           # the sheet covers at most this share of the frame: there is room to come closer
+
 auto_capture:
   consecutive_frames: 5    # all checks pass this many frames in a row
   stable_ms: 700           # ... and the sheet's corners stay put this long (TZ §18.2: ~0.7 s)

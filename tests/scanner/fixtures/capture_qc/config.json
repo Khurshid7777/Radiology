@@ -33,6 +33,11 @@
   "max_camera_tilt_deg": 10.0,
   "sideways_ratio": 1.15
  },
+ "distance": {
+  "good_px_per_mm": 10.0,
+  "min_px_per_mm": 8.0,
+  "room_area": 0.8
+ },
  "auto_capture": {
   "consecutive_frames": 5,
   "stable_ms": 700,
