@@ -433,6 +433,17 @@ def agent_take(api) -> tuple[str, str, bytes] | None:
     return (aid, kind, r.content) if aid and kind else None
 
 
+def agent_revoke(api, ids: list[str]) -> bool:
+    """SD-206 (3): tell the server these agents are no longer heard, so it refuses them at once; False when it did not answer."""
+    if not ids:
+        return True
+    try:
+        r = api.http.post("/scans/agent/revoke", json={"ids": ids[:1000]}, headers=api.headers)
+    except Exception:
+        return False
+    return r.status_code == 200
+
+
 AGENT_NAMES = {"pdf": "ecg.pdf", "xml": "ecg.xml", "dicom": "ecg.dcm", "jpeg": "ecg.jpg", "png": "ecg.png", "tiff": "ecg.tiff"}
 
 

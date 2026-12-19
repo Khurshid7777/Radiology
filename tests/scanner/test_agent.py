@@ -320,3 +320,107 @@ def test_a_record_from_a_revoked_agent_is_dropped(tmp_path, client):
 
     asyncio.run(go())
     assert not [m for m in session.sent if isinstance(m, SendMessage)] and api.calls == 0
+
+
+# --- SD-206: the four points of the review -------------------------------------------------------------
+
+def test_an_agent_record_waits_while_the_bot_asks_about_the_doctors_photo(tmp_path, client):
+    """SD-206 (1): the record neither replaces the photo waiting for sex / age nor goes unanswered: it starts after."""
+    from aiogram import Bot
+    from aiogram.methods import SendMessage
+    from test_bot_group import ADMINS, FakeApi, Silent, cfg
+
+    from ecgscan_bot.__main__ import build
+    from ecgscan_bot.access import AccessStore
+
+    admin = min(ADMINS)
+    store = AccessStore(tmp_path / "a.json")
+    aid = new_agent_id()
+    store.add_agent(admin, aid)
+    key, _ = issue_agent_key("k-bot", aid, 180)
+    api = FakeApi()
+    api.http, api.headers = client, {"X-API-Key": "k-bot"}
+    session = Silent()
+
+    async def go():
+        dp = build(cfg(api_key="k-bot"), Bot("42:TEST", session=session), api, store)
+        loop_time = asyncio.get_running_loop().time()
+        dp["pending"][admin] = {"files": [("doctor.jpg", b"DOCTOR")], "caption": None, "lang": "ru", "stage": "patient",
+                                "at": loop_time}
+        assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+        assert await dp["agent_pull"]() is True
+        assert dp["pending"][admin]["files"] == [("doctor.jpg", b"DOCTOR")]      # not replaced
+        assert not [m for m in session.sent if isinstance(m, SendMessage)]       # no second question over the first
+        assert len(dp["agent_held"][admin]) == 1
+        dp["pending"].pop(admin)                                                # the doctor answered
+        assert await dp["agent_pull"]() is True                                 # now the record starts
+        assert not dp["agent_held"]
+        assert dp["pending"][admin]["files"][0][1] == PDF
+
+    asyncio.run(go())
+
+
+def test_parallel_uploads_with_one_key_do_not_pass_the_room(client):
+    """SD-206 (2): places are taken before the bodies are read, so the limit holds for uploads in flight."""
+    q = AgentQueue(max_items=50, max_bytes=1000, per_agent=10, keep_s=60)
+    a, b = AgentKey("a" * 16, "x", 9e12), AgentKey("b" * 16, "x", 9e12)
+    assert q.reserve(a, 600) and q.reserve(b, 300)
+    assert not q.reserve(a, 200)                     # 600 + 300 + 200 > 1000 although nothing is queued yet
+    q.release(b, 300)
+    assert q.reserve(a, 200)
+    small = AgentQueue(max_items=50, max_bytes=10_000, per_agent=2, keep_s=60)
+    assert small.reserve(a, 10) and small.reserve(a, 11) and not small.reserve(a, 12)
+    small.put(a, "pdf", b"x" * 10, reserved=10)      # the place taken is the one used
+    assert not small.reserve(a, 12) and small.reserve(b, 12)
+
+
+def test_the_server_refuses_an_upload_over_the_room_before_reading_it(client):
+    key, _ = issue_agent_key("k-bot", "e" * 16, 180)
+    for _ in range(10):                                # per_agent
+        assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+    assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 429
+
+
+def test_a_revoked_key_is_refused_at_once_and_its_waiting_records_go(client):
+    """SD-206 (3): /agent off reaches the server; the key does not work until its expiry."""
+    key, _ = issue_agent_key("k-bot", "f" * 16, 180)
+    assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+    assert client.post("/scans/agent/revoke", json={"ids": ["f" * 16]}).status_code == 401      # the bot's key only
+    r = client.post("/scans/agent/revoke", json={"ids": ["f" * 16]}, headers={"X-API-Key": "k-bot"})
+    assert r.status_code == 200
+    assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 401
+    assert client.get("/scans/agent/inbox", headers={"X-API-Key": "k-bot"}).status_code == 204
+    assert client.post("/scans/agent/revoke", json={"ids": "all"}, headers={"X-API-Key": "k-bot"}).status_code == 422
+
+
+def test_agent_off_in_the_bot_tells_the_server(tmp_path, client):
+    from ecgscan_bot.access import AccessStore
+    from ecgscan_bot.logic import agent_revoke
+
+    store = AccessStore(tmp_path / "a.json")
+    aid = new_agent_id()
+    store.add_agent(7, aid)
+    assert store.revoked_agent_ids() == []
+    store.revoke_agents(7)
+    assert store.revoked_agent_ids(7) == [aid] and store.revoked_agent_ids(8) == []
+
+    class Api:
+        http, headers = client, {"X-API-Key": "k-bot"}
+
+    assert agent_revoke(Api, [aid]) is True
+    key, _ = issue_agent_key("k-bot", aid, 180)
+    assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 401
+
+
+@pytest.mark.parametrize("body,kind", [
+    (b'<?xml version="1.0"?><AnnotatedECG xmlns="urn:hl7-org:v3"/>' + b" " * 100, "xml"),
+    (b"<AnnotatedECG>" + b" " * 150, "xml"),
+    (b"<restingECG>" + b" " * 150, "xml"),
+    (b"<!DOCTYPE html><html><body>hi</body></html>" + b" " * 100, None),
+    (b"<html><body>hi</body></html>" + b" " * 120, None),
+    (b"<script>alert(1)</script>" + b" " * 120, None),
+    (b"<svg xmlns='http://www.w3.org/2000/svg'/>" + b" " * 120, None),
+    (b"< not xml at all" + b" " * 150, None),
+])
+def test_xml_is_told_by_its_declaration_or_root_not_by_the_first_bracket(body, kind):
+    assert kind_of(body[:132], ["xml"]) == kind
