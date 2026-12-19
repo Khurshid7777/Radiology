@@ -74,6 +74,7 @@ from ecgscan_service.agent import issue_agent_key, new_agent_id
 TOKEN_ENV = "ECGSCAN_BOT_TOKEN"
 ALBUM_WAIT_S = 2.0          # Telegram delivers an album's files one by one; wait this long after the last
 RECALC_KEEP_S = 15 * 60     # a record's files are kept in memory this long for the speed / gain buttons
+AGENT_REVOKE_EVERY = 100   # loop cycles between repeats of the revocation list to the site
 AGENT_HOLD_MAX = 5        # SD-206 (1): agent records held per chat while it answers a question
 RECALC_MAX = 20             # ... and no more records than this (the oldest go first)
 log = logging.getLogger("ecgscan_bot")
@@ -553,8 +554,12 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     dp["agent_held"], dp["pending"] = held, pending
 
     async def agent_loop() -> None:
+        cycle = 0
         while True:
+            cycle += 1
             try:
+                if cycle % AGENT_REVOKE_EVERY == 0:      # the site forgets revocations when it restarts alone
+                    await asyncio.to_thread(agent_revoke, api, store.revoked_agent_ids())
                 while await agent_pull():
                     pass
             except asyncio.CancelledError:

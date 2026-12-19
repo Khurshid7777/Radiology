@@ -424,3 +424,16 @@ def test_agent_off_in_the_bot_tells_the_server(tmp_path, client):
 ])
 def test_xml_is_told_by_its_declaration_or_root_not_by_the_first_bracket(body, kind):
     assert kind_of(body[:132], ["xml"]) == kind
+
+
+def test_a_finished_upload_does_not_free_another_uploads_place_and_bad_revoke_is_422(client):
+    """Core's D411 findings: a place is freed once; a revoke body that is no JSON object is 422, not 500."""
+    q = AgentQueue(max_items=50, max_bytes=10_000, per_agent=3, keep_s=60)
+    a = AgentKey("a" * 16, "x", 9e12)
+    assert q.reserve(a, 100) and q.reserve(a, 100)          # two uploads in flight with the same size
+    q.put(a, "pdf", b"x" * 100, reserved=100)              # one finishes: its place is used, not released again
+    assert q.reserve(a, 100) and not q.reserve(a, 100)     # 1 queued + 1 still reserved + 1 new = 3, a fourth is refused
+    h = {"X-API-Key": "k-bot"}
+    assert client.post("/scans/agent/revoke", content=b"nope", headers=h).status_code == 422
+    assert client.post("/scans/agent/revoke", json=[1], headers=h).status_code == 422
+    assert client.post("/scans/agent/revoke", json={"ids": ["Z" * 16]}, headers=h).status_code == 422
