@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -355,7 +356,7 @@ async def agent_upload(request: Request) -> dict:
     service.yaml). The record waits in memory for the bot, which answers in the doctor's chat."""
     import asyncio
 
-    from ecgscan_service.agent import AGENT_HEADER, kind_of, verify_agent_key
+    from ecgscan_service.agent import AGENT_HEADER, verify_agent_key
 
     conf = load_yaml("service")
     a = conf["agent"]
@@ -369,8 +370,22 @@ async def agent_upload(request: Request) -> dict:
         raise HTTPException(411, "Content-Length required")
     if size_said > cap:
         raise HTTPException(413, "file too large")
-    if not get_agent_queue().room(key, size_said):
+    queue = get_agent_queue()
+    if queue.is_revoked(key.id):
+        raise HTTPException(401, "invalid or expired agent key")          # SD-206 (3): at once, not at its expiry
+    if not queue.reserve(key, size_said):                                 # SD-206 (2): a place held while the body is read
         raise HTTPException(429, "too many records are waiting")
+    used = [False]          # put() takes the reserved place itself; release only when it was not called (D411)
+    try:
+        return await _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used)
+    finally:
+        if not used[0]:
+            queue.release(key, size_said)
+
+
+async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used):
+    from ecgscan_service.agent import kind_of
+
     chunks, size, kind = [], 0, None
     try:
         async with asyncio.timeout(float(a["body_timeout_s"])):
@@ -390,8 +405,9 @@ async def agent_upload(request: Request) -> dict:
         kind = kind_of(data[:132], list(a["kinds"]))
         if not data or kind is None:
             raise HTTPException(415, "not a kind of record the service takes")
+    used[0] = True
     try:
-        get_agent_queue().put(key, kind, data)
+        queue.put(key, kind, data, reserved=size_said)
     except Exception:
         raise HTTPException(429, "too many records are waiting") from None
     log.info("agent: a %s record of %d bytes queued", kind, len(data))
@@ -587,6 +603,21 @@ def capture_qc_config(who: str = Depends(actor)) -> dict:
             "frame_advice": {lang: {a: strings(lang)[f"qc.frame_{a}"] for a in FRAME_ADVICE} for lang in LANGS},
             # SD-205: the text for FrameQC.distance.code; {ppm} {good} {min} {fit_good_mm} {fit_min_mm} are put in by the client
             "distance": {lang: {c: strings(lang)[f"qc.dist_{c}"] for c in DISTANCE_CODES} for lang in LANGS}}
+
+
+@router.post("/agent/revoke")
+async def agent_revoke(request: Request, who: str = Depends(actor)) -> dict:
+    """SD-206 (3): the bot tells which agent ids it no longer hears; they are refused at once and their waiting records go."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    ids = body.get("ids", []) if isinstance(body, dict) else None
+    if (not isinstance(ids, list) or len(ids) > 1000
+            or not all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) for i in ids)):
+        raise HTTPException(422, "ids: a list of agent ids")
+    get_agent_queue().revoke(ids)
+    return {"revoked": len(ids)}
 
 
 @router.get("/agent/inbox")

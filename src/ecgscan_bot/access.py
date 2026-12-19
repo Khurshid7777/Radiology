@@ -100,6 +100,12 @@ class AccessStore:
         a = self._data["agents"].get(agent_id)
         return None if not a or a.get("revoked") else int(a["chat"])
 
+    def revoked_agent_ids(self, chat_id: int | None = None) -> list[str]:
+        """SD-206 (3): ids of the agents that stopped being heard (of one chat, or all) - the server is told them."""
+        with self._lock:
+            return [i for i, a in self._data["agents"].items()
+                    if a.get("revoked") and (chat_id is None or a["chat"] == int(chat_id))]
+
     def revoke_agents(self, chat_id: int) -> int:
         """Every agent of the chat stops being heard; how many there were."""
         with self._lock:

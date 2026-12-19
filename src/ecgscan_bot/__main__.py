@@ -27,6 +27,7 @@ from ecgscan_bot.logic import (
     HourlyLimit,
     PaperScale,
     ScanApi,
+    agent_revoke,
     agent_take,
     allowed,
     analyse,
@@ -73,6 +74,8 @@ from ecgscan_service.agent import issue_agent_key, new_agent_id
 TOKEN_ENV = "ECGSCAN_BOT_TOKEN"
 ALBUM_WAIT_S = 2.0          # Telegram delivers an album's files one by one; wait this long after the last
 RECALC_KEEP_S = 15 * 60     # a record's files are kept in memory this long for the speed / gain buttons
+AGENT_REVOKE_EVERY = 100   # loop cycles between repeats of the revocation list to the site
+AGENT_HOLD_MAX = 5        # SD-206 (1): agent records held per chat while it answers a question
 RECALC_MAX = 20             # ... and no more records than this (the oldest go first)
 log = logging.getLogger("ecgscan_bot")
 
@@ -507,16 +510,21 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         async def answer(self, text: str, **kw):
             return await bot.send_message(self.chat.id, text, **kw)
 
-    async def agent_pull() -> bool:
-        """SD-152: take one record the desk agents sent and answer it in its doctor's chat; False when none."""
-        got = await asyncio.to_thread(agent_take, api)
-        if got is None:
-            return False
-        aid, kind, data = got
+    held: dict[int, list[tuple[str, str, bytes]]] = {}      # SD-206 (1): agent records waiting for a chat's open question
+
+    async def agent_start(aid: str, kind: str, data: bytes) -> bool:
+        """Begin one agent record in its doctor's chat; False when the chat is busy with a question (the record is held)."""
         chat = store.agent_chat(aid)
         if chat is None or not allowed(cfg, chat, "private", store):
             log.warning("agent: a record from an agent no chat takes now, dropped")
             return True
+        if live_pending(chat) is not None:
+            queue = held.setdefault(chat, [])
+            if len(queue) < AGENT_HOLD_MAX:
+                queue.append((aid, kind, data))
+            else:
+                log.warning("agent: too many records held for a busy chat, one dropped")
+            return False
         lang = store.lang(chat) or "ru"
         log.info("agent: a %s record of %d bytes", kind, len(data))
         shim = _Chat(chat)
@@ -525,11 +533,33 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang)
         return True
 
+    async def agent_pull() -> bool:
+        """SD-152: take one record the desk agents sent and answer it in its doctor's chat; False when none.
+        SD-206 (1): a record never replaces the photo the bot is asking sex / age of: it waits for that answer."""
+        for chat in list(held):
+            if live_pending(chat) is None:
+                queue = held.pop(chat)
+                aid, kind, data = queue.pop(0)
+                if queue:
+                    held[chat] = queue
+                await agent_start(aid, kind, data)
+                return True
+        got = await asyncio.to_thread(agent_take, api)
+        if got is None:
+            return False
+        await agent_start(*got)
+        return True
+
     dp["agent_pull"] = agent_pull
+    dp["agent_held"], dp["pending"] = held, pending
 
     async def agent_loop() -> None:
+        cycle = 0
         while True:
+            cycle += 1
             try:
+                if cycle % AGENT_REVOKE_EVERY == 0:      # the site forgets revocations when it restarts alone
+                    await asyncio.to_thread(agent_revoke, api, store.revoked_agent_ids())
                 while await agent_pull():
                     pass
             except asyncio.CancelledError:
@@ -547,6 +577,9 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             return
         if (command.args or "").strip().lower() == "off":
             n = store.revoke_agents(message.chat.id)
+            for chat in [c for c, q in held.items() if c == message.chat.id and q]:
+                held.pop(chat, None)
+            await asyncio.to_thread(agent_revoke, api, store.revoked_agent_ids(message.chat.id))      # SD-206 (3)
             await message.answer(tr("agent_off", lang, n=n) if n else tr("agent_none", lang))
             return
         if not cfg.api_key:
@@ -562,6 +595,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if cfg.report_weekly and cfg.mode == "analyze":
             dp["weekly_reports"] = asyncio.create_task(weekly_reports())
         if cfg.api_key:
+            await asyncio.to_thread(agent_revoke, api, store.revoked_agent_ids())      # SD-206 (3): after a restart too
             dp["agent_loop"] = asyncio.create_task(agent_loop())
 
     async def menu_button(message: Message, lang: str) -> None:
