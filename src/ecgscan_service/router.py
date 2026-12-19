@@ -195,7 +195,8 @@ def live_hints(data: bytes, lang: str, final_width: int, parts: bool, frame_widt
         codes.append("skew")
     s = strings(lang)
     hints = [s[f"qc.frame_{qc.frame_advice}"] if c == "frame" and qc.frame_advice else s[f"qc.{c}"] for c in codes]
-    dist = distance_text(qc.distance, s, parts)
+    # a ready frame is shot at once: a soft "come a little closer" (near_limit) would only contradict it (review D410)
+    dist = distance_text(qc.distance, s, parts) if codes else None
     if dist:                              # D410 (SD-205): one distance advice in place of the "closer" / "frame" texts
         hints = [dist] + [t for c, t in zip(codes, hints, strict=True) if c not in _DISTANCE_HINTS]
     corners = None if qc.corners is None else [[round(x / (w * scale), 4), round(y / (h * scale), 4)] for x, y in qc.corners]
@@ -605,7 +606,8 @@ def capture_qc_config(who: str = Depends(actor)) -> dict:
                                           for lang in LANGS},
             # SD-133: a more exact text for the "frame" hint, by FrameQC.frame_advice
             "frame_advice": {lang: {a: strings(lang)[f"qc.frame_{a}"] for a in FRAME_ADVICE} for lang in LANGS},
-            # SD-205: the text for FrameQC.distance.code; {ppm} {good} {min} {fit_good_mm} {fit_min_mm} are put in by the client
+            # SD-205: the text for FrameQC.distance.code; {ppm} {good} {min} {fit_good_mm} {fit_min_mm}: the client puts them in
+            # (the live camera's answer has them put in by the server, D410)
             "distance": {lang: {c: strings(lang)[f"qc.dist_{c}"] for c in DISTANCE_CODES} for lang in LANGS}}
 
 

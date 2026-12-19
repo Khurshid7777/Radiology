@@ -448,3 +448,34 @@ def test_d410_the_live_answer_keeps_its_codes_and_never_says_closer_and_farther_
                 assert not (old_size - {dist}) & set(new["hints"]), new["hints"]
             else:
                 assert new["hints"] == old["hints"]
+
+
+def test_d410_the_distance_floor_is_the_frame_checks_floor():
+    """near_limit must never stand with the frame check's own "closer": both floors are the same 8 px/mm."""
+    from ecgscan.capture_qc import config
+
+    c = config()
+    assert c["distance"]["min_px_per_mm"] == c["thresholds"]["min_px_per_mm"]
+
+
+def test_d410_a_ready_frame_gets_no_distance_advice(monkeypatch):
+    from ecgscan_service import router
+
+    data = (FIX / "clean_12.jpg").read_bytes()
+    final = round(1600 * json.loads((FIX / "clean_12.json").read_text())["scale_to_capture"]) * 4
+    d = router.live_hints(data, "ru", final, False)
+    if d["ready"]:
+        assert d["hints"] == []
+    import ecgscan.capture_qc as cq
+    real = cq.check_frame
+
+    def near(*a, **k):        # a frame that passes every check at 9 px/mm on 60 % of the frame: ready, near_limit
+        q = real(*a, **k)
+        q.hints = []
+        q.distance = {"code": "near_limit", "px_per_mm": 9.0, "good": 10.0, "min": 8.0, "fit_good_mm": 300,
+                      "fit_min_mm": 375}
+        return q
+
+    monkeypatch.setattr(cq, "check_frame", near)
+    d = router.live_hints(data, "ru", 1600, False)
+    assert d["ready"] and d["hints"] == [] and d["distance"]["code"] == "near_limit"
