@@ -195,9 +195,29 @@ def live_hints(data: bytes, lang: str, final_width: int, parts: bool, frame_widt
         codes.append("skew")
     s = strings(lang)
     hints = [s[f"qc.frame_{qc.frame_advice}"] if c == "frame" and qc.frame_advice else s[f"qc.{c}"] for c in codes]
+    dist = distance_text(qc.distance, s, parts)
+    if dist:                              # D410 (SD-205): one distance advice in place of the "closer" / "frame" texts
+        hints = [dist] + [t for c, t in zip(codes, hints, strict=True) if c not in _DISTANCE_HINTS]
     corners = None if qc.corners is None else [[round(x / (w * scale), 4), round(y / (h * scale), 4)] for x, y in qc.corners]
     return {"ready": not codes, "codes": codes, "hints": hints, "px_per_mm": qc.px_per_mm, "corners": corners,
-            "scale_spread": qc.scale_spread, "tilt_deg": qc.tilt_deg}
+            "scale_spread": qc.scale_spread, "tilt_deg": qc.tilt_deg, "distance": qc.distance}
+
+
+_DISTANCE_HINTS = ("closer", "frame")          # the frame check's own size hints the distance advice replaces (D410)
+_DISTANCE_SHOWN = ("near_limit", "closer", "parts", "farther", "frame_left", "frame_right", "frame_up", "frame_down")
+_OFF_FRAME = ("parts", "farther", "frame_left", "frame_right", "frame_up", "frame_down")
+
+
+def distance_text(distance: dict | None, s: dict, parts: bool) -> str | None:
+    """D410: the text for FrameQC.distance with its numbers put in, or None where the old texts stay (all good, no
+    sheet, no grid). A strip shot in parts runs off the frame by design (SD-147): no off-frame advice then."""
+    code = (distance or {}).get("code")
+    if code not in _DISTANCE_SHOWN or (parts and code in _OFF_FRAME):
+        return None
+    ppm = distance.get("px_per_mm")
+    return s[f"qc.dist_{code}"].format(ppm="?" if ppm is None else f"{ppm:g}", good=f"{distance['good']:g}",
+                                       min=f"{distance['min']:g}", fit_good_mm=distance["fit_good_mm"],
+                                       fit_min_mm=distance["fit_min_mm"])
 
 
 @public_router.post("/live")

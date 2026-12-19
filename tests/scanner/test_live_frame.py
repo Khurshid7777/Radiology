@@ -146,7 +146,8 @@ def test_a_good_frame_is_green_for_the_photo_the_shot_will_be(client, tmp_path, 
     router.get_live_gate.cache_clear()
     small = client.post("/miniapp/live?lang=ru&final_width=1280", content=data, headers=head).json()
     assert not small["ready"] and "closer" in small["codes"]               # the same frame, a small photo: closer
-    assert small["hints"][0] == strings("ru")["qc.closer"]
+    assert small["hints"][0] == router.distance_text(small["distance"], strings("ru"), False)   # D410: with the numbers
+    assert small["hints"][0].startswith("Приблизьтесь") and "/мм" in small["hints"][0]
     assert router.get_inbox().attempt(Ticket(tid, "bot", 0), 1)            # the frames cost the button no upload
     assert not any(p.is_file() for p in tmp_path.rglob("*"))               # nothing kept
     said = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
@@ -394,3 +395,56 @@ def test_a_black_or_denied_camera_keeps_its_button_hidden_after_render():
     page = (Path(__file__).resolve().parents[2] / "src/ecgscan_service/static/miniapp_capture.html").read_text(encoding="utf-8")
     assert "!liveBroken && parts.length < MAX" in page
     assert page.count("liveBroken = true") == 2                     # access denied; no picture after the plain retry
+
+
+# --- D410 (SD-205): one distance advice on the live camera ------------------------------------------------
+
+_D = {"px_per_mm": 6.4, "good": 10.0, "min": 8.0, "fit_good_mm": 160, "fit_min_mm": 200}
+
+
+@pytest.mark.parametrize("lang", ["ru", "uz"])
+def test_d410_every_distance_code_has_one_filled_text_or_keeps_the_old_ones(lang):
+    from ecgscan.capture_qc import DISTANCE_CODES
+    from ecgscan_service.router import distance_text
+
+    s = strings(lang)
+    for code in DISTANCE_CODES:
+        for parts in (False, True):
+            t = distance_text({"code": code, **_D}, s, parts)
+            if code in ("ok", "unknown", "no_sheet") or (parts and code in ("parts", "farther") or
+                                                          (parts and code.startswith("frame_"))):
+                assert t is None, (code, parts)
+            else:
+                assert t and "{" not in t and "}" not in t, (code, t)
+    assert "6.4" in distance_text({"code": "closer", **_D}, s, False)
+    assert "200" in distance_text({"code": "parts", **_D}, s, False)
+    assert distance_text(None, s, False) is None
+    ru, uz = strings("ru"), strings("uz")
+    for code in DISTANCE_CODES:      # the same numbers are put in, in both languages
+        assert set(re.findall(r"\{\w+\}", ru[f"qc.dist_{code}"])) == set(re.findall(r"\{\w+\}", uz[f"qc.dist_{code}"]))
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in FIX.glob("*.jpg")))
+def test_d410_the_live_answer_keeps_its_codes_and_never_says_closer_and_farther_together(name, monkeypatch):
+    from ecgscan_service import router
+
+    data = (FIX / name).read_bytes()
+    s = strings("ru")
+    old_size = {s["qc.closer"], s["qc.frame"], *(s[f"qc.frame_{a}"] for a in ("farther", "up", "down", "left", "right"))}
+    for width in (1600, 4000):
+        for parts in (False, True):
+            new = router.live_hints(data, "ru", width, parts)
+            with monkeypatch.context() as m:
+                m.setattr(router, "distance_text", lambda *a: None)
+                old = router.live_hints(data, "ru", width, parts)
+            assert (new["codes"], new["ready"]) == (old["codes"], old["ready"])
+            closer = any(t.startswith(("Приблизьтесь", "Лист виден целиком")) for t in new["hints"])
+            farther = any(t.startswith("Отодвинь") for t in new["hints"])
+            assert not (closer and farther), new["hints"]
+            dist = router.distance_text(new["distance"], s, parts)
+            if dist:      # the size texts give way to the one distance text; the other hints stay, in their order
+                rest = [t for c, t in zip(old["codes"], old["hints"], strict=True) if c not in ("closer", "frame")]
+                assert new["hints"] == [dist, *rest]
+                assert not (old_size - {dist}) & set(new["hints"]), new["hints"]
+            else:
+                assert new["hints"] == old["hints"]
