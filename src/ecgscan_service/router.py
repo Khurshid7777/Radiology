@@ -12,6 +12,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -374,13 +375,15 @@ async def agent_upload(request: Request) -> dict:
         raise HTTPException(401, "invalid or expired agent key")          # SD-206 (3): at once, not at its expiry
     if not queue.reserve(key, size_said):                                 # SD-206 (2): a place held while the body is read
         raise HTTPException(429, "too many records are waiting")
+    used = [False]          # put() takes the reserved place itself; release only when it was not called (D411)
     try:
-        return await _agent_take_body(request, key, a, cap, size_said, queue, asyncio)
+        return await _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used)
     finally:
-        queue.release(key, size_said)
+        if not used[0]:
+            queue.release(key, size_said)
 
 
-async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio):
+async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used):
     from ecgscan_service.agent import kind_of
 
     chunks, size, kind = [], 0, None
@@ -402,6 +405,7 @@ async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio):
         kind = kind_of(data[:132], list(a["kinds"]))
         if not data or kind is None:
             raise HTTPException(415, "not a kind of record the service takes")
+    used[0] = True
     try:
         queue.put(key, kind, data, reserved=size_said)
     except Exception:
@@ -604,8 +608,13 @@ def capture_qc_config(who: str = Depends(actor)) -> dict:
 @router.post("/agent/revoke")
 async def agent_revoke(request: Request, who: str = Depends(actor)) -> dict:
     """SD-206 (3): the bot tells which agent ids it no longer hears; they are refused at once and their waiting records go."""
-    ids = (await request.json()).get("ids", [])
-    if not isinstance(ids, list) or len(ids) > 1000 or not all(isinstance(i, str) and len(i) == 16 for i in ids):
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    ids = body.get("ids", []) if isinstance(body, dict) else None
+    if (not isinstance(ids, list) or len(ids) > 1000
+            or not all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) for i in ids)):
         raise HTTPException(422, "ids: a list of agent ids")
     get_agent_queue().revoke(ids)
     return {"revoked": len(ids)}
