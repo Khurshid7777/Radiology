@@ -47,3 +47,34 @@ def test_d411_revoke_needs_a_site_key_and_then_refuses_the_agent_at_once(monkeyp
     assert upload().status_code == 401                                                    # at once, not at expiry
     assert client.get("/scans/agent/inbox", headers={"X-API-Key": "site-bot-key-d411"}).status_code == 204  # dropped
     router.get_agent_queue.cache_clear()
+
+
+def test_d411_a_finished_upload_never_frees_another_uploads_place(monkeypatch):
+    """D411 review: two uploads of one agent with the same size — the one that ends must not take away the place of
+    the one whose body is still being read (the memory limit of SD-206 (2))."""
+    from ecgscan_service import router
+    from ecgscan_service.agent import AgentKey, issue_agent_key, new_agent_id
+
+    monkeypatch.setenv(router.KEYS_ENV, "bot:site-bot-key-d411")
+    router.get_agent_queue.cache_clear()
+    aid = new_agent_id()
+    akey, expiry = issue_agent_key("site-bot-key-d411", aid, days=30)
+    q = router.get_agent_queue()
+    other = AgentKey(aid, "bot", expiry)
+    for body in (b"%PDF-1.4 x", b"<html>x</h"):          # accepted, then refused (415) - both of 10 bytes
+        assert q.reserve(other, 10)                         # the other upload, still reading its body
+        client.post("/miniapp/agent/upload", content=body, headers={"X-Agent-Key": akey, "Content-Length": "10"})
+        assert q._reserved == [(aid, 10)]                   # its place is still held
+        q.release(other, 10)
+        assert q._reserved == []
+    router.get_agent_queue.cache_clear()
+
+
+def test_d411_a_bad_revoke_body_is_422_not_500(monkeypatch):
+    from ecgscan_service import router
+
+    monkeypatch.setenv(router.KEYS_ENV, "bot:site-bot-key-d411")
+    h = {"X-API-Key": "site-bot-key-d411"}
+    for body in (b"[1, 2]", b"not json", b'{"ids": ["zzzzzzzzzzzzzzzz"]}', b'{"ids": "x"}'):
+        r = client.post("/scans/agent/revoke", content=body, headers={**h, "Content-Type": "application/json"})
+        assert r.status_code == 422, (body, r.status_code)
