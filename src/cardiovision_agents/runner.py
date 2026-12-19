@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 
 from .logic import (
     FALLBACK_MODEL,
@@ -18,6 +19,7 @@ from .logic import (
     Role,
     denied_tools,
     helper_agents,
+    redact,
 )
 
 AGENT_USER = os.environ.get("AGENTS_RUN_AS", "agent")
@@ -99,6 +101,19 @@ async def _once(role: Role, prompt: str, session: str | None, cwd: str, model: s
     return proc.returncode, res, tail
 
 
+# D409: an error tail goes to the owner as it is, so key-shaped strings are masked first (on top of the bot's redact).
+_TAIL_MASKS = (re.compile(r"(?i)\bbearer\s+\S+"), re.compile(r"[A-Za-z0-9_\-+/=]{32,}"))
+
+
+def error_tail(tail: str, limit: int = 300) -> str:
+    """The last ``limit`` characters of an error, one line, with anything shaped like a key replaced by ***."""
+    text = redact(" ".join((tail or "").split()))
+    for p in _TAIL_MASKS:
+        text = p.sub("***", text)
+    text = text.replace("[скрыто]", "***")
+    return text[-limit:] or "(пусто)"
+
+
 def _meta(res: dict, model: str, **extra) -> dict:
     u = res.get("usage") or {}
     return {"model": model, "cost_usd": res.get("total_cost_usd"), "ms": res.get("duration_ms"),
@@ -139,7 +154,9 @@ async def run(role: Role, prompt: str, session: str | None = None, cwd: str | No
             return "Лимит подписки исчерпан.", session, _meta(res, model, ok=False, limit=True, **extra)
         if "login" in tail.lower() or "auth" in tail.lower():
             return ("Claude Code на сервере не вошёл в подписку. Владельцу: один раз выполнить на сервере "
-                    "`docker compose -f deploy/docker-compose.yml exec -u agent agents claude` и войти (/login)."), \
+                    "`cd /opt/cardiolens && sudo docker compose -f deploy/docker-compose.yml --profile agents exec -u agent agents claude` "
+                    "и войти (/login).\n"
+                    f"Ошибка (последние строки): {error_tail(tail)}"), \
                 session, _meta(res, model, ok=False, **extra)
-        return f"Агент завершился с ошибкой (код {code}): {tail}", session, _meta(res, model, ok=False, **extra)
+        return f"Агент завершился с ошибкой (код {code}): {error_tail(tail, 600)}", session, _meta(res, model, ok=False, **extra)
     return res["result"], res.get("session_id") or session, _meta(res, model, ok=True, **extra)

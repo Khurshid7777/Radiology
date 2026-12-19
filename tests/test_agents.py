@@ -1751,3 +1751,23 @@ def test_start_right_after_stop_does_not_strand_the_task_and_a_missed_part_is_na
         await ag.hand_out(50, [("sec", "проверить"), ("news", "найти")], "задача", {})
     asyncio.run(go2())
     assert any("Не поставлены (агенты остановлены): Новости" in x for k, x in sent if k == "coord")
+
+
+def test_d409_the_login_message_shows_the_real_error_with_keys_masked(monkeypatch):
+    err = ("Error: Invalid API key · Please run /login. auth header Bearer abc.def.ghi "
+           "key sk-ant-api03-" + "x" * 40 + " blob " + "Q" * 40 + " bot 123456789:" + "A" * 35)
+    _fake_once(monkeypatch, lambda m, s: (1, {}, err))
+    text, _, meta = asyncio.run(runner.run(ROLES["dev"], "p", None, "/tmp"))
+    assert "не вошёл в подписку" in text and "/login" in text
+    assert "Invalid API key" in text and "Ошибка (последние строки):" in text
+    for secret in ("abc.def.ghi", "sk-ant-api03", "Q" * 40, "A" * 35):
+        assert secret not in text
+    assert meta["ok"] is False
+    assert len(text.split("Ошибка (последние строки): ", 1)[1]) <= 300
+
+
+def test_d409_a_generic_error_is_masked_too(monkeypatch):
+    _fake_once(monkeypatch, lambda m, s: (2, {}, "boom ghp_" + "z" * 36 + " end"))
+    text, _, _ = asyncio.run(runner.run(ROLES["dev"], "p", None, "/tmp"))
+    assert text.startswith("Агент завершился с ошибкой (код 2):") and "boom" in text and "end" in text
+    assert "ghp_" not in text
