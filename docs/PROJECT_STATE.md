@@ -57,7 +57,7 @@ vf_bench, mitdb, incartdb, ludb, qtdb, svdb. Инструменты — `tools/a
    `AGENTS_OWNER_ID` (id от @userinfobot), `AGENTS_GH_TOKEN` (fine-grained, только Radiology: Contents + Actions
    read/write) и пишет «секреты заданы».
 2. Спросить «да» на выкладку (в ней же D278 и D279); после — проверить шаг «Agents» и «сайт отвечает».
-3. Владелец один раз: `cd /opt/cardiolens && docker compose -f deploy/docker-compose.yml exec -u agent agents claude`
+3. Владелец один раз: `cd /opt/cardiolens && sudo docker compose -f deploy/docker-compose.yml --profile agents exec -u agent agents claude`
    → `/login` (подписка).
 4. Супергруппа с включёнными темами, бот агентов — администратор (управление темами), в группе `/setup`.
 5. Проверить вместе с владельцем: сообщение в каждой теме, чужое сообщение без ответа, «стоп агенты».

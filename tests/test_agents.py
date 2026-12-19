@@ -1771,3 +1771,10 @@ def test_d409_a_generic_error_is_masked_too(monkeypatch):
     text, _, _ = asyncio.run(runner.run(ROLES["dev"], "p", None, "/tmp"))
     assert text.startswith("Агент завершился с ошибкой (код 2):") and "boom" in text and "end" in text
     assert "ghp_" not in text
+
+
+def test_d409_short_keys_in_headers_are_masked():
+    t = runner.error_tail("x-api-key: abcd1234 token=zz99 Authorization: Basic dXNlcjpw password = hunter2 ok")
+    for secret in ("abcd1234", "zz99", "dXNlcjpw", "hunter2"):
+        assert secret not in t
+    assert "x-api-key: ***" in t and t.endswith("ok")

@@ -102,14 +102,17 @@ async def _once(role: Role, prompt: str, session: str | None, cwd: str, model: s
 
 
 # D409: an error tail goes to the owner as it is, so key-shaped strings are masked first (on top of the bot's redact).
-_TAIL_MASKS = (re.compile(r"(?i)\bbearer\s+\S+"), re.compile(r"[A-Za-z0-9_\-+/=]{32,}"))
+_TAIL_MASKS = (re.compile(r"(?i)\b(bearer|basic)\s+\S+"),
+               re.compile(r"(?i)\b([\w-]*(?:key|token|secret|password|authorization))(\s*[:=]\s*)\S+"),
+               re.compile(r"[A-Za-z0-9_\-+/=]{32,}"))
 
 
 def error_tail(tail: str, limit: int = 300) -> str:
     """The last ``limit`` characters of an error, one line, with anything shaped like a key replaced by ***."""
     text = redact(" ".join((tail or "").split()))
-    for p in _TAIL_MASKS:
-        text = p.sub("***", text)
+    text = _TAIL_MASKS[0].sub("***", text)
+    text = _TAIL_MASKS[1].sub(lambda m: m.group(1) + m.group(2) + "***", text)
+    text = _TAIL_MASKS[2].sub("***", text)
     text = text.replace("[скрыто]", "***")
     return text[-limit:] or "(пусто)"
 
