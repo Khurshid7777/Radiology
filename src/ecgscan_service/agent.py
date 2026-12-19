@@ -20,12 +20,26 @@ from dataclasses import dataclass
 AGENT_HEADER = "X-Agent-Key"
 _KEY = re.compile(r"^([0-9a-f]{16})\.([0-9]{1,12})\.([0-9a-f]{64})$")
 _DOMAIN = "agent1"
+_ROOT = re.compile(rb"<([A-Za-z_][\w.:-]*)")
+_NOT_XML_ROOTS = {b"html", b"head", b"body", b"script", b"svg", b"iframe", b"meta", b"link", b"style"}   # SD-206 (4)
+
+
+def _is_xml(b: bytes) -> bool:
+    """SD-206 (4): an XML declaration, or a root element that is not an HTML / script / SVG one (the first "<" alone
+    passed any HTML page)."""
+    h = b.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if h[:5].lower() == b"<?xml":
+        return True
+    m = _ROOT.match(h)
+    return m is not None and m.group(1).lower() not in _NOT_XML_ROOTS
+
+
 KINDS = {                                   # what a file is, by its first bytes (never by its name)
     "jpeg": lambda b: b[:3] == b"\xff\xd8\xff",
     "png": lambda b: b[:8] == b"\x89PNG\r\n\x1a\n",
     "tiff": lambda b: b[:4] in (b"II*\x00", b"MM\x00*"),
     "pdf": lambda b: b[:5] == b"%PDF-",
-    "xml": lambda b: b.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<",
+    "xml": lambda b: _is_xml(b),
     "dicom": lambda b: b[128:132] == b"DICM",
 }
 
@@ -95,6 +109,8 @@ class AgentQueue:
         self.max_items, self.max_bytes, self.per_agent, self.keep_s = max_items, max_bytes, per_agent, keep_s
         self._lock = threading.Lock()
         self._q: deque[_Record] = deque()
+        self._reserved: list[tuple[str, int]] = []     # SD-206 (2): (agent id, bytes) of uploads whose body is being read
+        self._revoked: set[str] = set()                # SD-206 (3): agent ids the bot stopped hearing
 
     def _purge(self, now: float) -> None:
         while self._q and self._q[0].until <= now:
@@ -109,12 +125,45 @@ class AgentQueue:
             return (len(self._q) < self.max_items and sum(1 for r in self._q if r.agent == agent.id) < self.per_agent
                     and sum(len(r.data) for r in self._q) + size <= self.max_bytes)
 
-    def put(self, agent: AgentKey, kind: str, data: bytes, now: float | None = None) -> None:
+    def _fits(self, agent_id: str, size: int) -> bool:
+        """Room for one more record of ``size`` bytes counting the queue AND the places reserved (call under the lock)."""
+        return (len(self._q) + len(self._reserved) < self.max_items
+                and sum(1 for r in self._q if r.agent == agent_id) + sum(1 for a, _ in self._reserved if a == agent_id)
+                < self.per_agent
+                and sum(len(r.data) for r in self._q) + sum(n for _, n in self._reserved) + size <= self.max_bytes)
+
+    def reserve(self, agent: AgentKey, size: int, now: float | None = None) -> bool:
+        """SD-206 (2): take a place for a record before its body is read; False when none (or the agent is revoked).
+        Every True is answered by ``put(..., reserved=size)`` or ``release``."""
+        with self._lock:
+            self._purge(time.time() if now is None else now)
+            if agent.id in self._revoked or not self._fits(agent.id, size):
+                return False
+            self._reserved.append((agent.id, size))
+            return True
+
+    def release(self, agent: AgentKey, size: int) -> None:
+        with self._lock:
+            if (agent.id, size) in self._reserved:
+                self._reserved.remove((agent.id, size))
+
+    def revoke(self, ids: list[str]) -> None:
+        """SD-206 (3): these agents are refused at once and what they have waiting is dropped."""
+        with self._lock:
+            self._revoked |= set(ids)
+            self._q = deque(r for r in self._q if r.agent not in self._revoked)
+
+    def is_revoked(self, agent_id: str) -> bool:
+        with self._lock:
+            return agent_id in self._revoked
+
+    def put(self, agent: AgentKey, kind: str, data: bytes, now: float | None = None, reserved: int | None = None) -> None:
         now = time.time() if now is None else now
         with self._lock:
             self._purge(now)
-            if (len(self._q) >= self.max_items or sum(1 for r in self._q if r.agent == agent.id) >= self.per_agent
-                    or sum(len(r.data) for r in self._q) + len(data) > self.max_bytes):
+            if reserved is not None and (agent.id, reserved) in self._reserved:
+                self._reserved.remove((agent.id, reserved))       # the place taken is the one being used
+            if agent.id in self._revoked or not self._fits(agent.id, len(data)):
                 raise QueueFull
             self._q.append(_Record(agent.id, agent.owner, kind, data, now + self.keep_s))
 
