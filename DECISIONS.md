@@ -11231,3 +11231,4 @@ D353 (SD-152 не берём), а не поломка. Мой просчёт: я
 **D408, D409 — выложено** (владелец, 19.12: «Выкладывай D408 D409»): main → 8102edc, выкладка 50476662420, все шаги успешны,
 `deploying 8102edc`. Проверка: `/`, `/health`, `/miniapp/probe`, `/miniapp/capture` — 200; POST `/miniapp/upload|send|live`
 и `/miniapp/agent/upload` без ключа — 401; `/api/quality/summary`, `/scans/config/capture-qc`, `/scans/agent/inbox` — 401.
+Вход Claude Code в контейнере агентов восстановлен (владелец, 19.12: «агент ответил, всё работает»).
