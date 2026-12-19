@@ -192,14 +192,16 @@ class Ecgscan:
     """This module's own pipeline (``ecgscan.pipeline.scan``); ``segmentation`` overrides that
     section of ``pipeline.yaml`` (``ecgscan-classic``: the threshold segmenter the learned one replaced, M6)."""
 
-    def __init__(self, name: str = "ecgscan", segmentation: dict | None = None, hints: dict | None = None):
+    def __init__(self, name: str = "ecgscan", segmentation: dict | None = None, hints: dict | None = None,
+                 overrides: dict | None = None):
         self.name = name
+        self.overrides = overrides    # top-level pipeline sections replaced key by key (``{"reread": {"enabled": True}}``)
         self.segmentation = segmentation
         self.hints = hints            # ScanHints fields: what a user would answer to the speed / gain question
         self._config = None
 
     def _cfg(self) -> dict | None:
-        if self.segmentation is None:
+        if self.segmentation is None and not self.overrides:
             return None
         if self._config is None:
             import copy
@@ -207,7 +209,9 @@ class Ecgscan:
             from ecgscan.pipeline import pipeline_config
 
             self._config = copy.deepcopy(pipeline_config())
-            self._config["segmentation"].update(self.segmentation)
+            self._config["segmentation"].update(self.segmentation or {})
+            for sec, kv in (self.overrides or {}).items():
+                self._config[sec].update(kv)
         return self._config
 
     def available(self) -> tuple[bool, str]:
@@ -216,7 +220,7 @@ class Ecgscan:
         except ImportError as exc:
             return False, f"import failed: {exc}"
         cfg = self._cfg()
-        if cfg is not None:
+        if cfg is not None and self.segmentation is not None:
             from ecgscan.segmentation import make_segmenter
 
             try:
@@ -244,7 +248,11 @@ class Ecgscan:
 
 
 def default_digitizers(cfg: dict) -> list:
-    out: list = [Ecgscan(), Ecgscan("ecgscan-classic", {"kind": "classic"}), CardiolensV0(), CardiolensV0(oracle=True)]
+    out: list = [Ecgscan(), Ecgscan("ecgscan-classic", {"kind": "classic"}),
+                 Ecgscan("ecgscan-reread", overrides={"reread": {"enabled": True}}),      # SD-203 B
+                 Ecgscan("ecgscan-dewarp", overrides={"geometry": {"dewarp": {"enabled": True, "min_drift_mm": 0.5,
+                                                                              "max_drift_mm": 4.0, "min_valid": 0.5}}}),   # SD-204
+                 CardiolensV0(), CardiolensV0(oracle=True)]
     for name, ext in (cfg.get("external") or {}).items():
         out.append(ExternalCommand(name, ext))
     return out

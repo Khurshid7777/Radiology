@@ -1,0 +1,152 @@
+{
+ "model": "grid_unet.onnx",
+ "sha256": "f404b11a24793758097bc741d983b46f954ab1916b4060f2b250279c24290331",
+ "params": 122465,
+ "channels": "8,16,32,64",
+ "input": "N\u00d73\u00d7H\u00d7W BGR/255-0.5, H,W % 8 == 0",
+ "output": "grid-line logits N\u00d71\u00d7H\u00d7W",
+ "train_crops": 5760,
+ "val_crops": 576,
+ "iters": 4000,
+ "batch": 16,
+ "lr": 0.002,
+ "best_val": {
+  "iter": 4000,
+  "loss": 0.2166,
+  "precision": 0.9192,
+  "recall": 0.9092,
+  "f1": 0.9142,
+  "min": 47.0
+ },
+ "history": [
+  {
+   "iter": 250,
+   "loss": 0.7253,
+   "precision": 0.8158,
+   "recall": 0.867,
+   "f1": 0.8406,
+   "min": 2.9
+  },
+  {
+   "iter": 500,
+   "loss": 0.3911,
+   "precision": 0.9246,
+   "recall": 0.7792,
+   "f1": 0.8457,
+   "min": 5.7
+  },
+  {
+   "iter": 750,
+   "loss": 0.2325,
+   "precision": 0.8662,
+   "recall": 0.8985,
+   "f1": 0.8821,
+   "min": 8.7
+  },
+  {
+   "iter": 1000,
+   "loss": 0.3205,
+   "precision": 0.8643,
+   "recall": 0.9136,
+   "f1": 0.8882,
+   "min": 11.8
+  },
+  {
+   "iter": 1250,
+   "loss": 0.3527,
+   "precision": 0.8769,
+   "recall": 0.9164,
+   "f1": 0.8962,
+   "min": 14.9
+  },
+  {
+   "iter": 1500,
+   "loss": 0.2703,
+   "precision": 0.9481,
+   "recall": 0.8293,
+   "f1": 0.8847,
+   "min": 17.8
+  },
+  {
+   "iter": 1750,
+   "loss": 0.3119,
+   "precision": 0.8905,
+   "recall": 0.9152,
+   "f1": 0.9027,
+   "min": 20.6
+  },
+  {
+   "iter": 2000,
+   "loss": 0.2462,
+   "precision": 0.9138,
+   "recall": 0.8979,
+   "f1": 0.9058,
+   "min": 23.5
+  },
+  {
+   "iter": 2250,
+   "loss": 0.27,
+   "precision": 0.9201,
+   "recall": 0.8966,
+   "f1": 0.9082,
+   "min": 26.4
+  },
+  {
+   "iter": 2500,
+   "loss": 0.2576,
+   "precision": 0.8728,
+   "recall": 0.9256,
+   "f1": 0.8984,
+   "min": 29.2
+  },
+  {
+   "iter": 2750,
+   "loss": 0.2803,
+   "precision": 0.8872,
+   "recall": 0.9271,
+   "f1": 0.9067,
+   "min": 32.0
+  },
+  {
+   "iter": 3000,
+   "loss": 0.2081,
+   "precision": 0.9088,
+   "recall": 0.9142,
+   "f1": 0.9115,
+   "min": 34.9
+  },
+  {
+   "iter": 3250,
+   "loss": 0.214,
+   "precision": 0.9193,
+   "recall": 0.9056,
+   "f1": 0.9124,
+   "min": 37.8
+  },
+  {
+   "iter": 3500,
+   "loss": 0.2601,
+   "precision": 0.9158,
+   "recall": 0.9101,
+   "f1": 0.9129,
+   "min": 40.9
+  },
+  {
+   "iter": 3750,
+   "loss": 0.2392,
+   "precision": 0.9221,
+   "recall": 0.9062,
+   "f1": 0.9141,
+   "min": 44.0
+  },
+  {
+   "iter": 4000,
+   "loss": 0.2166,
+   "precision": 0.9192,
+   "recall": 0.9092,
+   "f1": 0.9142,
+   "min": 47.0
+  }
+ ],
+ "data": "synthetic only (ecgscan.segmentation.dataset, SEED_BASE_GRID range)"
+}

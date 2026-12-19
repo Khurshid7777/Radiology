@@ -1,0 +1,28 @@
+# TEMPLATE for the core zone (SD-202): scanner service watch, every 10 minutes.
+# Scheduled workflows run only on the default branch, so core installs it as .github/workflows/scanner_health_watch.yml.
+# Secrets used: TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_ALLOWED (existing); variable SCANNER_HEALTH_URL (the /health address).
+name: scanner-health-watch
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .health_watch_state.json
+          key: health-watch-${{ github.run_id }}
+          restore-keys: health-watch-
+      - name: Check /health
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_ALLOWED: ${{ secrets.TELEGRAM_BOT_ALLOWED }}
+          SCANNER_HEALTH_URL: ${{ vars.SCANNER_HEALTH_URL }}
+        run: python3 tools/scanner/health_watch.py "$SCANNER_HEALTH_URL" --state .health_watch_state.json || true

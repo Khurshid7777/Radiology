@@ -32,7 +32,8 @@ WARNING_CODES = (
     "LAYOUT_UNCERTAIN", "LABEL_ORDER_CONFLICT", "LIMB_LEADS_INCONSISTENT", "TRACE_GAPS",
     "LEAD_INCOMPLETE", "BEATS_INCONSISTENT", "QRS_UNSTABLE", "PR_UNSTABLE", "RHYTHM_INCONSISTENT", "LOW_LIGHT", "LEAD_OVERLAP", "LOW_RESOLUTION_MARGINAL", "FADED_PAPER", "STITCHED",
     "LOW_RESOLUTION_COARSE", "PAGES_STITCHED", "SEAM_UNCERTAIN", "GRID_IN_TRACE",
-    "SEGMENTER_FALLBACK", "RHYTHM_STRIP_ABSENT", "LEAD_INCOHERENT", "NARROW_FILTER", "MIXED_GAIN", "SPEED_HR_MISMATCH",
+    "SEGMENTER_FALLBACK", "RHYTHM_STRIP_ABSENT", "LEAD_INCOHERENT", "NARROW_FILTER", "MIXED_GAIN", "SPEED_HR_MISMATCH", "GRID_FROM_NET", "ST_UNRELIABLE",
+    "ECG_WANDER", "ECG_NOISE", "ECG_MAINS", "ECG_STEP", "REREAD_VARIANT",
 )
 DIGITIZED_FLAG = "digitized_from_image"
 STANDARD_LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
@@ -98,6 +99,14 @@ class Source(_Strict):
     parts_sha256: list[str] | None = None
     capture: Capture | None = None
     pipeline_version: str = PIPELINE_VERSION
+
+
+class BuildInfo(_Strict):
+    """SD-202: which scanner made a result: version, build (commit), the hash of the configuration it ran with, the models by hash."""
+    version: str
+    build: str = "dev"
+    config_sha: str = Field(pattern=r"^[0-9a-f]{12}$")
+    models: dict[str, str] = Field(default_factory=dict)
 
 
 class Candidate(_Strict):
@@ -264,6 +273,7 @@ class ScanResult(_Strict):
     confirmation: Confirmation | None = None
     pages: list[Page] | None = None          # a multi-page study (S2): the sheets, stitched in this order
     header_ocr: HeaderOcr | None = None      # the printed header's other fields (S3)
+    build: BuildInfo | None = None           # SD-202: the scanner's version, build, configuration hash and models
     subject_ref: str | None = Field(default=None, pattern=SUBJECT_REF_PATTERN)   # P2: the patient's pseudonym
 
     @model_validator(mode="after")

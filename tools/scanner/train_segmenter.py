@@ -78,8 +78,8 @@ def augment(x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> tuple[np.
     return x, y
 
 
-def loss_fn(logits: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    bce = F.binary_cross_entropy_with_logits(logits, y, pos_weight=torch.tensor(4.0))
+def loss_fn(logits: torch.Tensor, y: torch.Tensor, pos_weight: float = 4.0) -> torch.Tensor:
+    bce = F.binary_cross_entropy_with_logits(logits, y, pos_weight=torch.tensor(pos_weight))
     p = torch.sigmoid(logits)
     dice = 1 - (2 * (p * y).sum() + 1) / (p.sum() + y.sum() + 1)
     return bce + dice
@@ -118,6 +118,8 @@ def main() -> None:
     ap.add_argument("--eval-every", type=int, default=250)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--target", choices=("trace", "grid"), default="trace", help="SD-194: grid = grid-line logits, exported as grid_unet.onnx")
+    ap.add_argument("--pos-weight", type=float, default=4.0, help="strokes are ~2 %% of a page (4); grid lines are ~35 %% (1)")
     ap.add_argument("--channels", default="16,32,64,128", help="U-Net widths per level (narrower = faster inference)")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
@@ -137,7 +139,7 @@ def main() -> None:
     for it in range(1, a.iters + 1):
         idx = rng.integers(0, len(xt), a.batch)
         xb, yb = augment(xt[idx], yt[idx], rng)
-        loss = loss_fn(model(to_tensor(xb)), torch.from_numpy(yb.astype(np.float32)).unsqueeze(1))
+        loss = loss_fn(model(to_tensor(xb)), torch.from_numpy(yb.astype(np.float32)).unsqueeze(1), a.pos_weight)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -150,13 +152,14 @@ def main() -> None:
                 best = m["f1"]
                 torch.save(model.state_dict(), out / "best.pt")
     model.load_state_dict(torch.load(out / "best.pt"))
-    sha = export(model, out / "trace_unet.onnx")
-    card = {"model": "trace_unet.onnx", "sha256": sha, "params": n_params, "channels": a.channels, "input": "N×3×H×W BGR/255-0.5, H,W % 8 == 0",
-            "output": "stroke logits N×1×H×W", "train_crops": int(len(xt)), "val_crops": int(len(xv)),
+    name = "grid_unet.onnx" if a.target == "grid" else "trace_unet.onnx"
+    sha = export(model, out / name)
+    card = {"model": name, "sha256": sha, "params": n_params, "channels": a.channels, "input": "N×3×H×W BGR/255-0.5, H,W % 8 == 0",
+            "output": ("grid-line" if a.target == "grid" else "stroke") + " logits N×1×H×W", "train_crops": int(len(xt)), "val_crops": int(len(xv)),
             "iters": a.iters, "batch": a.batch, "lr": a.lr, "best_val": max(history, key=lambda h: h["f1"]),
-            "history": history, "data": "synthetic only (ecgscan.segmentation.dataset, SEED_BASE range)"}
+            "history": history, "data": "synthetic only (ecgscan.segmentation.dataset, " + ("SEED_BASE_GRID" if a.target == "grid" else "SEED_BASE") + " range)"}
     (out / "model_card.json").write_text(json.dumps(card, indent=1), encoding="utf-8")
-    print("exported", out / "trace_unet.onnx", sha, flush=True)
+    print("exported", out / name, sha, flush=True)
 
 
 if __name__ == "__main__":

@@ -25,10 +25,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 from ecgscan import PIPELINE_VERSION
 from ecgscan.board import compose_zone, detect_board, load_boards, warp_zone
+from ecgscan.buildinfo import build_info
 from ecgscan.calibration.header_fields import parse_fields
 from ecgscan.calibration.header_ocr import group_lines, mixed_gain, read_bands
 from ecgscan.calibration.pulse import (
@@ -42,7 +44,7 @@ from ecgscan.calibration.pulse import (
 from ecgscan.calibration.resolve import resolve
 from ecgscan.config import load_yaml, repo_root
 from ecgscan.contract import Calibration, Layout, QualitySummary, ScanResult, Source
-from ecgscan.contract.models import RHYTHM_MISMATCH, DeviceMeasurements, HeaderOcr
+from ecgscan.contract.models import RHYTHM_MISMATCH, BuildInfo, DeviceMeasurements, HeaderOcr
 from ecgscan.geometry.grid import (
     GridEstimate,
     estimate_coarse_grid,
@@ -50,6 +52,7 @@ from ecgscan.geometry.grid import (
     estimate_grid_tiled,
     scale_matches_lines,
 )
+from ecgscan.geometry.grid_net import estimate_grid_from_net, net_accepts
 from ecgscan.geometry.rectify import Rectified, rectify, tile_residual
 from ecgscan.io import ImageRefused, _mime, flat_field, load_image, paper_level
 from ecgscan.layout import get_layout
@@ -67,8 +70,10 @@ from ecgscan.validate import (
     rhythm_check,
     rhythm_inconsistent,
 )
+from ecgscan.validate.artifacts import assess as assess_artifacts
 from ecgscan.validate.coherence import coherence_by_lead
 from ecgscan.validate.speed_hr import speed_hr_ratio, speed_suspect
+from ecgscan.validate.st_reliability import assess as assess_st
 from ecgscan.vectorize import read_panels
 
 
@@ -464,6 +469,38 @@ def pulses_at_row_edges(ink: np.ndarray, pulses: list, edge_frac: float) -> list
 def scan(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None, fs_out: float = 500.0,
          debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
          config: dict | None = None) -> ScanResult:
+    """Digitise one photo/scan: the reading with its segmenter fallback (``_scan_fb``), then, for a weak
+    reading only and only when ``reread.enabled``, the re-reading on small variations (SD-203 B)."""
+    cfg = config or pipeline_config()
+    res = _scan_fb(image, hints=hints, fs_out=fs_out, debug=debug, artifacts_dir=artifacts_dir, config=cfg)
+    rr = cfg.get("reread") or {}
+    if (not rr.get("enabled") or isinstance(image, (list, tuple)) or res.status == "rejected"
+            or not set(rr.get("on_warnings", [])) & set(res.warnings)):
+        return res
+    from ecgscan import reread
+
+    try:
+        first = load_image(image, max_megapixels=float(cfg["quality"].get("max_megapixels", 60)),
+                           min_side_px=int(cfg["quality"].get("min_side_px", 200)))
+        readings = [res]
+        for v in rr.get("variants", []):
+            png = cv2.imencode(".png", reread.vary(first.bgr, float(v["scale"]), float(v.get("gamma", 1.0))))[1].tobytes()
+            one = _scan_fb(png, hints=hints, fs_out=fs_out, artifacts_dir=None, config={**cfg, "reread": {}})
+            if one.status != "rejected":
+                readings.append(one)
+        pick = reread.choose(readings, min_agreement=float(rr.get("min_agreement", 0.8)),
+                             margin=float(rr.get("margin", 0.02)))
+    except Exception:
+        return res                              # the first reading stands; a re-reading never makes a result fail
+    if pick == 0:
+        return res
+    return readings[pick].model_copy(update={"source": res.source, "status": "needs_confirmation",
+                                              "warnings": sorted({*readings[pick].warnings, "REREAD_VARIANT"})})
+
+
+def _scan_fb(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
+             fs_out: float = 500.0, debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
+             config: dict | None = None) -> ScanResult:
     """Digitise one photo/scan (``_scan_once``). R5, SD-105: a page the main segmenter leaves
     unread for its layout (on a phone photo it takes the grid for trace) is read once more with
     the photo segmenter (``segmentation.fallback``); that reading is never "ok" by itself and
@@ -484,9 +521,40 @@ def scan(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHin
                                     "warnings": sorted({*again.warnings, "SEGMENTER_FALLBACK"})})
 
 
+class _ScanTimeout(Exception):
+    """SD-202: the cooperative deadline ``limits.max_scan_s`` passed at a stage boundary."""
+
+
 def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
                fs_out: float = 500.0, debug: ScanDebug | None = None, artifacts_dir: str | Path | None = None,
                config: dict | None = None) -> ScanResult:
+    """``_scan_once_inner`` under the cooperative deadline (SD-202): a scan that runs past
+    ``limits.max_scan_s`` at a stage boundary is refused PROCESSING_ERROR, it never hangs."""
+    t0 = time.perf_counter()
+    try:
+        return _scan_once_inner(image, hints=hints, fs_out=fs_out, debug=debug, artifacts_dir=artifacts_dir,
+                                config=config)
+    except _ScanTimeout:
+        first = image[0] if isinstance(image, (list, tuple)) and image else image
+        try:
+            data = first if isinstance(first, bytes) else Path(first).read_bytes()
+        except Exception:
+            data = b""
+        h = hints or ScanHints()
+        return ScanResult(
+            scan_id=str(uuid.uuid4()), status="rejected", reject_reasons=["PROCESSING_ERROR"],
+            source=Source(modality="photo", original_sha256=hashlib.sha256(data).hexdigest(),
+                          original_bytes=len(data), mime_type=_mime(data), client=h.client,
+                          capture=_capture(h), client_crop=_client_crop(h), device=h.device,
+                          header_masked=h.header_masked, pipeline_version=PIPELINE_VERSION),
+            calibration=Calibration(confidence=0.0), layout=Layout(confidence=0.0), sampling_rate_hz=fs_out,
+            quality=QualitySummary(overall=0.0, processing_ms=int((time.perf_counter() - t0) * 1000)),
+            build=BuildInfo(**build_info(config or pipeline_config())))
+
+
+def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hints: ScanHints | None = None,
+                     fs_out: float = 500.0, debug: ScanDebug | None = None,
+                     artifacts_dir: str | Path | None = None, config: dict | None = None) -> ScanResult:
     """Digitise one photo/scan. ``artifacts_dir``: write rectified / mask / overlay images there.
 
     A list: one page photographed in parts on a capture board (SD-066); the parts are
@@ -504,9 +572,14 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
     dbg = debug if debug is not None else ScanDebug()
     q_cfg, g_cfg = cfg["quality"], cfg["geometry"]
 
+    max_scan_s = float((cfg.get("limits") or {}).get("max_scan_s", 0) or 0)
+
     def tick(name: str, t0: float) -> float:
         dbg.timings[name] = round(time.perf_counter() - t0, 3)
-        return time.perf_counter()
+        now = time.perf_counter()
+        if max_scan_s > 0 and now - t_start > max_scan_s:
+            raise _ScanTimeout(name)
+        return now
 
     parts = list(image) if isinstance(image, (list, tuple)) else [image]
     if not parts:
@@ -573,7 +646,7 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
                                    sharpness=None if frame_qc is None else frame_qc.sharpness,
                                    glare_fraction=None if frame_qc is None else frame_qc.glare,
                                    processing_ms=int((time.perf_counter() - t_start) * 1000)),
-            header_ocr=header)
+            header_ocr=header, build=BuildInfo(**build_info(cfg)))
 
     # 0. A dark photo (indoor light): the working copy is divided by the local paper level so
     # the segmenter, trained on lit pages, sees paper as paper (SD-062). Deterministic
@@ -634,6 +707,14 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
                 raw = tiled
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
+        grid_net = g_cfg.get("grid_net") or {}
+        if grid_net.get("enabled") and (raw.px_per_mm is None or raw.confidence < q_cfg["min_grid_confidence"]):
+            # SD-194: the pixel channels did not find the grid; a learned map of its lines may. Accepted at the floor of
+            # confidence, so such a page is never "ok" by itself (as a weak grid, SD-123).
+            net = estimate_grid_from_net(work, grid_net)
+            if net_accepts(net, grid_net, q_cfg["min_grid_confidence"]):
+                raw, weak_grid = dataclasses.replace(net, confidence=q_cfg["min_grid_confidence"]), True
+                warnings.append("GRID_FROM_NET")
         coarse = _coarse_grid(work, raw, cfg, original=img.bgr)
         if coarse is not None:
             # D170: below the floor, but the 5-mm grid gives the scale: read, never "ok".
@@ -660,6 +741,19 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
         except Exception:
             reasons.append("GRID_NOT_FOUND")
             return result("rejected", ppm=raw_ppm)
+        dw_cfg = g_cfg.get("dewarp") or {}
+        if dw_cfg.get("enabled") and coarse is None:
+            # SD-204 step 2: a sheet whose grid drifts locally (crumpled, curved) is put back on its lattice.
+            from ecgscan.geometry.dewarp import dewarp
+
+            try:
+                dw = dewarp(rect.bgr, rect.px_per_mm, min_drift_mm=float(dw_cfg.get("min_drift_mm", 1.5)),
+                            min_valid=float(dw_cfg.get("min_valid", 0.5)), max_drift_mm=float(dw_cfg.get("max_drift_mm", 3.0)))
+                if dw.applied:
+                    rect = dataclasses.replace(rect, bgr=dw.bgr, gray=cv2.cvtColor(dw.bgr, cv2.COLOR_BGR2GRAY))
+                    dbg.timings["dewarp_mm"] = round(dw.drift_mm, 2)
+            except Exception:
+                dbg.timings["dewarp_mm"] = -1.0     # the rectified page stands
         dbg.rectified = rect
         t = tick("rectify", t)
     ppm = rect.px_per_mm
@@ -807,7 +901,8 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
                              overlap_px=int(o_cfg.get("tile_overlap_mm", 0) * ppm),
                              colour_frac=float(o_cfg.get("colour_retry_frac", 0.0)),
                              rec_model=str(repo_root() / rec) if rec else None, rec_sha256=o_cfg.get("rec_sha256"),
-                             whole_header=bool(o_cfg.get("whole_header", False)))
+                             whole_header=bool(o_cfg.get("whole_header", False)),
+                             tile_threads=int(o_cfg.get("tile_threads", 1)))
         dbg.ocr_texts = reading.texts            # in-process only: may hold a name; never stored or logged
         ocr_speeds, ocr_gains = reading.speeds, reading.gains
         mixed = mixed_gain(reading.texts, c_cfg["gains_mm_mv"])
@@ -971,6 +1066,16 @@ def _scan_once(image: str | Path | bytes | list[str | Path | bytes], *, hints: S
         if any(c is not None and c < coh_min for c in coh.values()):
             res.warnings = sorted({*res.warnings, "LEAD_INCOHERENT"})
             res.status = "needs_confirmation"
+    st_cfg = val.get("st_reliability") or {}
+    if st_cfg.get("enabled"):
+        verdict = assess_st(res, st_cfg)            # SD-196: a warning only; the status and the numbers stay
+        if verdict["reliable"] is False:
+            res.warnings = sorted({*res.warnings, "ST_UNRELIABLE"})
+    art_cfg = val.get("artifacts") or {}
+    if art_cfg.get("enabled"):
+        found = assess_artifacts(res, art_cfg)          # SD-198: warnings only; the status and the numbers stay
+        if found["codes"]:
+            res.warnings = sorted({*res.warnings, *found["codes"]})
     t = tick("validate", t)
     if artifacts_dir is not None:
         from ecgscan.artifacts import write_artifacts

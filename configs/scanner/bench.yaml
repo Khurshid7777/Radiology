@@ -19,6 +19,25 @@ sources:
     pediatric:                  # TZ §8: rates above 150 bpm, narrow QRS
       - {name: infant, heart_rate_bpm: [150, 190], age_years: 0.5, qrs_width_scale: 0.65, pr_ms: 100}
       - {name: toddler, heart_rate_bpm: [110, 150], age_years: 2, qrs_width_scale: 0.75, pr_ms: 115}
+    afonly:                     # SD-199: atrial fibrillation, no P wave, irregular RR (the f waves are inserted by the slice)
+      - {name: af, heart_rate_bpm: [80, 120], p_amp_scale: 0.0, rr_jitter_ms: 120}
+    clean:                      # SD-198: sinus rhythm 60-90 bpm, nothing else
+      - {name: clean, heart_rate_bpm: [60, 90]}
+    # SD-195/B1: one known ST shift in every lead (microvolts; 100 uV = 1 mm at 10 mm/mV), a sinus rhythm 60-90 bpm
+    st_m200:
+      - {name: st_m200, heart_rate_bpm: [60, 90], st_elevation_uv: -200, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_m100:
+      - {name: st_m100, heart_rate_bpm: [60, 90], st_elevation_uv: -100, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_m50:
+      - {name: st_m50, heart_rate_bpm: [60, 90], st_elevation_uv: -50, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_z0:
+      - {name: st_z0, heart_rate_bpm: [60, 90], st_elevation_uv: 0, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p50:
+      - {name: st_p50, heart_rate_bpm: [60, 90], st_elevation_uv: 50, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p100:
+      - {name: st_p100, heart_rate_bpm: [60, 90], st_elevation_uv: 100, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
+    st_p200:
+      - {name: st_p200, heart_rate_bpm: [60, 90], st_elevation_uv: 200, st_leads: [I, II, III, aVR, aVL, aVF, V1, V2, V3, V4, V5, V6]}
   ptbxl_dir: data/ptbxl         # optional local PTB-XL (python -m cardiolens.validation.fetch_ptbxl); skipped if absent
 
 # Defaults every slice starts from (ecgscan.bench.render.RenderSpec / degrade.DegradeSpec).
@@ -53,6 +72,120 @@ slices:
   layout_strip:    {layout: "3x4 strip", render: {header: false}, degrade: *photo}   # 3-channel recorder strip (SD-059); no printed speed
   low_res_6ppm:    {render: {px_per_mm: 6.0}, degrade: *photo}   # below the 8 px/mm floor: should be refused
   ptbxl_photo:     {source: ptbxl, degrade: *photo}
+  # SD-195/B1: the ST shift x capture condition (scan 12 px/mm, photo 12, photo 9, messenger copy ~4)
+  stm200_scan: {suite_only: true, source: st_m200, degrade: {jpeg_quality: 95}}
+  stm200_photo12: {suite_only: true, source: st_m200, degrade: *photo}
+  stm200_photo9: {suite_only: true, source: st_m200, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm200_coarse4: {suite_only: true, source: st_m200, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stm100_scan: {suite_only: true, source: st_m100, degrade: {jpeg_quality: 95}}
+  stm100_photo12: {suite_only: true, source: st_m100, degrade: *photo}
+  stm100_photo9: {suite_only: true, source: st_m100, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm100_coarse4: {suite_only: true, source: st_m100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stm50_scan: {suite_only: true, source: st_m50, degrade: {jpeg_quality: 95}}
+  stm50_photo12: {suite_only: true, source: st_m50, degrade: *photo}
+  stm50_photo9: {suite_only: true, source: st_m50, render: {px_per_mm: 9.0}, degrade: *photo}
+  stm50_coarse4: {suite_only: true, source: st_m50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stz0_scan: {suite_only: true, source: st_z0, degrade: {jpeg_quality: 95}}
+  stz0_photo12: {suite_only: true, source: st_z0, degrade: *photo}
+  stz0_photo9: {suite_only: true, source: st_z0, render: {px_per_mm: 9.0}, degrade: *photo}
+  stz0_coarse4: {suite_only: true, source: st_z0, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp50_scan: {suite_only: true, source: st_p50, degrade: {jpeg_quality: 95}}
+  stp50_photo12: {suite_only: true, source: st_p50, degrade: *photo}
+  stp50_photo9: {suite_only: true, source: st_p50, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp50_coarse4: {suite_only: true, source: st_p50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp100_scan: {suite_only: true, source: st_p100, degrade: {jpeg_quality: 95}}
+  stp100_photo12: {suite_only: true, source: st_p100, degrade: *photo}
+  stp100_photo9: {suite_only: true, source: st_p100, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp100_coarse4: {suite_only: true, source: st_p100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  stp200_scan: {suite_only: true, source: st_p200, degrade: {jpeg_quality: 95}}
+  stp200_photo12: {suite_only: true, source: st_p200, degrade: *photo}
+  stp200_photo9: {suite_only: true, source: st_p200, render: {px_per_mm: 9.0}, degrade: *photo}
+  stp200_coarse4: {suite_only: true, source: st_p200, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  # SD-195/B1b: the same +-100 uV ST shifts in harder conditions
+  stm100_crumple: {suite_only: true, source: st_m100, degrade: {<<: *photo, crumple: 1.2, creases: 2}}
+  stp100_crumple: {suite_only: true, source: st_p100, degrade: {<<: *photo, crumple: 1.2, creases: 2}}
+  stm100_stains: {suite_only: true, source: st_m100, degrade: {<<: *photo, stains: 3}}
+  stp100_stains: {suite_only: true, source: st_p100, degrade: {<<: *photo, stains: 3}}
+  stm100_lowlight: {suite_only: true, source: st_m100, degrade: {<<: *photo, low_light: 0.55, noise: 8, shadow: 0.35}}
+  stp100_lowlight: {suite_only: true, source: st_p100, degrade: {<<: *photo, low_light: 0.55, noise: 8, shadow: 0.35}}
+  stm100_glare: {suite_only: true, source: st_m100, degrade: {<<: *photo, glare: 0.45}}
+  stp100_glare: {suite_only: true, source: st_p100, degrade: {<<: *photo, glare: 0.45}}
+  stm100_faded: {suite_only: true, source: st_m100, render: {trace_gray: 150, grid_fade: 0.4}, degrade: *photo}
+  stp100_faded: {suite_only: true, source: st_p100, render: {trace_gray: 150, grid_fade: 0.4}, degrade: *photo}
+  stm100_blur20: {suite_only: true, source: st_m100, degrade: {<<: *photo, blur_px: 2.0}}
+  stp100_blur20: {suite_only: true, source: st_p100, degrade: {<<: *photo, blur_px: 2.0}}
+  stm100_blur30: {suite_only: true, source: st_m100, degrade: {<<: *photo, blur_px: 3.0}}
+  stp100_blur30: {suite_only: true, source: st_p100, degrade: {<<: *photo, blur_px: 3.0}}
+  stm100_wander1: {suite_only: true, source: st_m100, wander_mv: 1.0, degrade: *photo}
+  stp100_wander1: {suite_only: true, source: st_p100, wander_mv: 1.0, degrade: *photo}
+  stm100_wander2: {suite_only: true, source: st_m100, wander_mv: 2.0, degrade: {jpeg_quality: 95}}
+  stp100_wander2: {suite_only: true, source: st_p100, wander_mv: 2.0, degrade: {jpeg_quality: 95}}
+  stm100_thickpen: {suite_only: true, source: st_m100, render: {trace_mm: 0.5}, degrade: *photo}
+  stp100_thickpen: {suite_only: true, source: st_p100, render: {trace_mm: 0.5}, degrade: *photo}
+  stm100_gain5: {suite_only: true, source: st_m100, render: {gain_mm_mv: 5}, degrade: *photo}
+  stp100_gain5: {suite_only: true, source: st_p100, render: {gain_mm_mv: 5}, degrade: *photo}
+  stm100_speed50: {suite_only: true, source: st_m100, render: {speed_mm_s: 50}, degrade: *photo}
+  stp100_speed50: {suite_only: true, source: st_p100, render: {speed_mm_s: 50}, degrade: *photo}
+  # SD-195/B1c: realistic baseline wander (0.2-0.4 mV) with the +-100 uV ST shifts
+  stm100_wander02scan: {suite_only: true, source: st_m100, wander_mv: 0.2, degrade: {jpeg_quality: 95}}
+  stp100_wander02scan: {suite_only: true, source: st_p100, wander_mv: 0.2, degrade: {jpeg_quality: 95}}
+  stm100_wander04scan: {suite_only: true, source: st_m100, wander_mv: 0.4, degrade: {jpeg_quality: 95}}
+  stp100_wander04scan: {suite_only: true, source: st_p100, wander_mv: 0.4, degrade: {jpeg_quality: 95}}
+  stm100_wander02photo: {suite_only: true, source: st_m100, wander_mv: 0.2, degrade: *photo}
+  stp100_wander02photo: {suite_only: true, source: st_p100, wander_mv: 0.2, degrade: *photo}
+  stm100_wander04photo: {suite_only: true, source: st_m100, wander_mv: 0.4, degrade: *photo}
+  stp100_wander04photo: {suite_only: true, source: st_p100, wander_mv: 0.4, degrade: *photo}
+  # SD-198: known artefacts of the ECG inserted into a clean sinus record (wander_mv x ~2.2 = about the peak-to-peak mV)
+  art_clean_scan: {suite_only: true, source: clean, degrade: {jpeg_quality: 95}}
+  art_clean_photo: {suite_only: true, source: clean, degrade: *photo}
+  art_wander0p05_scan: {suite_only: true, source: clean, wander_mv: 0.05, degrade: {jpeg_quality: 95}}
+  art_wander0p05_photo: {suite_only: true, source: clean, wander_mv: 0.05, degrade: *photo}
+  art_wander0p1_scan: {suite_only: true, source: clean, wander_mv: 0.1, degrade: {jpeg_quality: 95}}
+  art_wander0p1_photo: {suite_only: true, source: clean, wander_mv: 0.1, degrade: *photo}
+  art_wander0p25_scan: {suite_only: true, source: clean, wander_mv: 0.25, degrade: {jpeg_quality: 95}}
+  art_wander0p25_photo: {suite_only: true, source: clean, wander_mv: 0.25, degrade: *photo}
+  art_wander0p5_scan: {suite_only: true, source: clean, wander_mv: 0.5, degrade: {jpeg_quality: 95}}
+  art_wander0p5_photo: {suite_only: true, source: clean, wander_mv: 0.5, degrade: *photo}
+  art_noise10_scan: {suite_only: true, source: clean, noise_uv: 10, degrade: {jpeg_quality: 95}}
+  art_noise10_photo: {suite_only: true, source: clean, noise_uv: 10, degrade: *photo}
+  art_noise20_scan: {suite_only: true, source: clean, noise_uv: 20, degrade: {jpeg_quality: 95}}
+  art_noise20_photo: {suite_only: true, source: clean, noise_uv: 20, degrade: *photo}
+  art_noise60_scan: {suite_only: true, source: clean, noise_uv: 60, degrade: {jpeg_quality: 95}}
+  art_noise60_photo: {suite_only: true, source: clean, noise_uv: 60, degrade: *photo}
+  art_noise120_scan: {suite_only: true, source: clean, noise_uv: 120, degrade: {jpeg_quality: 95}}
+  art_noise120_photo: {suite_only: true, source: clean, noise_uv: 120, degrade: *photo}
+  art_mains10_scan: {suite_only: true, source: clean, mains_uv: 10, degrade: {jpeg_quality: 95}}
+  art_mains10_photo: {suite_only: true, source: clean, mains_uv: 10, degrade: *photo}
+  art_mains20_scan: {suite_only: true, source: clean, mains_uv: 20, degrade: {jpeg_quality: 95}}
+  art_mains20_photo: {suite_only: true, source: clean, mains_uv: 20, degrade: *photo}
+  art_mains60_scan: {suite_only: true, source: clean, mains_uv: 60, degrade: {jpeg_quality: 95}}
+  art_mains60_photo: {suite_only: true, source: clean, mains_uv: 60, degrade: *photo}
+  art_mains120_scan: {suite_only: true, source: clean, mains_uv: 120, degrade: {jpeg_quality: 95}}
+  art_mains120_photo: {suite_only: true, source: clean, mains_uv: 120, degrade: *photo}
+  art_step0p1_scan: {suite_only: true, source: clean, step_mv: 0.1, degrade: {jpeg_quality: 95}}
+  art_step0p1_photo: {suite_only: true, source: clean, step_mv: 0.1, degrade: *photo}
+  art_step0p2_scan: {suite_only: true, source: clean, step_mv: 0.2, degrade: {jpeg_quality: 95}}
+  art_step0p2_photo: {suite_only: true, source: clean, step_mv: 0.2, degrade: *photo}
+  art_step0p5_scan: {suite_only: true, source: clean, step_mv: 0.5, degrade: {jpeg_quality: 95}}
+  art_step0p5_photo: {suite_only: true, source: clean, step_mv: 0.5, degrade: *photo}
+  art_step1p0_scan: {suite_only: true, source: clean, step_mv: 1.0, degrade: {jpeg_quality: 95}}
+  art_step1p0_photo: {suite_only: true, source: clean, step_mv: 1.0, degrade: *photo}
+  # SD-199: f waves of 0 / 20 / 50 / 100 / 150 uV peak (V1) on an atrial fibrillation record
+  fw0_scan: {suite_only: true, source: afonly, degrade: {jpeg_quality: 95}}
+  fw0_photo: {suite_only: true, source: afonly, degrade: *photo}
+  fw0_coarse: {suite_only: true, source: afonly, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw20_scan: {suite_only: true, source: afonly, fwave_uv: 20, degrade: {jpeg_quality: 95}}
+  fw20_photo: {suite_only: true, source: afonly, fwave_uv: 20, degrade: *photo}
+  fw20_coarse: {suite_only: true, source: afonly, fwave_uv: 20, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw50_scan: {suite_only: true, source: afonly, fwave_uv: 50, degrade: {jpeg_quality: 95}}
+  fw50_photo: {suite_only: true, source: afonly, fwave_uv: 50, degrade: *photo}
+  fw50_coarse: {suite_only: true, source: afonly, fwave_uv: 50, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw100_scan: {suite_only: true, source: afonly, fwave_uv: 100, degrade: {jpeg_quality: 95}}
+  fw100_photo: {suite_only: true, source: afonly, fwave_uv: 100, degrade: *photo}
+  fw100_coarse: {suite_only: true, source: afonly, fwave_uv: 100, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
+  fw150_scan: {suite_only: true, source: afonly, fwave_uv: 150, degrade: {jpeg_quality: 95}}
+  fw150_photo: {suite_only: true, source: afonly, fwave_uv: 150, degrade: *photo}
+  fw150_coarse: {suite_only: true, source: afonly, fwave_uv: 150, degrade: {<<: *photo, background: 0.03, max_side_px: 1280, jpeg_quality: 80}}
   hr_scan:         {suite_only: true, render: {header_hr: true}, degrade: {jpeg_quality: 95}}     # SD-188: the printed heart rate
   hr_photo:        {suite_only: true, render: {header_hr: true}, degrade: *photo}
   hr_photo_50:     {suite_only: true, render: {header_hr: true, speed_mm_s: 50}, degrade: *photo}
@@ -77,6 +210,25 @@ slices:
   grid_black_photo:  {suite_only: true, render: {grid: black}, degrade: *photo}
   grid_dark_red_photo: {suite_only: true, render: {grid: dark_red}, degrade: *photo}
   grid_brown_photo:  {suite_only: true, render: {grid: brown}, degrade: *photo}
+  # SD-178: colour of the grid and of the trace, one thing changed at a time (the same records, the same shot)
+  col_grid_red:      {suite_only: true, render: {grid: red}, degrade: *photo}
+  col_grid_pink:     {suite_only: true, render: {grid: pink}, degrade: *photo}
+  col_grid_orange:   {suite_only: true, render: {grid: orange}, degrade: *photo}
+  col_grid_green:    {suite_only: true, render: {grid: green}, degrade: *photo}
+  col_grid_gray:     {suite_only: true, render: {grid: gray}, degrade: *photo}
+  col_grid_dark_red: {suite_only: true, render: {grid: dark_red}, degrade: *photo}
+  col_grid_brown:    {suite_only: true, render: {grid: brown}, degrade: *photo}
+  col_grid_black:    {suite_only: true, render: {grid: black}, degrade: *photo}
+  col_trace_blue:    {suite_only: true, render: {grid: red, trace_bgr: [150, 50, 20]}, degrade: *photo}
+  col_trace_green:   {suite_only: true, render: {grid: red, trace_bgr: [40, 110, 30]}, degrade: *photo}
+  col_trace_red:     {suite_only: true, render: {grid: red, trace_bgr: [30, 30, 190]}, degrade: *photo}
+  # SD-179: defocus, the same records and shot, only the blur changes (sigma, px at 12 px/mm)
+  blur_08:           {suite_only: true, degrade: *photo}
+  blur_20:           {suite_only: true, degrade: {<<: *photo, blur_px: 2.0}}
+  blur_30:           {suite_only: true, degrade: {<<: *photo, blur_px: 3.0}}
+  blur_45:           {suite_only: true, degrade: {<<: *photo, blur_px: 4.5}}
+  blur_60:           {suite_only: true, degrade: {<<: *photo, blur_px: 6.0}}
+  blur_80:           {suite_only: true, degrade: {<<: *photo, blur_px: 8.0}}
   grid_black_6x2:    {suite_only: true, layout: "6x2", render: {grid: black}, degrade: *photo}
   grid_black_12x1:   {suite_only: true, layout: "12x1", render: {grid: black}, degrade: {jpeg_quality: 95}}
 
@@ -122,6 +274,28 @@ suites:
   speedhr:                      # SD-188: the recorder's printed heart rate vs ours
     cases_per_slice: 8
     slices: [hr_scan, hr_photo, hr_photo_50, hr_pediatric, hr_6x2]
+  stfid:                        # SD-195/B1: the error the digitisation makes in the ST level
+    cases_per_slice: 4
+    slices: [stm200_scan, stm200_photo12, stm200_photo9, stm200_coarse4, stm100_scan, stm100_photo12, stm100_photo9, stm100_coarse4, stm50_scan, stm50_photo12, stm50_photo9, stm50_coarse4, stz0_scan, stz0_photo12, stz0_photo9, stz0_coarse4, stp50_scan, stp50_photo12, stp50_photo9, stp50_coarse4, stp100_scan, stp100_photo12, stp100_photo9, stp100_coarse4, stp200_scan, stp200_photo12, stp200_photo9, stp200_coarse4]
+  stfid_hard:                   # SD-195/B1b: ST shifts of +-100 uV in harder conditions
+    cases_per_slice: 4
+    slices: [stm100_crumple, stp100_crumple, stm100_stains, stp100_stains, stm100_lowlight, stp100_lowlight, stm100_glare, stp100_glare, stm100_faded, stp100_faded, stm100_blur20, stp100_blur20, stm100_blur30, stp100_blur30, stm100_wander1, stp100_wander1, stm100_wander2, stp100_wander2, stm100_thickpen, stp100_thickpen, stm100_gain5, stp100_gain5, stm100_speed50, stp100_speed50]
+  stfid_wander:                 # SD-195/B1c: ST shifts of +-100 uV with realistic baseline wander
+    cases_per_slice: 4
+    slices: [stm100_wander02scan, stp100_wander02scan, stm100_wander04scan, stp100_wander04scan, stm100_wander02photo, stp100_wander02photo, stm100_wander04photo, stp100_wander04photo]
+  artifacts:                    # SD-198: known artefacts of the ECG (wander, noise, mains, step) on clean sinus records
+    cases_per_slice: 4
+    slices: [art_clean_scan, art_clean_photo, art_wander0p05_scan, art_wander0p05_photo, art_wander0p1_scan, art_wander0p1_photo, art_wander0p25_scan, art_wander0p25_photo, art_wander0p5_scan, art_wander0p5_photo, art_noise10_scan, art_noise10_photo, art_noise20_scan, art_noise20_photo, art_noise60_scan, art_noise60_photo, art_noise120_scan, art_noise120_photo, art_mains10_scan, art_mains10_photo, art_mains20_scan, art_mains20_photo, art_mains60_scan, art_mains60_photo, art_mains120_scan, art_mains120_photo, art_step0p1_scan, art_step0p1_photo, art_step0p2_scan, art_step0p2_photo, art_step0p5_scan, art_step0p5_photo, art_step1p0_scan, art_step1p0_photo]
+  fwaves:                       # SD-199: does digitisation keep the f waves (4-9 Hz)?
+    cases_per_slice: 4
+    slices: [fw0_scan, fw0_photo, fw0_coarse, fw20_scan, fw20_photo, fw20_coarse, fw50_scan, fw50_photo, fw50_coarse, fw100_scan, fw100_photo, fw100_coarse, fw150_scan, fw150_photo, fw150_coarse]
+  colors:                       # SD-178: grid and trace colours
+    cases_per_slice: 5
+    slices: [col_grid_red, col_grid_pink, col_grid_orange, col_grid_green, col_grid_gray, col_grid_dark_red, col_grid_brown,
+             col_grid_black, col_trace_blue, col_trace_green, col_trace_red]
+  blur:                         # SD-179: defocus
+    cases_per_slice: 5
+    slices: [blur_08, blur_20, blur_30, blur_45, blur_60, blur_80]
   coarse:                       # D170 acceptance: messenger copies at ~3-4 px/mm
     cases_per_slice: 6
     slices: [coarse_3x4_3ppm, coarse_3x4_4ppm, coarse_6x2_3ppm, coarse_6x2_4ppm, coarse_6x2_thermal]
@@ -143,6 +317,11 @@ metrics:
   wide_lag_s: null              # R8/SD-112: if set, r is also computed after this wider search (reported apart, never the acceptance)
   min_overlap: 0.5              # fraction of the true trace that must overlap after alignment
   snr_cap_db: 60
+  snr100_shift_s: 0.1           # SD-195: SNR as in the open digitisation papers (shift <= 100 ms, mean-centred, no cap), reported beside snr_db
+  fwave: true                   # SD-199: fidelity of the 4-9 Hz band (f waves) of every trace
+  st:                           # SD-195/B1: the error of (ST level - isoline) the digitisation makes, around the true R peaks
+    st_window_ms: [80, 120]
+    st_base_ms: [-70, -45]
 
 # External baselines (SD-012). Each runs as a separate process and must write
 # <out_dir>/result.json in ScanResult form (or a per-lead CSV, see ecgscan.bench.digitizers).

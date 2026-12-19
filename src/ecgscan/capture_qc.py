@@ -81,6 +81,8 @@ import numpy as np
 from ecgscan.config import load_yaml
 
 HINTS = ("closer", "glare", "steady", "level", "light", "bright", "shadow", "frame")
+DISTANCE_CODES = ("ok", "near_limit", "closer", "parts", "farther", "frame_left", "frame_right", "frame_up", "frame_down",
+                  "no_sheet", "unknown")   # SD-205
 FRAME_ADVICE = ("farther", "up", "down", "left", "right")     # SD-133: where to move the phone when the sheet leaves the frame
 
 
@@ -92,6 +94,29 @@ def frame_advice(on: list[int], edge_blocks: int) -> str | None:
         return "farther"
     best = max(range(4), key=lambda i: on[i])
     return ("up", "down", "left", "right")[best] if on[best] >= edge_blocks else None
+
+
+def distance_hint(*, px_per_mm: float | None, sheet_whole: bool | None, sheet_area: float, frame_advice: str | None,
+                  captured_width_px: float, cfg: dict) -> dict:
+    """SD-205: ONE distance advice for the camera screen, from the frame's own measurements. Never "closer" and
+    "farther" together. ``fit_good_mm`` / ``fit_min_mm``: the widest sheet that fits the photo at the good / the
+    minimum scale (the photo's width in px / px per mm) - a wider sheet is shot in parts."""
+    d = cfg.get("distance") or {}
+    good, low = float(d.get("good_px_per_mm", 10.0)), float(d.get("min_px_per_mm", cfg["thresholds"]["min_px_per_mm"]))
+    room = float(d.get("room_area", 0.8))
+    out = {"px_per_mm": None if px_per_mm is None else round(px_per_mm, 1), "good": good, "min": low,
+           "fit_good_mm": int(captured_width_px / good), "fit_min_mm": int(captured_width_px / low)}
+    if px_per_mm is None:
+        return {"code": "unknown", **out}
+    if sheet_whole is None:
+        return {"code": "no_sheet", **out}
+    if not sheet_whole:
+        return {"code": "farther" if frame_advice in (None, "farther") else f"frame_{frame_advice}", **out}
+    if px_per_mm >= good:
+        return {"code": "ok", **out}
+    if px_per_mm >= low:
+        return {"code": "near_limit" if sheet_area <= room else "ok", **out}
+    return {"code": "closer" if sheet_area <= room else "parts", **out}
 
 
 @dataclass
@@ -123,6 +148,8 @@ class FrameQC:
     grid_zones: int | None = None               # SD-143: zones in which a grid is seen
     sideways: bool | None = None     # SD-138: the sheet stands on end in the frame (by its corners); None: no sheet found
     scale_spread: float | None = None   # SD-156: the 5-mm period's spread over the sheet's thirds (shot at an angle)
+    sharpness_norm: float | None = None  # SD-183: sharpness x (the frame's px/mm / 5.3)^2: blur in mm, whatever the scale
+    distance: dict | None = None     # SD-205: one distance advice {code, px_per_mm, good, min, fit_good_mm, fit_min_mm}
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -559,7 +586,22 @@ def check_frame(rgb: np.ndarray, *, scale_to_capture: float = 1.0, cfg: dict | N
         hints.append("closer")
     if glare > t["max_glare"]:
         hints.append("glare")
-    if sharp < t["min_sharpness"]:
+    # SD-183: the Laplacian variance falls with the square of the frame's scale at the same blur in mm (a part of a strip
+    # shot close has a quarter of a whole sheet's at the same focus): with a sure grid period it is brought to the whole
+    # sheet's scale and judged by ``min_sharpness_norm``; without one the old absolute threshold stands.
+    frame_ppm = None if period is None else period * k / 5.0
+    # a frame scale under norm_min_px_per_mm is a period read in a multiple (x5 seen on a close frame): not a scale at all
+    # Only for a whole sheet in the frame (the scale between norm_min and norm_max): at a close scale image noise bends the
+    # measure both ways (a 0.25 mm blur unseen at noise 8, a readable 0.17 mm blur flagged on a clean frame), SD-183.
+    sure = (frame_ppm is not None and t.get("norm_min_px_per_mm", 2.5) <= frame_ppm <= t.get("norm_max_px_per_mm", 7.5)
+            and (period_strength(prof, period) or 0.0) >= t.get("norm_min_strength", 0.15))
+    sharp_norm = None
+    if sure:
+        light = roi if roi is not None else bright          # sharpness goes with the square of the contrast, a dark frame has less
+        dark_fix = max(1.0, t.get("norm_ref_brightness", 200.0) / max(light, 1.0)) ** 2
+        sharp_norm = sharp * (frame_ppm / t.get("norm_ref_px_per_mm", 5.3)) ** 2 * dark_fix
+    if (sharp_norm < t["min_sharpness_norm"]) if (sharp_norm is not None and "min_sharpness_norm" in t) \
+            else (sharp < t["min_sharpness"]):
         hints.append("steady")
     if tilt is not None and abs(tilt) > t["max_tilt_deg"]:
         hints.append("level")
@@ -587,5 +629,8 @@ def check_frame(rgb: np.ndarray, *, scale_to_capture: float = 1.0, cfg: dict | N
                    grid_slope=None if geo is None else [round(v, 5) for v in geo["slope"]],
                    grid_zones_agree=None if geo is None or geo["agree"] is None else round(geo["agree"], 4),
                    grid_zones=None if geo is None else geo["zones"],
+                   sharpness_norm=None if sharp_norm is None else round(sharp_norm, 1),
                    scale_spread=scale_spread(q, period, corners_w, band=a["band"], detrend=a["detrend"],
-                                             smooth=a["smooth"]) if grid else None)
+                                             smooth=a["smooth"]) if grid else None,
+                   distance=distance_hint(px_per_mm=ppm, sheet_whole=whole, sheet_area=area, frame_advice=advice,
+                                          captured_width_px=rgb.shape[1] * scale_to_capture, cfg=c) if grid else None)

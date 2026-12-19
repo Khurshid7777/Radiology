@@ -62,3 +62,17 @@ def test_noop_degrade_keeps_the_page(synth_mv):
     img, _ = render_page(synth_mv, 500.0, get_layout("single"), RenderSpec(px_per_mm=4))
     out, info = degrade(img, DegradeSpec(), seed=0, px_per_mm=4)
     assert np.array_equal(out, img) and info["centre_scale"] == pytest.approx(1.0)
+
+
+def test_a_coloured_trace_is_drawn_in_its_colour_and_the_default_is_unchanged(synth_mv):
+    """SD-178: ``trace_bgr`` colours the trace; without it the page is exactly what it was."""
+    lay = get_layout("3x4+rhythm")
+    kw = {"px_per_mm": 6.0, "labels": False, "header": False}
+    grey, _ = render_page(synth_mv, 500.0, lay, RenderSpec(**kw))
+    same, _ = render_page(synth_mv, 500.0, lay, RenderSpec(trace_bgr=None, **kw))
+    blue, _ = render_page(synth_mv, 500.0, lay, RenderSpec(trace_bgr=(150, 50, 20), **kw))
+    assert np.array_equal(grey, same)
+    dark = blue.astype(int).max(axis=2) < 170                       # the strokes (grid and paper are lighter)
+    assert dark.sum() > 1000
+    px = blue[dark]
+    assert px[:, 0].mean() > px[:, 2].mean() + 50                   # blue clearly above red

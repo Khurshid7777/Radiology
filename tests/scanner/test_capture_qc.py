@@ -188,3 +188,55 @@ def test_period_strength_says_how_clearly_the_grid_repeats():
     a = pd.acorr(prof, 600)
     for period in (20.0, 40.0):
         assert period_strength(prof, period) == pytest.approx(pd.features(a, period)["p_over_a0"], abs=1e-4)
+
+
+# --- SD-205: one distance advice ------------------------------------------------------------------------------
+def _dist(ppm, whole, area=0.5, advice=None, width=4000):
+    from ecgscan.capture_qc import config, distance_hint
+    return distance_hint(px_per_mm=ppm, sheet_whole=whole, sheet_area=area, frame_advice=advice,
+                         captured_width_px=width, cfg=config())
+
+
+@pytest.mark.parametrize(("ppm", "whole", "area", "advice", "code"), [
+    (None, True, 0.5, None, "unknown"), (None, None, 0.0, None, "unknown"),
+    (12.0, None, 0.0, None, "no_sheet"),
+    (12.0, True, 0.5, None, "ok"), (10.0, True, 0.95, None, "ok"),
+    (9.0, True, 0.5, None, "near_limit"), (9.0, True, 0.9, None, "ok"),              # no room to come closer: fine
+    (7.0, True, 0.5, None, "closer"), (7.0, True, 0.9, None, "parts"),
+    (12.0, False, 0.9, "farther", "farther"), (12.0, False, 0.9, None, "farther"),
+    (6.0, False, 0.9, "farther", "farther"),                                         # never "closer" with a sheet leaving the frame
+    (12.0, False, 0.6, "left", "frame_left"), (12.0, False, 0.6, "right", "frame_right"),
+    (12.0, False, 0.6, "up", "frame_up"), (12.0, False, 0.6, "down", "frame_down"),
+])
+def test_distance_decision_table(ppm, whole, area, advice, code):
+    assert _dist(ppm, whole, area, advice)["code"] == code
+
+
+def test_distance_never_closer_and_farther_and_every_cell_has_one_text():
+    from ecgscan.capture_qc import DISTANCE_CODES
+    from ecgscan.i18n import strings
+    seen = set()
+    for ppm in (None, 3.0, 7.9, 8.0, 9.9, 10.0, 15.0):
+        for whole in (None, True, False):
+            for area in (0.2, 0.8, 0.81, 0.99):
+                for adv in (None, "farther", "left", "right", "up", "down"):
+                    c = _dist(ppm, whole, area, adv)["code"]
+                    assert c in DISTANCE_CODES
+                    seen.add(c)
+    assert seen == set(DISTANCE_CODES)
+    for lang in ("ru", "uz"):
+        for c in DISTANCE_CODES:
+            assert strings(lang)[f"qc.dist_{c}"].format(ppm=9.5, good=10, min=8, fit_good_mm=400, fit_min_mm=500)
+
+
+def test_fit_widths_are_the_photo_width_over_the_scale():
+    d = _dist(9.0, True, 0.5, width=4000)
+    assert d["fit_good_mm"] == 400 and d["fit_min_mm"] == 500
+
+
+def test_frame_check_carries_the_distance_and_the_hints_are_unchanged():
+    rgb = cv2.imread(str(FIX / f"{CASES[0]}.jpg"))[..., ::-1]
+    ref = json.loads((FIX / f"{CASES[0]}.json").read_text())
+    q = check_frame(rgb, scale_to_capture=ref["scale_to_capture"])
+    assert q.distance is not None and q.distance["code"] in __import__("ecgscan.capture_qc", fromlist=["x"]).DISTANCE_CODES
+    assert set(q.hints) == set(ref["expected_hints"])

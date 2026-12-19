@@ -81,3 +81,23 @@ def test_header_ocr_reads_every_tile_when_a_value_is_missing(monkeypatch):
     r = header_ocr.read_bands(np.full((1000, 4000, 3), 255, np.uint8), header_frac=0.3, footer_frac=0.1)
     # header 300 px: tiles 900 wide every 675 px over 4000 -> 6; footer 100 px: 300 every 225 -> 18
     assert fake.calls == 24 and r.speeds == [25.0] and not r.gains
+
+
+def test_parallel_tiles_give_the_same_reading_as_one_by_one(monkeypatch):
+    """SD-203 A2: tile_threads only changes how the tiles are read, never what is read."""
+    band = np.full((1000, 4000, 3), 255, np.uint8)
+    for k in range(8):                                    # a marker per 500 columns: the tile tells which text it holds
+        band[:, k * 500:(k + 1) * 500, 0] = 100 + k
+
+    def engine(tile):
+        k = int(tile[0, 0, 0]) - 100
+        txt = {0: "Name", 2: "25mm/s", 3: "ID", 5: "10mm/mV"}.get(k, "x")
+        return [([[0, 0], [5, 0], [5, 5], [0, 5]], txt, 0.9)], None
+
+    monkeypatch.setattr(header_ocr, "_engine", lambda *a, **k: engine)
+    a = header_ocr.read_bands(band, header_frac=0.3, footer_frac=0.1, whole_header=True, tile_threads=1)
+    b = header_ocr.read_bands(band, header_frac=0.3, footer_frac=0.1, whole_header=True, tile_threads=4)
+    assert (a.texts, a.speeds, a.gains, a.boxes) == (b.texts, b.speeds, b.gains, b.boxes)
+    c = header_ocr.read_bands(band, header_frac=0.3, footer_frac=0.1, tile_threads=4)
+    d = header_ocr.read_bands(band, header_frac=0.3, footer_frac=0.1, tile_threads=1)
+    assert c.texts == d.texts
