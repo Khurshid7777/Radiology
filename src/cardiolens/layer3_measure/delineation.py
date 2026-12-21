@@ -103,9 +103,27 @@ def qrs_bounds_envelope(
         return on, off
     env = spatial_velocity(signal, fs)
     if median_ms:
+        # D413: a beat takes the spike-free bounds only where they show a paced-wide QRS; a narrow own beat keeps
+        # its own bounds (the median alone pushed narrow QRS past 120 ms on photos with a mistaken "yes").
         from scipy.ndimage import median_filter
 
-        env = median_filter(env, size=int(round(median_ms / 1000.0 * fs)) | 1, mode="nearest")
+        on_r, off_r = qrs_bounds_envelope(signal, rpeaks, fs, hump_fraction=hump_fraction, search_ms=search_ms,
+                                          max_ms=max_ms)
+        smooth = median_filter(env, size=int(round(median_ms / 1000.0 * fs)) | 1, mode="nearest")
+        on_m, off_m = _bounds_on(smooth, rpeaks, fs, hump, search_ms, max_ms)
+        wide = np.isfinite(on_m) & np.isfinite(off_m) & ((off_m - on_m) >= MEDIAN_WIDE_MS / 1000.0 * fs)
+        return np.where(wide, on_m, on_r), np.where(wide, off_m, off_r)
+    return _bounds_on(env, rpeaks, fs, hump, search_ms, max_ms)
+
+
+MEDIAN_WIDE_MS = 140.0   # D413: a spike-free bound is taken only for a QRS this wide (a paced QRS ~150-200 ms)
+
+
+def _bounds_on(env: np.ndarray, rpeaks: np.ndarray, fs: float, hump: float, search_ms: float | None,
+               max_ms: float | None) -> tuple[np.ndarray, np.ndarray]:
+    n_beats = len(rpeaks)
+    on = np.full(n_beats, np.nan)
+    off = np.full(n_beats, np.nan)
     n = env.size
     half = int((search_ms or QRS_SEARCH_MS) / 1000.0 * fs)
     qrs_max = max_ms or QRS_MAX_MS
