@@ -213,6 +213,8 @@ RECOVER_MAX_FLOOR = 0.25      # no recovery when the envelope between beats is t
 PACED_QRS_COUPLING_MIN = 0.5   # D220: spikes locked to the QRS on half of the beats ...
 PACED_QRS_SEARCH_MS = 250.0    # ... widen the QRS-bounds search (a paced QRS is ~190-200 ms)
 PACED_QRS_MAX_MS = 260.0
+PACED_PHOTO_MEDIAN_MS = 30.0   # D413: on a photo with the doctor's "pacemaker: yes", the envelope's running median
+                               # (a drawn pacing spike set the threshold: 70-84 ms for a 190 ms paced QRS)
 # D236: the wider envelope search for beats the +-150 ms window left without QRS bounds (PTB-XL even
 # half vs GE 12SL: complete BBB measured <= 110 ms 20 -> 8 of 329, MAE 8.36 -> 7.76 ms, NORM unchanged).
 QRS_RETRY_SEARCH_MS = 200.0
@@ -876,10 +878,11 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         paced_wide = paced_wide or said_paced
         qrs_on, qrs_off = qrs_bounds_envelope(sig.signal, rpeaks, fs, hump_fraction=qrs_hump_fraction,
                                               **({"search_ms": PACED_QRS_SEARCH_MS, "max_ms": PACED_QRS_MAX_MS}
-                                                 if paced_wide else {}))
+                                                 if paced_wide else {}),
+                                              **({"median_ms": PACED_PHOTO_MEDIAN_MS} if said_paced else {}))
         if paced_wide:
-            m.notes.append("paced QRS: envelope search widened (" + ("D407, doctor's answer" if said_paced
-                                                                     else "D220") + ")")
+            m.notes.append("paced QRS: envelope search widened (" + ("D407, doctor's answer; D413 spike-free envelope"
+                                                                     if said_paced else "D220") + ")")
         # D236: a wide QRS (bundle branch block) often has no quiet envelope within +-150 ms of R, so the
         # beat came back empty and its dwt bounds (which cut a BBB at 60-100 ms) stood in. Those beats are
         # retried with a wider search -- for the QRS width only (D238): the PR / QT marks keep the bounds

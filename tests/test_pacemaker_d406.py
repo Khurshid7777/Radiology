@@ -163,14 +163,15 @@ def test_d407_the_qrs_search_widens_only_on_a_photo_with_the_doctors_yes(monkeyp
     real = delineation.qrs_bounds_envelope
 
     def spy(*a, **kw):
-        calls.append(kw.get("search_ms"))
+        calls.append((kw.get("search_ms"), kw.get("median_ms")))
         return real(*a, **kw)
 
     monkeypatch.setattr(m_mod, "qrs_bounds_envelope", spy)
     for pace, photo, wide in ((True, True, True), (None, True, False), (False, True, False), (True, False, False)):
         calls.clear()
         m = m_mod.measure(_page(pace, photo))
-        assert (calls[0] == m_mod.PACED_QRS_SEARCH_MS) is wide, (pace, photo, calls)
+        assert (calls[0][0] == m_mod.PACED_QRS_SEARCH_MS) is wide, (pace, photo, calls)
+        assert (calls[0][1] == m_mod.PACED_PHOTO_MEDIAN_MS) is wide, (pace, photo, calls)   # D413: the same cases
         assert any("D407" in n for n in m.notes) is wide
 
 
@@ -197,3 +198,27 @@ def test_d407_a_stemi_photo_with_yes_keeps_its_width_and_alert(tmp_path):
                     {s.lead: s.j60_uv for s in m.morphology.st}, r.findings.by_code("paced_rhythm") is None))
     assert "st_elevation" in out[0][1]
     assert out[1] == out[0]
+
+
+def test_d413_a_drawn_pacing_spike_no_longer_cuts_the_paced_qrs_short():
+    """D413: a 2-sample spike, far taller than the slow paced QRS behind it, set the envelope threshold, so the
+    bounds hugged the spike (70-84 ms on PTB-XL sheets for ~190 ms). The running median removes it."""
+    import numpy as np
+
+    from cardiolens.layer3_measure.delineation import qrs_bounds_envelope
+
+    fs, n = 500.0, 5000
+    t = np.arange(n) / fs
+    beats = [1.0 + k for k in range(4)]
+    lead = np.zeros(n)
+    for b in beats:
+        lead += 1.2 * np.exp(-0.5 * ((t - b - 0.09) / 0.035) ** 2)        # a slow paced QRS, ~190 ms at the base
+        lead += -0.8 * np.exp(-0.5 * ((t - b - 0.15) / 0.03) ** 2)
+        s0 = int(b * fs)
+        lead[s0:s0 + 2] += 6.0                                               # the drawn spike: 2 samples, tall
+    sig = np.vstack([lead, 0.6 * lead])
+    rp = np.asarray([int((b + 0.09) * fs) for b in beats])
+    w = lambda on, off: float(np.nanmedian((off - on) / fs * 1000))
+    narrow = w(*qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0))
+    wide = w(*qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0, median_ms=30.0))
+    assert narrow < 120 <= wide, (narrow, wide)

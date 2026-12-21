@@ -87,13 +87,14 @@ def envelope_floor(env: np.ndarray, rpeaks: np.ndarray) -> float:
 
 def qrs_bounds_envelope(
     signal: np.ndarray, rpeaks: np.ndarray, fs: float, *, hump_fraction: float | None = None,
-    search_ms: float | None = None, max_ms: float | None = None,
+    search_ms: float | None = None, max_ms: float | None = None, median_ms: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per-beat QRS onset/offset (sample indices, NaN when not found).
 
     ``hump_fraction`` overrides ``QRS_HUMP_FRACTION`` for one call: the scanner asks
     whether a digitised page's QRS width hinges on that threshold (D131). ``search_ms`` / ``max_ms``
-    widen the search for a paced QRS (D220)."""
+    widen the search for a paced QRS (D220). ``median_ms`` (D413): a running median over the envelope first,
+    so a pacing spike drawn on a photo (1-3 samples) no longer sets the threshold and cuts the paced QRS short."""
     hump = QRS_HUMP_FRACTION if hump_fraction is None else hump_fraction
     n_beats = len(rpeaks)
     on = np.full(n_beats, np.nan)
@@ -101,6 +102,10 @@ def qrs_bounds_envelope(
     if n_beats == 0:
         return on, off
     env = spatial_velocity(signal, fs)
+    if median_ms:
+        from scipy.ndimage import median_filter
+
+        env = median_filter(env, size=int(round(median_ms / 1000.0 * fs)) | 1, mode="nearest")
     n = env.size
     half = int((search_ms or QRS_SEARCH_MS) / 1000.0 * fs)
     qrs_max = max_ms or QRS_MAX_MS
