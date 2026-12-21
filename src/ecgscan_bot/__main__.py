@@ -326,13 +326,19 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                         capture={"via": album.get("via") or "telegram_file", "parts": len(album["files"])})
 
     async def begin(message: Message, files: list[tuple[str, bytes]], caption: str | None, lang: str,
-                    capture: dict | None = None) -> None:
+                    capture: dict | None = None, agent: tuple | None = None) -> None:
         """D209: before the analysis, ask what the caption did not say — sex and age, then the
-        doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken."""
+        doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken.
+        ``agent`` (D412): the desk agent's record (id, kind, bytes) this question is about."""
         now = asyncio.get_running_loop().time()
         stage = first_question(caption)
+        before = live_pending(message.chat.id)
+        if before is not None and before.get("agent") and agent is None:
+            # D412: the doctor's own photo comes over an agent record's question: the record waits, first in line
+            held.setdefault(message.chat.id, []).insert(0, before["agent"])
+            await message.answer(tr("agent_later", lang))
         pending[message.chat.id] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
-                                    "at": now, "message": message, "capture": capture}
+                                    "at": now, "message": message, "capture": capture, "agent": agent}
         await ask(message, stage, lang)
 
     async def ask(message: Message, stage: str, lang: str, again: bool = False) -> None:
@@ -524,13 +530,14 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 queue.append((aid, kind, data))
             else:
                 log.warning("agent: too many records held for a busy chat, one dropped")
+                await _Chat(chat).answer(tr("agent_dropped", store.lang(chat) or "ru"))     # D412: never silently
             return False
         lang = store.lang(chat) or "ru"
         log.info("agent: a %s record of %d bytes", kind, len(data))
         shim = _Chat(chat)
         await shim.answer(tr("agent_got", lang))
         if cfg.mode == "analyze":
-            await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang)
+            await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang, agent=(aid, kind, data))
         return True
 
     async def agent_pull() -> bool:
@@ -551,7 +558,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         return True
 
     dp["agent_pull"] = agent_pull
-    dp["agent_held"], dp["pending"] = held, pending
+    dp["agent_held"], dp["pending"], dp["begin"] = held, pending, begin     # D412: begin for tests
 
     async def agent_loop() -> None:
         cycle = 0

@@ -437,3 +437,79 @@ def test_a_finished_upload_does_not_free_another_uploads_place_and_bad_revoke_is
     assert client.post("/scans/agent/revoke", content=b"nope", headers=h).status_code == 422
     assert client.post("/scans/agent/revoke", json=[1], headers=h).status_code == 422
     assert client.post("/scans/agent/revoke", json={"ids": ["Z" * 16]}, headers=h).status_code == 422
+
+
+# --- D412: an agent record is never lost silently ----------------------------------------------------------
+
+def _d412_setup(tmp_path, client):
+    from aiogram import Bot
+    from test_bot_group import ADMINS, FakeApi, Silent, cfg
+
+    from ecgscan_bot.__main__ import build
+    from ecgscan_bot.access import AccessStore
+
+    admin = min(ADMINS)
+    store = AccessStore(tmp_path / "a.json")
+    aid = new_agent_id()
+    store.add_agent(admin, aid)
+    key, _ = issue_agent_key("k-bot", aid, 180)
+    api = FakeApi()
+    api.http, api.headers = client, {"X-API-Key": "k-bot"}
+    session = Silent()
+    return admin, aid, key, session, lambda: build(cfg(api_key="k-bot"), Bot("42:TEST", session=session), api, store)
+
+
+def test_d412_the_doctors_photo_over_an_agent_record_puts_the_record_back_first(tmp_path, client):
+    from aiogram.methods import SendMessage
+
+    from ecgscan_bot.texts import tr
+
+    admin, _aid, key, session, make = _d412_setup(tmp_path, client)
+
+    class Msg:
+        chat = type("C", (), {"id": admin, "type": "private"})()
+
+        async def answer(self, text, **kw):
+            session.sent.append(SendMessage(chat_id=admin, text=text))
+
+    async def go():
+        dp = make()
+        assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+        assert await dp["agent_pull"]() is True                                 # the agent record asks sex / age
+        assert dp["pending"][admin]["files"][0][1] == PDF
+        await dp["begin"](Msg(), [("doctor.jpg", b"DOCTOR")], None, "ru")       # the doctor sends a photo meanwhile
+        assert dp["pending"][admin]["files"] == [("doctor.jpg", b"DOCTOR")]
+        assert dp["agent_held"][admin][0][2] == PDF                             # the record waits, first in line
+        texts = [m.text for m in session.sent if isinstance(m, SendMessage)]
+        assert tr("agent_later", "ru") in texts
+        await dp["begin"](Msg(), [("doctor2.jpg", b"DOCTOR2")], None, "ru")     # photo over photo: nothing more held
+        assert len(dp["agent_held"][admin]) == 1
+        dp["pending"].pop(admin)                                                # the doctor answered
+        assert await dp["agent_pull"]() is True
+        assert dp["pending"][admin]["files"][0][1] == PDF and not dp["agent_held"]
+
+    asyncio.run(go())
+
+
+def test_d412_a_sixth_held_record_is_said_to_the_doctor(tmp_path, client):
+    from aiogram.methods import SendMessage
+
+    from ecgscan_bot.__main__ import AGENT_HOLD_MAX
+    from ecgscan_bot.texts import tr
+
+    admin, aid, key, session, make = _d412_setup(tmp_path, client)
+
+    async def go():
+        dp = make()
+        dp["pending"][admin] = {"files": [("doctor.jpg", b"DOCTOR")], "caption": None, "lang": "ru", "stage": "patient",
+                                "at": asyncio.get_running_loop().time()}
+        for _ in range(AGENT_HOLD_MAX + 1):
+            assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+            assert await dp["agent_pull"]() is True
+        assert len(dp["agent_held"][admin]) == AGENT_HOLD_MAX
+        texts = [m.text for m in session.sent if isinstance(m, SendMessage)]
+        assert texts == [tr("agent_dropped", "ru")]
+        for t in (tr("agent_dropped", "ru"), tr("agent_dropped", "uz"), tr("agent_later", "uz")):
+            assert aid not in t and ".pdf" not in t
+
+    asyncio.run(go())
