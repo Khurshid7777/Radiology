@@ -332,13 +332,16 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         ``agent`` (D412): the desk agent's record (id, kind, bytes) this question is about."""
         now = asyncio.get_running_loop().time()
         stage = first_question(caption)
-        before = live_pending(message.chat.id)
-        if before is not None and before.get("agent") and agent is None:
-            # D412: the doctor's own photo comes over an agent record's question: the record waits, first in line
-            held.setdefault(message.chat.id, []).insert(0, before["agent"])
+        chat = message.chat.id
+        before = live_pending(chat)
+        # D412: the doctor's own photo over an agent record's question: the record waits, first in line. The new
+        # question is set BEFORE any await, so a second photo at the same moment never puts the record back twice.
+        back = before.get("agent") if before is not None and agent is None else None
+        pending[chat] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
+                         "at": now, "message": message, "capture": capture, "agent": agent}
+        if back and store.agent_chat(back[0]) == chat:       # an agent switched off meanwhile: nothing to come back to
+            held.setdefault(chat, []).insert(0, back)
             await message.answer(tr("agent_later", lang))
-        pending[message.chat.id] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
-                                    "at": now, "message": message, "capture": capture, "agent": agent}
         await ask(message, stage, lang)
 
     async def ask(message: Message, stage: str, lang: str, again: bool = False) -> None:
@@ -530,12 +533,16 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 queue.append((aid, kind, data))
             else:
                 log.warning("agent: too many records held for a busy chat, one dropped")
-                await _Chat(chat).answer(tr("agent_dropped", store.lang(chat) or "ru"))     # D412: never silently
+                await _Chat(chat).answer(tr("agent_dropped", store.lang(chat) or "ru", n=AGENT_HOLD_MAX))  # D412
             return False
         lang = store.lang(chat) or "ru"
         log.info("agent: a %s record of %d bytes", kind, len(data))
         shim = _Chat(chat)
         await shim.answer(tr("agent_got", lang))
+        if live_pending(chat) is not None:
+            # D412 (review): the doctor's photo came while "agent_got" was being sent: never over it - wait first in line
+            held.setdefault(chat, []).insert(0, (aid, kind, data))
+            return False
         if cfg.mode == "analyze":
             await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang, agent=(aid, kind, data))
         return True

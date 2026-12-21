@@ -456,7 +456,11 @@ def _d412_setup(tmp_path, client):
     api = FakeApi()
     api.http, api.headers = client, {"X-API-Key": "k-bot"}
     session = Silent()
-    return admin, aid, key, session, lambda: build(cfg(api_key="k-bot"), Bot("42:TEST", session=session), api, store)
+    def make():
+        return build(cfg(api_key="k-bot"), Bot("42:TEST", session=session), api, store)
+
+    make.store = store
+    return admin, aid, key, session, make
 
 
 def test_d412_the_doctors_photo_over_an_agent_record_puts_the_record_back_first(tmp_path, client):
@@ -508,8 +512,58 @@ def test_d412_a_sixth_held_record_is_said_to_the_doctor(tmp_path, client):
             assert await dp["agent_pull"]() is True
         assert len(dp["agent_held"][admin]) == AGENT_HOLD_MAX
         texts = [m.text for m in session.sent if isinstance(m, SendMessage)]
-        assert texts == [tr("agent_dropped", "ru")]
-        for t in (tr("agent_dropped", "ru"), tr("agent_dropped", "uz"), tr("agent_later", "uz")):
+        assert texts == [tr("agent_dropped", "ru", n=AGENT_HOLD_MAX)]
+        assert str(AGENT_HOLD_MAX) in texts[0]
+        for t in (texts[0], tr("agent_dropped", "uz", n=AGENT_HOLD_MAX), tr("agent_later", "uz")):
             assert aid not in t and ".pdf" not in t
+
+    asyncio.run(go())
+
+
+def test_d412_two_doctor_photos_at_once_put_the_agent_record_back_once(tmp_path, client):
+    """Review D412: the new question is set before any await, so two photos arriving together never hold it twice."""
+    from aiogram.methods import SendMessage
+
+    admin, _aid, key, session, make = _d412_setup(tmp_path, client)
+
+    class Msg:
+        chat = type("C", (), {"id": admin, "type": "private"})()
+
+        async def answer(self, text, **kw):
+            await asyncio.sleep(0.01)                                # a send to Telegram takes a while
+            session.sent.append(SendMessage(chat_id=admin, text=text))
+
+    async def go():
+        dp = make()
+        assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+        assert await dp["agent_pull"]() is True
+        await asyncio.gather(dp["begin"](Msg(), [("a.jpg", b"A")], None, "ru"),
+                             dp["begin"](Msg(), [("b.jpg", b"B")], None, "ru"))
+        assert len(dp["agent_held"][admin]) == 1
+
+    asyncio.run(go())
+
+
+def test_d412_a_switched_off_agents_record_is_not_promised_back(tmp_path, client):
+    from aiogram.methods import SendMessage
+
+    from ecgscan_bot.texts import tr
+
+    admin, _aid, key, session, make = _d412_setup(tmp_path, client)
+
+    class Msg:
+        chat = type("C", (), {"id": admin, "type": "private"})()
+
+        async def answer(self, text, **kw):
+            session.sent.append(SendMessage(chat_id=admin, text=text))
+
+    async def go():
+        dp = make()
+        assert client.post("/miniapp/agent/upload", content=PDF, headers={"X-Agent-Key": key}).status_code == 200
+        assert await dp["agent_pull"]() is True
+        make.store.revoke_agents(admin)                                  # /agent off meanwhile
+        await dp["begin"](Msg(), [("doctor.jpg", b"DOCTOR")], None, "ru")
+        assert not dp["agent_held"].get(admin)
+        assert tr("agent_later", "ru") not in [m.text for m in session.sent if isinstance(m, SendMessage)]
 
     asyncio.run(go())
