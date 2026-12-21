@@ -85,6 +85,9 @@ def envelope_floor(env: np.ndarray, rpeaks: np.ndarray) -> float:
     return float(np.median(np.concatenate(mids))) if mids else 0.0
 
 
+MEDIAN_WIDE_MS = 140.0   # D413: a spike-free bound is taken only for a QRS this wide (a paced QRS ~150-200 ms)
+
+
 def qrs_bounds_envelope(
     signal: np.ndarray, rpeaks: np.ndarray, fs: float, *, hump_fraction: float | None = None,
     search_ms: float | None = None, max_ms: float | None = None, median_ms: float | None = None,
@@ -114,9 +117,6 @@ def qrs_bounds_envelope(
         wide = np.isfinite(on_m) & np.isfinite(off_m) & ((off_m - on_m) >= MEDIAN_WIDE_MS / 1000.0 * fs)
         return np.where(wide, on_m, on_r), np.where(wide, off_m, off_r)
     return _bounds_on(env, rpeaks, fs, hump, search_ms, max_ms)
-
-
-MEDIAN_WIDE_MS = 140.0   # D413: a spike-free bound is taken only for a QRS this wide (a paced QRS ~150-200 ms)
 
 
 def _bounds_on(env: np.ndarray, rpeaks: np.ndarray, fs: float, hump: float, search_ms: float | None,

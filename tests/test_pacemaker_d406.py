@@ -222,3 +222,27 @@ def test_d413_a_drawn_pacing_spike_no_longer_cuts_the_paced_qrs_short():
     narrow = w(*qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0))
     wide = w(*qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0, median_ms=30.0))
     assert narrow < 120 <= wide, (narrow, wide)
+
+
+def test_d413_a_narrow_beat_keeps_its_bounds_with_the_median():
+    """Review of D413: what sets C apart from A - a narrow own beat with an ordinary T and some noise keeps its
+    own bounds when median_ms is asked for (the spike-free bounds are taken only for a paced-wide QRS)."""
+    import numpy as np
+
+    from cardiolens.layer3_measure.delineation import qrs_bounds_envelope
+
+    fs, n = 500.0, 5000
+    t = np.arange(n) / fs
+    rng = np.random.default_rng(0)
+    beats = [0.8 + 0.85 * k for k in range(5)]
+    lead = rng.normal(0, 0.015, n)
+    for b in beats:
+        lead += 1.0 * np.exp(-0.5 * ((t - b) / 0.012) ** 2)                  # a narrow QRS
+        lead += 0.3 * np.exp(-0.5 * ((t - b - 0.28) / 0.05) ** 2)            # an ordinary T
+    sig = np.vstack([lead, 0.7 * lead])
+    rp = np.asarray([int(b * fs) for b in beats])
+    plain = qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0)
+    with_median = qrs_bounds_envelope(sig, rp, fs, search_ms=250.0, max_ms=260.0, median_ms=30.0)
+    assert np.allclose(plain[0], with_median[0], equal_nan=True)
+    assert np.allclose(plain[1], with_median[1], equal_nan=True)
+    assert float(np.nanmedian((plain[1] - plain[0]) / fs * 1000)) < 120
