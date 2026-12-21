@@ -44,7 +44,7 @@ _T = {
                   "Apparatdan yozuv olindi (noutbukdagi dastur orqali)."),
     "agent_later": ("Запись с аппарата отложена: сначала разберу это фото, потом вернусь к ней.",
                     "Apparatdan kelgan yozuv keyinga qoldirildi: avval shu rasmni ko‘rib chiqaman, keyin unga qaytaman."),
-    "agent_dropped": ("Запись с аппарата не принята: уже ждут {n} записей. Отправьте её с ноутбука ещё раз позже.",
+    "agent_dropped": ("Запись с аппарата не принята: очередь заполнена (мест: {n}). Отправьте её с ноутбука ещё раз позже.",
                       "Apparatdan kelgan yozuv qabul qilinmadi: {n} ta yozuv navbatda. Uni noutbukdan keyinroq qayta yuboring."),
     "agent_unset": ("Программа на ноутбуке не настроена: у бота нет ключа для сервера.",
                     "Noutbukdagi dastur sozlanmagan: botda server kaliti yo‘q."),
