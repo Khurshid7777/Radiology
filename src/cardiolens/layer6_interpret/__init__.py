@@ -103,6 +103,7 @@ def interpret(
     decision = decide_mode(
         data.mode, data.causal_graph, safety,
         min_overall=min_overall, quality_ok=quality_ok, digitized=digitized,
+        paced="paced_rhythm" in data.findings.codes(),
     )
     report.mode = decision.mode
     if decision.mode == "escalate":
