@@ -134,6 +134,7 @@ class Patient:
 
 
 SPEEDS_MM_S = (12.5, 25.0, 50.0)
+READ_SPEEDS_MM_S = (25.0, 50.0)          # D418: a photo is read at these only; 12.5 is understood and refused in words
 GAINS_MM_MV = (5.0, 10.0, 20.0)
 CHEST_GAINS_MM_MV = (2.5, 5.0, 10.0)          # SD-154 = the scanner's contract (gain_chest_mm_mv)
 _MIXED_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d)?)\s*/\s*(\d+(?:[.,]\d)?)\s*(?:мм|mm)\s*/\s*(?:мв|mv)")
@@ -167,7 +168,19 @@ def parse_scale(text: str | None) -> PaperScale:
     low = _MIXED_RE.sub(" ", low)
     gains = [float(v) for v in _GAIN_RE.findall(low)]
     gain = limb if limb is not None else next((v for v in gains if v in GAINS_MM_MV), None)
-    return PaperScale(next((v for v in speeds if v in SPEEDS_MM_S), None), gain, chest)
+    # D418: a sheet may print two speeds (Cardipia 800H: the leads at 25, the rhythm strip at 12.5): the readable one counts
+    speed = next((v for v in speeds if v in READ_SPEEDS_MM_S), None) or next((v for v in speeds if v in SPEEDS_MM_S), None)
+    return PaperScale(speed, gain, chest)
+
+
+def speed_refusal(scale: PaperScale | None, lang: str) -> str | None:
+    """D418: what to say when the doctor gives a paper speed no photo is read at (12.5 mm/s), else None."""
+    from ecgscan_bot.texts import tr
+
+    v = scale.paper_speed_mm_s if scale is not None else None
+    if v is None or v in READ_SPEEDS_MM_S:
+        return None
+    return tr("speed_unsupported", lang, v=f"{v:g}".replace(".", ","))
 
 
 def parse_caption(text: str | None) -> Patient:
@@ -791,6 +804,9 @@ def analyse(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, bytes]], lan
     Symptoms: those given by the buttons, else those written in the caption."""
     patient = parse_caption(caption)
     scale = scale if scale is not None else parse_scale(caption)
+    refusal = speed_refusal(scale, lang)
+    if refusal:                                    # D418: nothing is sent, the answer is in the doctor's language
+        return refusal, None, None
     if symptoms is None:
         symptoms, onset = parse_symptoms(caption)
     try:

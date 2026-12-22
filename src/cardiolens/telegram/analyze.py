@@ -414,6 +414,13 @@ def analyse_photo(path: str | Path, *, mode: str = "A", provider=None) -> tuple[
         return None, error_text(e)
 
 
+PHOTO_SPEEDS_MM_S = (25.0, 50.0)       # D418: the speeds a photo is read at (the scanner's contract)
+# The bot says the same in the doctor's language before it sends anything (ecgscan_bot.texts "speed_unsupported").
+SPEED_UNSUPPORTED = ("Ленту со скоростью {v} мм/с программа не читает — только 25 и 50 мм/с. Распечатайте ЭКГ на 25 мм/с и "
+                     "снимите её. Если {v} мм/с напечатано только у отдельной полосы, а основная часть листа — 25 мм/с, "
+                     "укажите 25 мм/с.")
+
+
 def digitize_photos(paths: list[str | Path], *, paper_speed_mm_s: float | None = None,
                     gain_mm_mv: float | None = None, gain_chest_mm_mv: float | None = None) -> SignalRepresentation:
     """Photos sent together as one record — the bot's album, the web page's upload (D155).
@@ -421,6 +428,8 @@ def digitize_photos(paths: list[str | Path], *, paper_speed_mm_s: float | None =
     (D123), as do photos of the parts of one three-channel strip (D125); one page in parts on
     the capture board is composed by the scanner (D145); anything else is read from the
     first photo that digitises. Raises ValueError with the reason in words (D142)."""
+    if paper_speed_mm_s is not None and paper_speed_mm_s not in PHOTO_SPEEDS_MM_S:
+        raise ValueError(SPEED_UNSUPPORTED.format(v=f"{paper_speed_mm_s:g}".replace(".", ",")))
     scale = {"paper_speed_mm_s": paper_speed_mm_s, "gain_mm_mv": gain_mm_mv, "gain_chest_mm_mv": gain_chest_mm_mv}
     if len(paths) == 1:
         try:

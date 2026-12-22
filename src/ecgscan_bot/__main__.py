@@ -64,6 +64,7 @@ from ecgscan_bot.logic import (
     scale_question,
     scale_ready,
     site_url,
+    speed_refusal,
     symptom_buttons,
     toggle_symptom,
     watched_group,
@@ -259,7 +260,9 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                               head=head, capture=capture)
             # SD-176: a refusal to read the photo: the capture page with live hints is one tap away (not when the
             # server was down: there is nothing to retake)
-            if aid is None and body is None and text != t("bot.server_error", lang) and cfg.mode == "analyze":
+            # nor when the paper speed is the reason: a new photo of the same print is refused again (D418)
+            if (aid is None and body is None and text not in (t("bot.server_error", lang), speed_refusal(scale, lang))
+                    and cfg.mode == "analyze"):
                 await offer_capture(message, lang, t("bot.retake", lang), own_message=False, button="bot.retake_btn")
         finally:
             busy.cancel()
@@ -330,6 +333,10 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         """D209: before the analysis, ask what the caption did not say — sex and age, then the
         doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken.
         ``agent`` (D412): the desk agent's record (id, kind, bytes) this question is about."""
+        refusal = speed_refusal(parse_scale(caption), lang)
+        if refusal:                      # D418: said at once, before the questions; an open question stays as it is
+            await message.answer(refusal)
+            return
         now = asyncio.get_running_loop().time()
         stage = first_question(caption)
         chat = message.chat.id
