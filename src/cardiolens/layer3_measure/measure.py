@@ -885,7 +885,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                                                                      if said_paced else "D220") + ")")
         # D236: a wide QRS (bundle branch block) often has no quiet envelope within +-150 ms of R, so the
         # beat came back empty and its dwt bounds (which cut a BBB at 60-100 ms) stood in. Those beats are
-        # retried with a wider search -- for the QRS width only (D238): the PR / QT marks keep the bounds
+        # retried with a wider search -- for the QRS width (D238) and ST (D416): the PR / QT marks keep the bounds
         # below, since a retried onset moved them on digitised pages (scanner standard_m3: 3 silent errors).
         digitised = bool(getattr(sig.provenance, "digitized", False)) or sig.source in ("image", "telegram-photo")
         # D261: a clean read of the ECG scanner keeps the D236 retry (a complete BBB on a clean scan read
@@ -942,7 +942,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         # the envelope found no beat (mixing them pulled a BBB median down to the dwt width).
         qrs_list = ([w_off[i] - w_on[i] for i in range(n_beats) if env_found[i] and w_off[i] > w_on[i]]
                     if not digitised else [])   # D256: digitised pages keep the pre-D236 width
-        # D239: the width rests on retried beats (their bounds are not the ones PR / QT / ST use).
+        # D239: the width rests on retried beats (their bounds are not the ones PR / QT use).
         retried = [i for i in range(n_beats) if env_found[i] and lost[i]]
         m.qrs_width_from_retry = bool(qrs_list) and not digitised and len(retried) > 0.5 * len(qrs_list)
         if not qrs_list:

@@ -10,7 +10,7 @@ M = sys.modules["cardiolens.layer3_measure.measure"]
 ON_S, OFF_S = 0.04, 0.15
 
 
-def _measured(monkeypatch, lost, *, digitized=False):
+def _measured(monkeypatch, lost, *, digitized=False, notes=()):
     """measure() with the usual search blind on the ``lost`` beats -> (m, beats' bounds as ST got them, rpeaks, fs)."""
     got = {}
 
@@ -32,6 +32,7 @@ def _measured(monkeypatch, lost, *, digitized=False):
     monkeypatch.setattr(M, "_measure_st", st)
     sig = generate_synthetic_ecg(bbb="lbbb", qrs_width_scale=1.9)
     sig.provenance.digitized = digitized
+    sig.provenance.notes = list(notes)
     return M.measure(sig), got
 
 
@@ -44,16 +45,34 @@ def test_lost_beats_give_st_the_found_bounds_and_the_others_keep_theirs(monkeypa
 
 def test_pr_and_qt_do_not_take_the_found_bounds(monkeypatch):
     seen = {}
-    real = M.qt_multilead
+    real_qt, real_pr = M.qt_multilead, M._pr_multilead
 
     def qt(signal, names, rpeaks, on, off, fs, **kw):
-        seen.update(off=np.array(off), rp=np.asarray(rpeaks, dtype=float), fs=fs)
-        return real(signal, names, rpeaks, on, off, fs, **kw)
+        seen.update(qt_on=np.array(on), qt_off=np.array(off))
+        return real_qt(signal, names, rpeaks, on, off, fs, **kw)
+
+    def pr(sig, on, *a):
+        seen.update(pr_on=np.array(on))
+        return real_pr(sig, on, *a)
 
     monkeypatch.setattr(M, "qt_multilead", qt)
+    monkeypatch.setattr(M, "_pr_multilead", pr)
     _, g = _measured(monkeypatch, slice(None))
-    assert not np.allclose(np.nan_to_num(seen["off"]), seen["rp"] + OFF_S * seen["fs"])
+    found_on, found_off = g["rp"] - ON_S * g["fs"], g["rp"] + OFF_S * g["fs"]
+    assert np.allclose(g["on"], found_on) and np.allclose(g["off"], found_off)          # ST has them
+    assert not np.allclose(np.nan_to_num(seen["qt_off"]), found_off)
+    for k in ("qt_on", "pr_on"):
+        assert not np.allclose(np.nan_to_num(seen[k]), found_on), k
+
+
+def test_a_clean_read_of_the_scanner_goes_the_recordings_way(monkeypatch):
+    """D261: such a page is measured as a recording, so its ST takes the found bounds too; a warned read does not."""
+    _, g = _measured(monkeypatch, slice(None), digitized=True, notes=["ecgscan read"])
     assert np.allclose(g["off"], g["rp"] + OFF_S * g["fs"])
+    warned = ["ecgscan read", "warnings: " + min(M._RETRY_BLOCKING_WARNINGS)]
+    monkeypatch.undo()
+    _, g = _measured(monkeypatch, slice(None), digitized=True, notes=warned)
+    assert not np.allclose(np.nan_to_num(g["off"]), g["rp"] + OFF_S * g["fs"])
 
 
 def test_an_ordinary_photo_has_no_retry_so_st_is_as_before(monkeypatch):
