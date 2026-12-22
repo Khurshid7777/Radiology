@@ -47,4 +47,12 @@ def test_mode_b_sends_a_paced_record_to_a_doctor_with_the_right_reason(kw, criti
 def test_mode_b_on_the_whole_pipeline():
     r = _paced("B")
     assert "paced_rhythm" in r.findings.codes()
-    assert r.report.mode == "escalate" and "артефакт" not in (r.report.escalation_reason or "")
+    # the reason itself: a low confidence alone would escalate too and hide a lost wiring in interpret()
+    assert r.report.mode == "escalate" and "электрокардиостимулятора" in (r.report.escalation_reason or "")
+
+
+def test_the_uzbek_page_has_the_new_reason():
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "src/cardiolens/api/static/index.html").read_text(encoding="utf-8")
+    assert f"'{_paced('B').report.escalation_reason}':" in page
