@@ -121,7 +121,7 @@ class Measurements(BaseModel):
     pr_std_ms: float | None = None            # beat-to-beat PR variability (AV dissociation gate)
     qrs_v1_terminal_positive: bool | None = None  # terminal forces in V1 (R' -> RBBB)
     rsr_prime_lead: str | None = None  # D229: lead (V1/V2) with an r' after the S on the median beat
-    qrs_width_from_retry: bool = False  # D239: the QRS width needed the wider search; ST bounds are short
+    qrs_width_from_retry: bool = False  # D239: the QRS width needed the wider search (ST: D416)
     pr_multilead_ms: float | None = None  # D250: PR from the multi-lead P onset (D242 way); rules do not read it
     pr_onset_offset_ms: float = 0.0  # D290: added to intervals.pr_ms (LUDB onset); WPW rules undo it (thresholds predate it)
     pr_beats: int | None = None  # D250: beats behind intervals.pr_ms (rhythm lead; dwt fallback included)
