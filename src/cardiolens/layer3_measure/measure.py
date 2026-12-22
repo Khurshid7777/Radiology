@@ -901,6 +901,8 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                                             search_ms=QRS_RETRY_SEARCH_MS)
             w_on, w_off = np.where(lost, on2, w_on), np.where(lost, off2, w_off)
         env_found = np.isfinite(w_on) & np.isfinite(w_off)
+        # D416: ST needs the true J point, so a retried beat gives ST its found bounds; PR / QT keep theirs (D238).
+        st_from_retry = lost & env_found
         p_on = p_off = None
         waves = _delineate(cleaned, rpeaks, fs)
         if waves is not None:
@@ -1010,7 +1012,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             m.pr_onset_offset_ms = PR_ONSET_OFFSET_MS
 
         # ST measured off the envelope QRS offsets (J points), PR-segment baseline.
-        _measure_st(sig, rpeaks, qrs_on, qrs_off, m)
+        _measure_st(sig, rpeaks, np.where(st_from_retry, w_on, qrs_on), np.where(st_from_retry, w_off, qrs_off), m)
 
         # Atrial activity independent of the QRS: flutter / AV dissociation (§7.1).
         atrial_leads = {ln: sig.lead(ln).astype(np.float64)
