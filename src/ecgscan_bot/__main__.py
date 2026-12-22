@@ -261,7 +261,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             # SD-176: a refusal to read the photo: the capture page with live hints is one tap away (not when the
             # server was down: there is nothing to retake)
             # nor when the paper speed is the reason: a new photo of the same print is refused again (D418)
-            if (aid is None and body is None and text not in (t("bot.server_error", lang), speed_refusal(scale, lang))
+            if (aid is None and body is None and text not in (t("bot.server_error", lang), speed_refusal(scale, lang, files))
                     and cfg.mode == "analyze"):
                 await offer_capture(message, lang, t("bot.retake", lang), own_message=False, button="bot.retake_btn")
         finally:
@@ -292,7 +292,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         given = parse_caption(caption).given
 
         async def send(uid: int, lang: str) -> None:
-            mine = render(body, lang, scale, given) if body else text
+            mine = render(body, lang, scale, given) if body else (speed_refusal(scale, lang, files) or text)     # D418
             await send_result(uid, mine, aid, body, files, caption, lang, scale, None, None, None,
                               head=group_head(chat.title, url, lang), overlay=overlay, pdf=pdf)
 
@@ -333,7 +333,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         """D209: before the analysis, ask what the caption did not say — sex and age, then the
         doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken.
         ``agent`` (D412): the desk agent's record (id, kind, bytes) this question is about."""
-        refusal = speed_refusal(parse_scale(caption), lang)
+        refusal = speed_refusal(parse_scale(caption), lang, files)
         if refusal:                      # D418: said at once, before the questions; an open question stays as it is
             await message.answer(refusal)
             return
@@ -811,6 +811,11 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             if refusal:
                 await message.answer(refusal)
                 return
+            # D418: a speed no photo is read at: said at once (an album waits for all its captions, then begin() says it)
+            bad_speed = speed_refusal(parse_scale(message.caption), lang) if cfg.mode == "analyze" else None
+            if bad_speed and not message.media_group_id:
+                await message.answer(bad_speed)
+                return
             buf = io.BytesIO()
             if message.photo:     # D209: the largest size Telegram kept, read in the coarse mode (D170)
                 await bot.download(message.photo[-1], destination=buf)
@@ -819,7 +824,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 # (once per album: only with its first photo).
                 # SD-144: with the capture page's button, the original is one tap away.
                 first = not message.media_group_id or message.media_group_id not in albums
-                if cfg.mode == "analyze" and first and not await offer_capture(
+                if cfg.mode == "analyze" and first and not bad_speed and not await offer_capture(
                         message, lang, tr("compressed", lang) + "\n\n" + t("bot.recapture", lang), own_message=False):
                     await message.answer(tr("compressed", lang))
             else:
@@ -1045,6 +1050,11 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             return
         if p is None:
             await message.answer(t("bot.welcome", lang))
+            return
+        # D418: an unreadable speed named in the answer: said, and the photo and the question stay
+        refusal = speed_refusal(parse_scale(message.text), p["lang"], p["files"], open_question=True)
+        if refusal:
+            await message.answer(refusal)
             return
         if p["stage"] == "patient":
             if patient_answer(message.text) is None:

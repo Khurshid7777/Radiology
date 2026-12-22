@@ -135,15 +135,23 @@ _T = {
     "group_head": ("📥 Из группы «{title}»", "📥 «{title}» guruhidan"),
     # D404: the paper speed and gain are confirmed by the user before a photo's result is shown.
     "scale_ask": (("Перед результатом проверьте скорость и усиление на ленте (аппарат печатает их внизу или вверху, "
-                   "например «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}"),
+                   "например «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}\nЛента 12,5 мм/с не читается — распечатайте на 25 мм/с."),
                   ("Natijadan oldin lentadagi tezlik va kuchaytirishni tekshiring (apparat ularni pastda yoki tepada "
-                   "bosadi, masalan «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}")),
-    "speed_unsupported": (("Ленту со скоростью {v} мм/с программа не читает — только 25 и 50 мм/с. Распечатайте ЭКГ на "
-                           "25 мм/с и пришлите новый снимок. Если {v} мм/с напечатано только у отдельной полосы, а основная "
-                           "часть листа — 25 мм/с, пришлите снимок ещё раз с подписью «25 мм/с»."),     # D418
-                          ("Dastur {v} mm/s tezlikdagi lentani o‘qimaydi — faqat 25 va 50 mm/s. EKGni 25 mm/s tezlikda "
-                           "chop eting va yangi surat yuboring. Agar {v} mm/s faqat alohida chiziqda bosilgan bo‘lib, "
-                           "varaqning asosiy qismi 25 mm/s bo‘lsa, suratni «25 mm/s» izohi bilan qayta yuboring.")),
+                   "bosadi, masalan «50 mm/sec 10 mm/mV»):\n{lines}\n{tail}\n12,5 mm/s tezlikdagi lenta o‘qilmaydi — 25 mm/s "
+                   "tezlikda chop eting.")),
+    # D418: the Uzbek of these three is not yet checked by a native speaker
+    "speed_unsupported": (("Ленту со скоростью {v} мм/с программа не читает — только 25 и 50 мм/с. Распечатайте ЭКГ на 25 мм/с; "
+                           "если аппарат не печатает из памяти, снимите новую ЭКГ на 25 мм/с."),
+                          ("Dastur {v} mm/s tezlikdagi lentani o‘qimaydi — faqat 25 va 50 mm/s tezlikdagilarni. EKGni 25 mm/s "
+                           "tezlikda chop eting; apparat xotiradan chop etmasa, 25 mm/s tezlikda yangi EKG oling.")),
+    "speed_send_again": (("Если так напечатана только отдельная полоса ритма, а основная часть листа — 25 мм/с, пришлите снимок "
+                          "ещё раз с подписью «25 мм/с»."),
+                         ("Agar faqat alohida ritm lentasi shunday bosilgan bo‘lib, varaqning asosiy qismi 25 mm/s bo‘lsa, "
+                          "suratni «25 mm/s» deb yozib qayta yuboring.")),
+    "speed_answer_again": (("Если так напечатана только отдельная полоса ритма, а основная часть листа — 25 мм/с, ответьте на вопрос "
+                            "ещё раз без этой скорости — снимок я сохранил."),
+                           ("Agar faqat alohida ritm lentasi shunday bosilgan bo‘lib, varaqning asosiy qismi 25 mm/s bo‘lsa, "
+                            "savolga bu tezliksiz qayta javob bering — surat saqlangan.")),
     "scale_speed_line": ("• скорость: {value}", "• tezlik: {value}"),
     "scale_gain_line": ("• усиление: {value}", "• kuchaytirish: {value}"),
     "scale_src_user": ("указано вами", "siz ko‘rsatgansiz"),

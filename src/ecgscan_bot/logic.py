@@ -133,12 +133,13 @@ class Patient:
         return (self.age_years is not None or self.age_days is not None) and self.sex is not None
 
 
-SPEEDS_MM_S = (12.5, 25.0, 50.0)
-READ_SPEEDS_MM_S = (25.0, 50.0)          # D418: a photo is read at these only; 12.5 is understood and refused in words
+READ_SPEEDS_MM_S = (25.0, 50.0)          # D418: a photo is read at these only
+SPEEDS_MM_S = (5.0, 6.25, 10.0, 12.5, 25.0, 50.0, 100.0)     # what a recorder may print: the rest is refused in words
 GAINS_MM_MV = (5.0, 10.0, 20.0)
 CHEST_GAINS_MM_MV = (2.5, 5.0, 10.0)          # SD-154 = the scanner's contract (gain_chest_mm_mv)
 _MIXED_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d)?)\s*/\s*(\d+(?:[.,]\d)?)\s*(?:мм|mm)\s*/\s*(?:мв|mv)")
-_SPEED_RE = re.compile(r"(\d{1,2}(?:[.,]5)?)\s*(?:мм|mm)\s*/\s*(?:сек|с|sec|s)(?![\w])", re.IGNORECASE)
+_SPEED_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:мм|mm)\s*(?:/|в)\s*"
+                       r"(?:секунду|сек|с|soniya|sekund|sek|sec|s)(?![\w])", re.IGNORECASE)
 _GAIN_RE = re.compile(r"(\d{1,2})\s*(?:мм|mm)\s*/\s*(?:мв|mv)(?![\w])", re.IGNORECASE)
 
 
@@ -168,19 +169,30 @@ def parse_scale(text: str | None) -> PaperScale:
     low = _MIXED_RE.sub(" ", low)
     gains = [float(v) for v in _GAIN_RE.findall(low)]
     gain = limb if limb is not None else next((v for v in gains if v in GAINS_MM_MV), None)
-    # D418: a sheet may print two speeds (Cardipia 800H: the leads at 25, the rhythm strip at 12.5): the readable one counts
-    speed = next((v for v in speeds if v in READ_SPEEDS_MM_S), None) or next((v for v in speeds if v in SPEEDS_MM_S), None)
+    # D418: two different speeds (Cardipia 800H prints the leads at 25 and the rhythm strip at 12.5; "12.5, not 25"):
+    # the bot does not pick one, the speed question (D404) asks
+    named = {v for v in speeds if v in SPEEDS_MM_S}
+    speed = named.pop() if len(named) == 1 or (named and not named & set(READ_SPEEDS_MM_S)) else None
     return PaperScale(speed, gain, chest)
 
 
-def speed_refusal(scale: PaperScale | None, lang: str) -> str | None:
-    """D418: what to say when the doctor gives a paper speed no photo is read at (12.5 mm/s), else None."""
+def is_signal_file(name: str, data: bytes) -> bool:
+    """A digital record (the desk agent's DICOM or XML): it carries its own time, the paper speed is not its."""
+    return (data[128:132] == b"DICM" or data[:64].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"<")
+            or name.lower().endswith((".dcm", ".xml")))
+
+
+def speed_refusal(scale: PaperScale | None, lang: str, files: list[tuple[str, bytes]] | None = None,
+                  open_question: bool = False) -> str | None:
+    """D418: what to say when the doctor gives a paper speed no photo is read at (12.5 mm/s), else None.
+    ``files``: digital records are not refused. ``open_question``: the bot keeps the photo and waits for the answer."""
     from ecgscan_bot.texts import tr
 
     v = scale.paper_speed_mm_s if scale is not None else None
-    if v is None or v in READ_SPEEDS_MM_S:
+    if v is None or v in READ_SPEEDS_MM_S or (files and all(is_signal_file(*f) for f in files)):
         return None
-    return tr("speed_unsupported", lang, v=f"{v:g}".replace(".", ","))
+    return tr("speed_unsupported", lang, v=f"{v:g}".replace(".", ",")) + " " + \
+        tr("speed_answer_again" if open_question else "speed_send_again", lang)
 
 
 def parse_caption(text: str | None) -> Patient:
@@ -683,7 +695,7 @@ def apply_choice(scale: PaperScale, choice: str) -> PaperScale:
         v = float(value) if value else None
     except ValueError:                                # a forged button: nothing changes
         return scale
-    if key == "s" and (v is None or v in SPEEDS_MM_S):
+    if key == "s" and (v is None or v in READ_SPEEDS_MM_S):
         return replace(scale, paper_speed_mm_s=v)
     if key == "g" and (v is None or v in GAINS_MM_MV):
         return replace(scale, gain_mm_mv=v)
@@ -701,7 +713,7 @@ def found_scale(body: dict | None) -> tuple[float | None, float | None]:
     sc = (body or {}).get("scale") or {}
     speed = sc.get("paper_speed_mm_s") if sc.get("speed_source") else None
     gain = sc.get("gain_mm_mv") if sc.get("gain_source") else None
-    return (float(speed) if speed in SPEEDS_MM_S else None, float(gain) if gain in GAINS_MM_MV else None)
+    return (float(speed) if speed in READ_SPEEDS_MM_S else None, float(gain) if gain in GAINS_MM_MV else None)
 
 
 def needs_scale_confirm(body: dict | None) -> bool:
@@ -804,7 +816,7 @@ def analyse(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, bytes]], lan
     Symptoms: those given by the buttons, else those written in the caption."""
     patient = parse_caption(caption)
     scale = scale if scale is not None else parse_scale(caption)
-    refusal = speed_refusal(scale, lang)
+    refusal = speed_refusal(scale, lang, files)
     if refusal:                                    # D418: nothing is sent, the answer is in the doctor's language
         return refusal, None, None
     if symptoms is None:

@@ -416,8 +416,8 @@ def analyse_photo(path: str | Path, *, mode: str = "A", provider=None) -> tuple[
 
 PHOTO_SPEEDS_MM_S = (25.0, 50.0)       # D418: the speeds a photo is read at (the scanner's contract)
 # The bot says the same in the doctor's language before it sends anything (ecgscan_bot.texts "speed_unsupported").
-SPEED_UNSUPPORTED = ("Ленту со скоростью {v} мм/с программа не читает — только 25 и 50 мм/с. Распечатайте ЭКГ на 25 мм/с и "
-                     "снимите её. Если {v} мм/с напечатано только у отдельной полосы, а основная часть листа — 25 мм/с, "
+SPEED_UNSUPPORTED = ("Ленту со скоростью {v} мм/с программа не читает — только 25 и 50 мм/с. Распечатайте ЭКГ на 25 мм/с; "
+                     "если аппарат не печатает из памяти, снимите новую ЭКГ на 25 мм/с. Если {v} мм/с напечатано только у отдельной полосы, а основная часть листа — 25 мм/с, "
                      "укажите 25 мм/с.")
 
 

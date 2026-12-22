@@ -369,6 +369,7 @@
       <summary>Где посмотреть скорость и усиление?</summary>
       <div class="hint">Посмотрите на край ленты: аппарат печатает там скорость и усиление (например,
       «50 мм/сек, 20 мм/мВ»). Если они не 25 и 10 — выберите их здесь, иначе ЧСС и амплитуды будут неверны.</div>
+      <div class="hint">Лента 12,5 мм/с не читается — распечатайте на 25 мм/с.</div>
     </details>
     <div class="notice" id="filewarn"></div>
     <div class="notice hidden" id="rotbox">
@@ -598,6 +599,7 @@ const UZ = {
   'Скорость ленты': 'Lenta tezligi',
   'авто (обычно 25 мм/с)': 'avto (odatda 25 mm/s)',
   '25 мм/с': '25 mm/s', '50 мм/с': '50 mm/s',
+  'Лента 12,5 мм/с не читается — распечатайте на 25 мм/с.': '12,5 mm/s tezlikdagi lenta o‘qilmaydi — 25 mm/s tezlikda chop eting.',
   'Усиление': 'Kuchaytirish',
   'авто (обычно 10 мм/мВ)': 'avto (odatda 10 mm/mV)',
   '10 мм/мВ': '10 mm/mV', '20 мм/мВ': '20 mm/mV', '5 мм/мВ': '5 mm/mV',
@@ -1217,6 +1219,7 @@ function askScale(d) {
       <div>• ${L('скорость', 'tezlik')}: ${esc(val(fs, sc.speed_source, su))}</div>
       <div>• ${L('усиление', 'kuchaytirish')}: ${esc(val(fg, sc.gain_source, gu))}</div>
       <div class="seg4">${[25, 50].map(v => btn(v, cs, su, 's')).join('')}</div>
+      <div class="muted">${esc(L('Лента 12,5 мм/с не читается — распечатайте на 25 мм/с.', '12,5 mm/s tezlikdagi lenta o‘qilmaydi — 25 mm/s tezlikda chop eting.'))}</div>
       <div class="seg4">${[5, 10, 20].map(v => btn(v, cg, gu, 'g')).join('')}</div>
       ${askPace ? `<div>• ${esc(L('кардиостимулятор у пациента: по фото не определяется — выберите', 'bemorda kardiostimulyator: fotodan aniqlanmaydi — tanlang'))}</div>
       <div class="seg4">${pbtn('no', L('ЭКС нет', 'EKS yo‘q'))}${pbtn('yes', L('ЭКС есть', 'EKS bor'))}</div>` : ''}

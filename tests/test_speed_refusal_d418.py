@@ -16,6 +16,7 @@ def test_the_site_no_longer_offers_it():
     for tag in ("button", "option"):
         values = re.findall(rf'<{tag}[^>]*(?:data-v|value)="([\d.]+)"[^>]*>[^<]*мм/с</{tag}>', PAGE)
         assert values == ["25", "50"], tag
+    assert PAGE.count("Лента 12,5 мм/с не читается — распечатайте на 25 мм/с.") == 3      # the hint, its Uzbek, the question
 
 
 @pytest.mark.parametrize("speed,said", [("12.5", "12,5 мм/с"), ("100", "100 мм/с")])

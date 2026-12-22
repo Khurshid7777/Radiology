@@ -433,9 +433,10 @@ def _allowed(v: float | None, values: tuple[float, ...]) -> float | None:
     """A paper speed or gain the recorders print, else None (auto)."""
     if v is None or v <= 0:
         return None
-    if not any(abs(v - x) < 1e-6 for x in values):
+    near = next((x for x in values if abs(v - x) < 1e-6), None)
+    if near is None:
         raise ValueError(f"unsupported value {v:g} (allowed: {', '.join(f'{x:g}' for x in values)})")
-    return float(v)
+    return float(near)
 
 
 @app.post("/api/analyze")
