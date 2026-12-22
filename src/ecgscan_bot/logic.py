@@ -138,8 +138,11 @@ SPEEDS_MM_S = (5.0, 6.25, 10.0, 12.5, 25.0, 50.0, 100.0)     # what a recorder m
 GAINS_MM_MV = (5.0, 10.0, 20.0)
 CHEST_GAINS_MM_MV = (2.5, 5.0, 10.0)          # SD-154 = the scanner's contract (gain_chest_mm_mv)
 _MIXED_RE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d)?)\s*/\s*(\d+(?:[.,]\d)?)\s*(?:мм|mm)\s*/\s*(?:мв|mv)")
-_SPEED_RE = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:мм|mm)\s*(?:/|в)\s*"
-                       r"(?:секунду|сек|с|soniya|sekund|sek|sec|s)(?![\w])", re.IGNORECASE)
+# D418: 6.25 and 12.5 are the only fractions ("12,50" is not 50), so "м,50 мм/с" and "45,25 мм/с" stay 50 and 25;
+# a bare "с" only after the slash: "стент 10 мм в с/3" (the middle third) is no speed.
+_SEC = r"(?:секунду|сек|soniya|sekund|sek|sec)"
+_SPEED_RE = re.compile(rf"(?<!\d)(6[.,]25|12[.,]5|\d{{1,3}})(?:(?<=[.,]5)0|[.,]0)?\s*(?:мм|mm)\s*(?:/\s*(?:{_SEC}|с|s)|в\s+{_SEC})(?!\w)",
+                       re.IGNORECASE)
 _GAIN_RE = re.compile(r"(\d{1,2})\s*(?:мм|mm)\s*/\s*(?:мв|mv)(?![\w])", re.IGNORECASE)
 
 
@@ -816,6 +819,8 @@ def analyse(cfg: BotConfig, api: AnalyzeApi, files: list[tuple[str, bytes]], lan
     Symptoms: those given by the buttons, else those written in the caption."""
     patient = parse_caption(caption)
     scale = scale if scale is not None else parse_scale(caption)
+    if files and all(is_signal_file(*f) for f in files):
+        scale = PaperScale(pacemaker=scale.pacemaker)     # D418: a digital record has no paper: no speed or gain goes with it
     refusal = speed_refusal(scale, lang, files)
     if refusal:                                    # D418: nothing is sent, the answer is in the doctor's language
         return refusal, None, None

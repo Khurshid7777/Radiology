@@ -48,12 +48,12 @@ class Seen(Api):
         return super().analyze(files, **kw)
 
 
-def _sent(tmp_path, monkeypatch, *updates):
+def _sent(tmp_path, monkeypatch, *updates, **kw):
     monkeypatch.delenv(PUBLIC_URL_ENV, raising=False)
     from ecgscan_bot.access import AccessStore
 
     api = Seen()
-    return api, [m for m in run(scan_cfg(), api, AccessStore(tmp_path / "a.json"), *updates) if isinstance(m, SendMessage)]
+    return api, [m for m in run(scan_cfg(), api, AccessStore(tmp_path / "a.json"), *updates, **kw) if isinstance(m, SendMessage)]
 
 
 @pytest.mark.parametrize("lang", ["ru", "uz"])
@@ -70,6 +70,20 @@ def test_a_compressed_photo_gets_no_capture_button_either(tmp_path, monkeypatch)
     assert api.calls == 0 and len(sent) == 1 and NO["ru"] in sent[0].text and sent[0].reply_markup is None
 
 
+def test_an_album_is_refused_once_without_a_question_or_a_capture_button(tmp_path, monkeypatch):
+    monkeypatch.setattr("ecgscan_bot.__main__.ALBUM_WAIT_S", 0.6)     # longer than the 0.4 s between two updates
+    photos = []
+    for uid, caption in ((1, "12,5 мм/с"), (2, None)):
+        up = photo_update(ADMIN, "private", ADMIN, uid).model_dump()
+        up["message"].update(caption=caption, media_group_id="alb")
+        photos.append(Update.model_validate(up))
+    api, sent = _sent(tmp_path, monkeypatch, *photos, text("/none", 3), settle=0.4)
+    sent = [m for m in sent if m.text != t("bot.welcome", "ru")]       # the answer to the last text, which only gives time
+    got, said = sent
+    assert api.calls == 0 and got.text == t("bot.received", "ru") and NO["ru"] in said.text
+    assert got.reply_markup is None and said.reply_markup is None
+
+
 def test_a_refusal_leaves_an_open_question_alone(tmp_path, monkeypatch):
     api, sent = _sent(tmp_path, monkeypatch, doc(None), doc("12,5 мм/с", uid=2), text("54 м", 3), text("-", 4))
     assert api.calls == 1 and sum(NO["ru"] in m.text for m in sent) == 1
@@ -84,11 +98,12 @@ def test_the_speed_in_an_answer_is_refused_and_the_photo_is_kept(tmp_path, monke
 
 
 @pytest.mark.parametrize("record", [DICOM, XML])
-def test_a_digital_record_is_never_refused_for_the_paper_speed(record):
-    """Review: the desk agent's DICOM was dropped when the doctor's answer named 12.5 mm/s."""
+@pytest.mark.parametrize("speed", ["12,5", "10", "6,25", "25"])
+def test_a_digital_record_goes_without_a_paper_speed(record, speed):
+    """Review: the desk agent's DICOM was dropped when the doctor's answer named a speed the server does not take."""
     api = Seen()
-    analyse(scan_cfg(), api, [record], "ru", "54 м 12,5 мм/с")
-    assert api.calls == 1
+    analyse(scan_cfg(), api, [record], "ru", f"54 м {speed} мм/с 20 мм/мВ")
+    assert api.calls == 1 and api.scales == [None]
     said, _, body = analyse(scan_cfg(), api, [JPG], "ru", "54 м 12,5 мм/с")
     assert api.calls == 1 and body is None and NO["ru"] in said
 
@@ -125,13 +140,28 @@ def test_the_agents_dicom_survives_the_speed_in_the_answer(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("caption,speed", [
-    ("25 мм/с", 25.0), ("50 мм/с", 50.0), ("25 мм/с 10 мм/мВ, 25 мм/с", 25.0), ("12,5 мм/с", 12.5), ("12,50 мм/с", 12.5),
-    ("6,25 мм/с", 6.25), ("100 мм/с", 100.0), ("12.5 mm/sek", 12.5), ("12,5 mm/soniya", 12.5), ("12,5 мм в сек", 12.5),
-    ("25 мм/с, полоса 12,5 мм/с", None), ("12,5 мм/с, не 25 мм/с", None), ("25 мм/с или 50 мм/с", None), ("33 мм/с", None)])
+    ("25 мм/с", 25.0), ("50 мм/с", 50.0), ("25 мм/с 10 мм/мВ, 25 мм/с", 25.0), ("25,0 мм/с", 25.0), ("12,5 мм/с", 12.5),
+    ("12,50 мм/с", 12.5), ("6,25 мм/с", 6.25), ("100 мм/с", 100.0), ("12.5 mm/sek", 12.5), ("12,5 mm/soniya", 12.5),
+    ("12,5 мм в сек", 12.5), ("25 мм/с, полоса 12,5 мм/с", None), ("12,5 мм/с, не 25 мм/с", None),
+    ("25 мм/с или 50 мм/с", None), ("33 мм/с", None), ("125 мм/с", None)])
 def test_what_is_understood_and_two_speeds_are_asked_about(caption, speed):
     assert parse_scale(caption).paper_speed_mm_s == speed
     assert parse_caption(caption).age_years is None, "a speed is not an age"
     assert parse_caption("54 м " + caption).age_years == 54
+
+
+@pytest.mark.parametrize("caption,speed,age", [
+    ("м,50 мм/с,10 мм/мВ", 50.0, None), ("ж,25 мм/с", 25.0, None), ("лента.50 мм/с м", 50.0, None), ("54 м,50 мм/с", 50.0, 54),
+    ("муж 45,25 мм/с", 25.0, 45), ("56,25 мм/с", 25.0, 56)])
+def test_a_comma_without_a_space_does_not_make_the_speed_an_age(caption, speed, age):
+    """Review 2: "ж,25 мм/с" became a 25-year-old and the age was not asked."""
+    assert (parse_scale(caption).paper_speed_mm_s, parse_caption(caption).age_years) == (speed, age)
+
+
+@pytest.mark.parametrize("words", ["стент 10 мм в с/3 ПКА", "стент 3,0х25 мм в с/3 ПМЖВ", "ST 5 мм в с V2", "СОЭ 10 мм/ч",
+                                   "ST 2 мм в V2 и с болью", "аорта 38 мм, с 2019 года"])
+def test_clinical_words_are_no_speed(words):
+    assert parse_scale(words).paper_speed_mm_s is None
 
 
 def test_only_an_unreadable_speed_is_refused():
@@ -143,3 +173,18 @@ def test_only_an_unreadable_speed_is_refused():
 def test_the_speed_question_says_what_is_not_read():
     for lang, word in (("ru", "Лента 12,5 мм/с не читается"), ("uz", "12,5 mm/s tezlikdagi lenta o‘qilmaydi")):
         assert word in tr("scale_ask", lang, lines="", tail="") and t("bot.received", lang)
+
+
+def test_a_group_photo_is_refused_to_each_administrator_in_their_language(tmp_path):
+    import test_bot_group as G
+
+    from ecgscan_bot.access import AccessStore
+
+    store = AccessStore(tmp_path / "a.json")
+    store.set_group(G.GROUP, "ЭКГ клуб", True)
+    store.set_lang(222, "uz")
+    up = photo_update(G.GROUP, "supergroup", 999).model_dump()
+    up["message"]["caption"] = "12,5 мм/с"
+    api = G.FakeApi()
+    words = {m.chat_id: m.text for m in G.run(G.cfg(), api, store, Update.model_validate(up)) if isinstance(m, SendMessage)}
+    assert api.calls == 0 and NO["ru"] in words[111] and NO["uz"] in words[222]
