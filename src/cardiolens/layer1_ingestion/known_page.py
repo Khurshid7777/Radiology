@@ -28,6 +28,7 @@ STEP_MM = 75.0               # how far from a known point the next mark may be
 MIN_FOUND, MIN_LAID = 0.8, 0.9
 CHECK_MM = 18.0
 HIDDEN_COST = 0.25           # of a column passed under a printed mark: on ink 0, on bare paper 1
+HOME_COST = 0.001            # of a column passed a pixel away from the lead's own printed row
 STEP_COST, PAPER_COST = 0.002, 0.05     # of a pixel up or down: always; more on bare paper
 MAX_INK_LIKENESS = 0.995      # cosine of the two inks' colours above which they are one colour
 GRID_WINDOWS_MM = ((26.0, 26.0, 18.0), (12.0, 12.0, 14.0))
@@ -417,7 +418,8 @@ def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray]:
         out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
     k = int(1.6 * page.px_per_mm * w / page.image.shape[1]) | 1
     out = out.astype(np.float32)
-    out -= cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    wide = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    out -= np.where(wide < 0.6, wide, 0.0)           # as dark as ink it is ink: tall waves run together
     out[marks] = 0.0
     return out, marks
 
@@ -432,11 +434,13 @@ def follow(ink: np.ndarray, hidden: np.ndarray, centre: float) -> tuple[np.ndarr
     n, m = a.shape
     level = max(float(np.percentile(a, 99.7)), 0.15)
     cost = np.where(hidden, HIDDEN_COST, 1.0 - np.clip(a / level, 0, 1)).astype(np.float64)
-    acc = cost[:, 0] + 0.002 * np.abs(np.arange(n) - centre)
+    bare = cost.copy()
+    cost += HOME_COST * np.abs(np.arange(n) - centre)[:, None]
+    acc = cost[:, 0].copy()
     back = np.empty((m, n), np.int32)
     rows = np.arange(n)
     for t in range(1, m):
-        way = np.cumsum(STEP_COST + PAPER_COST * np.minimum(cost[:, t - 1], cost[:, t]))      # up to a row, from the top
+        way = np.cumsum(STEP_COST + PAPER_COST * np.minimum(bare[:, t - 1], bare[:, t]))      # up to a row, from the top
         down, up = acc - way, (acc + way)[::-1]
         low, high = np.minimum.accumulate(down), np.minimum.accumulate(up)[::-1]
         at_low = np.maximum.accumulate(np.where(down <= low, rows, 0))
