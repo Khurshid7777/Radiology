@@ -16,7 +16,6 @@ import numpy as np
 
 from cardiolens.contracts.signal import Provenance, SignalRepresentation
 
-PAGES_DIR = Path(__file__).resolve().parents[3] / "configs" / "pages"
 NOTE = "known page: "
 ROWS_CROSS_NOTE = "known page: the traces of two rows overlap"
 SCALE = 2                    # the page is read at twice the passport image's resolution
@@ -32,7 +31,7 @@ MIN_SETTINGS = 0.80          # likeness of the worst digit of the printed speed 
 SETTINGS_MM = 2.5            # how far from its place a printed number is looked for: a corner of the sheet lies worst
 HOME_COST = 0.001            # of a column passed a pixel away from the lead's own printed row
 STEP_COST, PAPER_COST = 0.002, 0.05     # of a pixel up or down: always; more on bare paper
-MAX_INK_LIKENESS = 0.995      # cosine of the two inks' colours above which they are one colour
+MAX_INK_LIKENESS = 0.995     # cosine of the two inks' colours above which they are one colour
 GRID_WINDOWS_MM = ((26.0, 26.0, 18.0), (12.0, 12.0, 14.0))
 MIN_GRID_SCORE, MIN_GRID_SHARE = 0.30, 0.15      # likeness of one window of the grid; share of the page it must cover
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
@@ -98,6 +97,8 @@ def load_page(yaml_path: Path) -> Page:
     for x0, y0, x1, y1 in personal:
         img[y0:y1, x0:x1] = 255
     settings = tuple(tuple(int(v) for v in b) for b in d["settings"])      # ... and where its speed and gain are
+    if len(settings) < 2:
+        raise ValueError(f"page passport {yaml_path.name}: the boxes of the printed speed and gain are needed")
     ppm = float(d["px_per_mm"])
     marks = (_ink(img) > 0.45).astype(np.uint8) * 255
     kp, desc = _sift().detectAndCompute(_ink_view(img), cv2.dilate(marks, np.ones((25, 25), np.uint8)))
@@ -112,7 +113,9 @@ def load_page(yaml_path: Path) -> Page:
 
 @lru_cache(maxsize=1)
 def pages() -> tuple[Page, ...]:
-    return tuple(load_page(p) for p in sorted(PAGES_DIR.glob("*.yaml"))) if PAGES_DIR.is_dir() else ()
+    from cardiolens.config import configs_dir
+
+    return tuple(load_page(p) for p in sorted((configs_dir() / "pages").glob("*.yaml")))
 
 
 def match(img: np.ndarray, page: Page, features=None) -> tuple[np.ndarray, int, np.ndarray] | None:

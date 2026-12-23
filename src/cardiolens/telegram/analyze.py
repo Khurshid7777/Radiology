@@ -5,6 +5,7 @@ is testable offline and the agent only moves bytes and messages around.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import tempfile
@@ -236,6 +237,25 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
         return sig
 
 
+def _known_page(path: str | Path, speed: float | None, gain: float | None, gain_chest: float | None) -> SignalRepresentation | None:
+    """D420: the photo of a page whose empty form is known, read by that form; None sends it the usual way: no passport, no
+    match, a printed or a given speed or gain that is not the form's, or a fault of this reader (it must cost no analysis)."""
+    from cardiolens.layer1_ingestion import known_page
+
+    try:
+        todo = tuple(p for p in known_page.pages()
+                     if speed in (None, p.speed_mm_s) and gain in (None, p.gain_mm_mv) and gain_chest in (None, p.gain_mm_mv))
+        if not todo:
+            return None
+        import cv2
+
+        img = cv2.imread(str(path))
+        return None if img is None else known_page.read_known_page(img, todo)
+    except Exception as e:
+        logging.getLogger(__name__).warning("known page reader failed: %s", type(e).__name__)
+        return None
+
+
 def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: float | None = None,
                     gain_mm_mv: float | None = None, gain_chest_mm_mv: float | None = None) -> SignalRepresentation:
     """The bot's photo reader (D139): the ECG scanner first — on its benchmark it reads paper
@@ -245,6 +265,8 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
     A list: one page photographed in parts on the capture board (SD-066, D145), which only
     the scanner composes; a set it does not compose raises ValueError."""
     in_parts = isinstance(path, list)
+    if not in_parts and (known := _known_page(path, paper_speed_mm_s, gain_mm_mv, gain_chest_mm_mv)) is not None:
+        return known
     try:
         from ecgscan.contract.cardiolens_adapter import to_signal_representation
         from ecgscan.i18n import t as scanner_text

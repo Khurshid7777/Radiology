@@ -160,6 +160,7 @@ def refusal_kind(message: str) -> str:
 def quality_row(result, client: str | None = None, capture: dict | None = None) -> dict:
     """The derived-only line for one finished analysis."""
     from cardiolens.contracts.findings import released_rate
+    from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
     from cardiolens.pipeline import device_mismatches
 
     sig, m = result.signal, result.measurements
@@ -175,7 +176,8 @@ def quality_row(result, client: str | None = None, capture: dict | None = None) 
         "client": client or "web",
         "source": sig.source,
         "digitized": bool(prov.digitized),
-        "route": "scanner" if scanner else ("readers" if prov.digitized else "file"),
+        "route": "scanner" if scanner else "file" if not prov.digitized
+                 else "known_page" if notes and notes[0].startswith(KNOWN_PAGE_NOTE) else "readers",
         "scanner_status": scanner.split("status=")[1].split()[0] if scanner and "status=" in scanner else None,
         "scanner_warnings": sorted(set(warn.replace(",", " ").split())),
         "px_per_mm": round(sig.sampling_rate_hz / 25.0, 1) if prov.digitized else None,

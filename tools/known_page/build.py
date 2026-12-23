@@ -5,7 +5,16 @@
 
 The first sheet must be flat and clean (a scan); the others are laid on it. What is the same on every sheet (frame, labels,
 pulses, grid) stays, the trace and the patient's data differ and vanish. LOOK AT THE RESULT before it is
-committed: nothing personal may be left on it. The lead places are then written into <id>.yaml by hand.
+committed: nothing personal may be left on it. The rest of the passport is then written into <id>.yaml by hand (px of the .png):
+
+    id: edan_se301_3x4
+    px_per_mm: 8
+    speed_mm_s: 25
+    gain_mm_mv: 10
+    windows:                         # the baseline and the ends of every lead, its start time; the rhythm strip last
+    - {lead: I, y: 352, x0: 128, x1: 628, t0: 0.0}
+    personal: [[60, 40, 1100, 110]]  # as given here
+    settings: [[64, 95, 106, 124], [224, 95, 266, 124]]      # the digits of the printed speed, those of the gain
 """
 import argparse
 from pathlib import Path
