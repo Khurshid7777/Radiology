@@ -27,6 +27,8 @@ STEP_MM = 75.0               # how far from a known point the next mark may be
 # every exact read had 0.93 / 0.99 or more, another form 0.62 at most, a page laid wrong 0.80 of the grid at most (D420).
 MIN_FOUND, MIN_LAID = 0.8, 0.9
 CHECK_MM = 18.0
+HIDDEN_COST = 0.25           # of a step under a printed mark: ink costs 0, bare paper 1
+MAX_INK_LIKENESS = 0.995      # cosine of the two inks' colours above which they are one colour
 GRID_WINDOWS_MM = ((26.0, 26.0, 18.0), (12.0, 12.0, 14.0))
 MIN_GRID_SCORE, MIN_GRID_SHARE = 0.30, 0.15      # likeness of one window of the grid; share of the page it must cover
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
@@ -382,39 +384,52 @@ def _grid_colour(img: np.ndarray, marks: np.ndarray) -> np.ndarray | None:
     return (drop / np.abs(drop).max()).astype(np.float32) if np.ptp(drop) > 0.08 else None
 
 
-def trace_ink(flat: np.ndarray, page: Page) -> np.ndarray:
-    """The ink that is not the form's own, 0..1: its marks are removed; a coloured grid is told from the black trace by its
-    colour, wherever its lines lie, a grey one is taken off where the form has it, as dark as it is on this photo."""
+def _density(bgr: np.ndarray) -> np.ndarray:
+    """Optical density of the ink in every channel, paper = 0: inks printed over each other add up in it."""
+    return np.dstack([-np.log(np.clip(_flat(bgr[:, :, c]).astype(np.float32) / 230.0, 0.03, 1.0)) for c in range(3)])
+
+
+def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray]:
+    """(ink that is not the form's own, 0..1; where the form's marks hide what is under them). A coloured grid is told from the black trace by its
+    colour, wherever its lines lie; both inks are looked up on this very photo, where the form says they are: black on the
+    marks, the grid's on its darkest lines. A grid of the marks' own colour is taken off where the form has it. A shadow or a
+    stain is wider than any line of a trace and goes too."""
     import cv2
 
     h, w = flat.shape[:2]
-    form = cv2.dilate(_ink(cv2.resize(page.image, (w, h))), np.ones((3, 3), np.uint8))
-    marks = cv2.dilate(cv2.resize(page.marks, (w, h)), np.ones((7, 7), np.uint8)) > 0
-    grid = (form > np.percentile(form[::4, ::4], 80)) & ~marks
-    if page.colour is not None:
-        # Inks add up in optical density: every pixel is so much of the grid's ink and so much of black.
-        dens = np.dstack([-np.log(np.clip(_flat(flat[:, :, c]).astype(np.float32) / 230.0, 0.03, 1.0)) for c in range(3)])
-        line = dens[grid]
-        line = line[line.sum(axis=1) > np.percentile(line.sum(axis=1), 50)]
-        hue = np.median(line, axis=0) / max(float(np.median(line, axis=0).max()), 1e-3)
-        mix = np.linalg.pinv(np.column_stack([np.ones(3), hue]))
-        out = 1.0 - np.exp(-np.clip(dens @ mix[0].astype(np.float32), 0, None))
+    big = cv2.resize(page.image, (w, h))
+    printed = cv2.resize(page.marks, (w, h))
+    marks = cv2.dilate(printed, np.ones((7, 7), np.uint8)) > 0
+    form, dens = _density(big).sum(axis=2), _density(flat)
+    form[marks] = 0.0
+    lines = form > max(float(np.percentile(form[::4, ::4], 97)), 0.05)
+    black, hue = (np.median(dens[at], axis=0) if at.any() else np.ones(3)
+                  for at in (cv2.erode(printed, np.ones((3, 3), np.uint8)) > 0, lines))
+    black, hue = (v / max(float(np.linalg.norm(v)), 1e-3) for v in (black, hue))
+    if float(black @ hue) < MAX_INK_LIKENESS:
+        out = 1.0 - np.exp(-np.clip(dens @ np.linalg.pinv(np.column_stack([black, hue]))[0].astype(np.float32), 0, None))
     else:
         ink = _ink(flat)
+        near = cv2.dilate(_ink(big), np.ones((3, 3), np.uint8))
+        grid = (near > 0.10) & ~marks
         dark = float(np.median(ink[grid])) if grid.any() else 0.0
         out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
+    k = int(1.6 * page.px_per_mm * w / page.image.shape[1]) | 1
+    out = out.astype(np.float32)
+    out -= cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     out[marks] = 0.0
-    return out.astype(np.float32)
+    return out, marks
 
 
-def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, float]:
-    """The darkest continuous line through a band, column by column -> (row of every column, share of columns with ink)."""
+def follow(ink: np.ndarray, hidden: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, float]:
+    """The darkest continuous line through a band, column by column -> (row of every column, share of columns with ink).
+    Under a printed mark (``hidden``) the line may well go on: better straight through it than away to other ink."""
     import cv2
 
     a = cv2.GaussianBlur(ink, (3, 3), 0)
     n, m = a.shape
     level = max(float(np.percentile(a, 99.7)), 0.15)
-    cost = 1.0 - np.clip(a / level, 0, 1)
+    cost = np.where(hidden, HIDDEN_COST, 1.0 - np.clip(a / level, 0, 1)).astype(np.float32)
     k = np.arange(-jump, jump + 1)
     pen = (0.012 * np.abs(k)).astype(np.float32)
     acc = cost[:, 0] + 0.002 * np.abs(np.arange(n) - centre)
@@ -460,7 +475,7 @@ def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, 
     return y, float(seen.mean())
 
 
-def _follow_rows(ink: np.ndarray, page: Page, half: int, fs: float):
+def _follow_rows(ink: np.ndarray, hidden: np.ndarray, page: Page, half: int, fs: float):
     """Every lead's line -> ([(left, rows)], [share of columns with ink], do the lines of two rows overlap).
     A tall wave that reaches the next row's line cannot be told from it by the ink alone (D420: V3, V4 of a 6x2 page took
     each other's R and S, r 0.2-0.5, with the baseline, ST and T read right), nor can one that leaves its band."""
@@ -471,7 +486,7 @@ def _follow_rows(ink: np.ndarray, page: Page, half: int, fs: float):
         x0, x1, yc = int(w["x0"] * SCALE), int(w["x1"] * SCALE), int(w["y"] * SCALE)
         top = max(0, yc - half)
         band = ink[top:yc + half, x0:x1]
-        y, part = follow(band, yc - top)
+        y, part = follow(band, hidden[top:yc + half, x0:x1], yc - top)
         cross = cross or bool(((y < 4) | (y > len(band) - 5)).any())
         drawn.append((x0, y + top))
         share.append(part)
@@ -489,7 +504,7 @@ def _follow_rows(ink: np.ndarray, page: Page, half: int, fs: float):
 def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation:
     """The leads of a photo laid on its form."""
     flat = _lay(img, placed.hom, placed.field, page.image.shape[:2], SCALE)
-    ink = trace_ink(flat, page)
+    ink, hidden = trace_ink(flat, page)
     ppm = page.px_per_mm * SCALE
     fs = ppm * page.speed_mm_s
     total = max(w["t0"] + (w["x1"] - w["x0"]) * SCALE / fs for w in page.windows)
@@ -497,7 +512,7 @@ def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentati
     sig, windows, seen = np.zeros((12, n), np.float32), {}, {}
     rows = sorted({w["y"] for w in page.windows})
     half = int(min(20.0 * ppm, 0.95 * SCALE * min(np.diff(rows)))) if len(rows) > 1 else int(20 * ppm)
-    drawn, share, cross = _follow_rows(ink, page, half, fs)
+    drawn, share, cross = _follow_rows(ink, hidden, page, half, fs)
     for w, (x0, y), part in zip(page.windows, drawn, share, strict=True):   # printed twice (the rhythm strip): the last, longer one wins
         uv = -(y - np.median(y)) / ppm / page.gain_mm_mv * 1000.0
         i, a = LEADS.index(w["lead"]), int(round(w["t0"] * fs))
