@@ -28,6 +28,8 @@ STEP_MM = 75.0               # how far from a known point the next mark may be
 MIN_FOUND, MIN_LAID = 0.8, 0.9
 CHECK_MM = 18.0
 HIDDEN_COST = 0.25           # of a column passed under a printed mark: on ink 0, on bare paper 1
+MIN_SETTINGS = 0.80          # likeness of the worst digit of the printed speed and gain
+SETTINGS_MM = 2.5            # how far from its place a printed number is looked for: a corner of the sheet lies worst
 HOME_COST = 0.001            # of a column passed a pixel away from the lead's own printed row
 STEP_COST, PAPER_COST = 0.002, 0.05     # of a pixel up or down: always; more on bare paper
 MAX_INK_LIKENESS = 0.995      # cosine of the two inks' colours above which they are one colour
@@ -45,6 +47,7 @@ class Page:
     gain_mm_mv: float
     windows: tuple[dict, ...]     # {lead, y, x0, x1, t0}: baseline row, columns (px of ``image``), start time (s)
     personal: tuple[tuple[int, int, int, int], ...]     # boxes that may carry a name or an id: never drawn
+    settings: tuple          # x0, y0, x1, y1 of the digits of the printed speed and of the printed gain
     marks: np.ndarray        # mask of the printed marks (dark, not grid)
     keypoints: tuple
     descriptors: np.ndarray
@@ -94,12 +97,13 @@ def load_page(yaml_path: Path) -> Page:
     personal = tuple(tuple(int(v) for v in b) for b in d["personal"])      # a passport must say where names are printed
     for x0, y0, x1, y1 in personal:
         img[y0:y1, x0:x1] = 255
+    settings = tuple(tuple(int(v) for v in b) for b in d["settings"])      # ... and where its speed and gain are
     ppm = float(d["px_per_mm"])
     marks = (_ink(img) > 0.45).astype(np.uint8) * 255
     kp, desc = _sift().detectAndCompute(_ink_view(img), cv2.dilate(marks, np.ones((25, 25), np.uint8)))
     boxes = _mark_boxes(marks, ppm)
     return Page(id=d["id"], image=img, px_per_mm=ppm, speed_mm_s=float(d["speed_mm_s"]), gain_mm_mv=float(d["gain_mm_mv"]),
-                windows=tuple(d["windows"]), personal=personal, marks=marks, keypoints=tuple(k.pt for k in kp),
+                windows=tuple(d["windows"]), personal=personal, settings=settings, marks=marks, keypoints=tuple(k.pt for k in kp),
                 descriptors=desc, boxes=boxes,
                 centres=np.float32([((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in boxes]).reshape(-1, 2),
                 soft_marks=cv2.GaussianBlur(_ink(img), (0, 0), 0.12 * ppm), colour=_grid_colour(img, marks),
@@ -350,6 +354,29 @@ def _grid_shifts(ref: np.ndarray, got: np.ndarray, page: Page, win_mm: float, kn
     return where[done.ravel()], val[done]
 
 
+def settings_likeness(black: np.ndarray, page: Page) -> float:
+    """How much the speed and the gain printed on the photo (its black ink on the form) look like the form's own: the least
+    over the digits of the passport's ``settings`` boxes. The same recorder prints the same form at 50 mm/s or 5 mm/mV, a digit apart."""
+    import cv2
+
+    size = black.shape[1::-1]
+    own = _ink(cv2.resize(page.image, size)) * cv2.resize(page.marks, size).clip(0, 1)
+    ppm = page.px_per_mm * SCALE
+    flat, own = (cv2.GaussianBlur(v.astype(np.float32), (0, 0), 0.10 * ppm) for v in (black, own))
+    r, play, least = int(SETTINGS_MM * ppm), int(0.2 * ppm), 1.0
+    for box in page.settings:
+        x0, y0, x1, y1 = (int(v * SCALE) for v in box)
+        area = cv2.copyMakeBorder(flat, r, r, r, r, cv2.BORDER_CONSTANT, value=0)[y0:y1 + 2 * r, x0:x1 + 2 * r]
+        number = own[y0:y1, x0:x1]
+        _, _, _, (dx, dy) = cv2.minMaxLoc(cv2.matchTemplate(area, number, cv2.TM_CCOEFF_NORMED))
+        dark = np.flatnonzero(np.diff(np.pad(number.max(axis=0) > 0.4, 1).astype(np.int8)))
+        for a, b in zip(dark[::2], dark[1::2], strict=True):        # digit by digit: 20 is half of a 10
+            a, b = max(a - play, 0), min(b + play, x1 - x0)
+            spot = area[max(dy - play, 0):dy + y1 - y0 + play, max(dx + a - play, 0):dx + b + play]
+            least = min(least, float(cv2.matchTemplate(spot, number[:, a:b], cv2.TM_CCOEFF_NORMED).max()))
+    return least
+
+
 def photo_features(img: np.ndarray):
     import cv2
 
@@ -391,11 +418,11 @@ def _density(bgr: np.ndarray) -> np.ndarray:
     return np.dstack([-np.log(np.clip(_flat(bgr[:, :, c]).astype(np.float32) / 230.0, 0.03, 1.0)) for c in range(3)])
 
 
-def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray]:
-    """(ink that is not the form's own, 0..1; where the form's marks hide what is under them). A coloured grid is told from the black trace by its
-    colour, wherever its lines lie; both inks are looked up on this very photo, where the form says they are: black on the
-    marks, the grid's on its darkest lines. A grid of the marks' own colour is taken off where the form has it. A shadow or a
-    stain is wider than any line of a trace and goes too."""
+def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(ink that is not the form's own, 0..1; where the form's marks hide what is under them; all black ink, marks too).
+    A coloured grid is told from the black trace by its colour, wherever its lines lie; both inks are looked up on this very
+    photo, where the form says they are: black on the marks, the grid's on its darkest lines. A grid of the marks' own
+    colour is taken off where the form has it. A shadow or a stain is wider than any line of a trace and goes too."""
     import cv2
 
     h, w = flat.shape[:2]
@@ -418,10 +445,11 @@ def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray]:
         out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
     k = int(1.6 * page.px_per_mm * w / page.image.shape[1]) | 1
     out = out.astype(np.float32)
+    black = out.copy()
     wide = cv2.morphologyEx(out, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     out -= np.where(wide < 0.6, wide, 0.0)           # as dark as ink it is ink: tall waves run together
     out[marks] = 0.0
-    return out, marks
+    return out, marks, black
 
 
 def follow(ink: np.ndarray, hidden: np.ndarray, centre: float) -> tuple[np.ndarray, float]:
@@ -525,10 +553,13 @@ def _touch(ink: np.ndarray, drawn: list) -> bool:
                if abs(np.median(drawn[i][1]) - np.median(drawn[j][1])) > 0.25 * ink.shape[0] / len(drawn))
 
 
-def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation:
-    """The leads of a photo laid on its form."""
+def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation | None:
+    """The leads of a photo laid on its form; None when another speed or gain is printed on it."""
     flat = _lay(img, placed.hom, placed.field, page.image.shape[:2], SCALE)
-    ink, hidden = trace_ink(flat, page)
+    ink, hidden, black = trace_ink(flat, page)
+    alike = settings_likeness(black, page)
+    if alike < MIN_SETTINGS:
+        return None
     ppm = page.px_per_mm * SCALE
     fs = ppm * page.speed_mm_s
     total = max(w["t0"] + (w["x1"] - w["x0"]) * SCALE / fs for w in page.windows)
@@ -544,7 +575,7 @@ def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentati
         sig[i] = 0.0
         sig[i, a:b] = uv[:b - a]
         windows[w["lead"]], seen[w["lead"]] = (a / fs, b / fs), part
-    notes = [f"{NOTE}{page.id}", f"marks {placed.found} of {placed.total}, laid {placed.laid:.2f}, least ink {min(seen.values()):.2f}",
+    notes = [f"{NOTE}{page.id}", f"marks {placed.found} of {placed.total}, laid {placed.laid:.2f}, least ink {min(seen.values()):.2f}, settings {alike:.2f}",
              f"calibration: speed={page.speed_mm_s:g} (known_page) gain={page.gain_mm_mv:g} (known_page)"]
     if cross:
         notes.append(ROWS_CROSS_NOTE)
@@ -581,7 +612,7 @@ def read_known_page(img: np.ndarray, candidates: tuple[Page, ...] | None = None)
         placed = None if first is None else locate(img, page, first[0], first[2])
         if placed is not None and placed.found >= MIN_FOUND * placed.total and placed.laid >= MIN_LAID:
             laid.append((placed, page))
-    if not laid:
-        return None
-    placed, page = max(laid, key=lambda c: c[0].found / c[0].total)
-    return read_page(img, page, placed)
+    for placed, page in sorted(laid, key=lambda c: -c[0].found / c[0].total):
+        if (record := read_page(img, page, placed)) is not None:
+            return record
+    return None
