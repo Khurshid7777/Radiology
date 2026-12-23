@@ -27,6 +27,7 @@ from reportlab.platypus import (
 )
 
 from cardiolens.contracts.findings import released_rate
+from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
 from cardiolens.outputs.conclusion import format_conclusion
 from cardiolens.outputs.graph_viz import render_causal_graph
 from cardiolens.outputs.waveform import render_waveform
@@ -44,7 +45,12 @@ OVERLAY_NOTE_UZ = ("Manba — qog‘oz EKG surati, raqamlashtirilgan. Rangli chi
                    "Chiziqlar EKG egri chiziqlari ustida yotmasa, xulosaga ishonib bo‘lmaydi — varaqni qayta "
                    "suratga oling. Bemor ma’lumotlari bo‘lgan sarlavha yopilgan.")
 
-
+# D420: a page read by its known form has one colour and no marks.
+KNOWN_PAGE_NOTE_RU = ("Источник — фото бумажной ЭКГ, оцифровано. Синие линии — трассы, прочитанные с листа. Если линии не лежат "
+                      "на кривых, заключению верить нельзя — переснимите лист. Поля листа закрыты.")
+KNOWN_PAGE_NOTE_UZ = ("Manba — qog‘oz EKG surati, raqamlashtirilgan. Ko‘k chiziqlar — varaqdan o‘qilgan chiziqlar. Chiziqlar EKG "
+                      "egri chiziqlari ustida yotmasa, xulosaga ishonib bo‘lmaydi — varaqni qayta suratga oling. "
+                      "Varaq chetlari yopilgan.")
 
 UNRELIABLE_CODES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
 NO_TRACE_RU = "Кривая не показана: снимок прочитан ненадёжно, нарисованное по нему не было бы ЭКГ пациента."
@@ -179,14 +185,15 @@ def write_pdf(result: PipelineResult, path: str, *, include_photo: bool = True) 
         from PIL import Image as PILImage
 
         ov_path = tmp / "overlay.jpg"
+        by_form = (result.signal.provenance.notes or [""])[0].startswith(KNOWN_PAGE_NOTE)
         ov_path.write_bytes(overlay)
         with PILImage.open(ov_path) as im:
             w, h = im.size
         # Heading, notes and picture stay on one page (the picture is most of a page).
         flow.append(KeepTogether([
             Paragraph("Снимок: прочитанные трассы / Suratdagi o‘qilgan chiziqlar", h2),
-            Paragraph(_esc(OVERLAY_NOTE_RU), body),
-            Paragraph(_esc(OVERLAY_NOTE_UZ), body),
+            Paragraph(_esc(KNOWN_PAGE_NOTE_RU if by_form else OVERLAY_NOTE_RU), body),
+            Paragraph(_esc(KNOWN_PAGE_NOTE_UZ if by_form else OVERLAY_NOTE_UZ), body),
             Image(str(ov_path), width=17 * cm, height=17 * cm * h / max(1, w)),
         ]))
         flow.append(Spacer(1, 0.2 * cm))

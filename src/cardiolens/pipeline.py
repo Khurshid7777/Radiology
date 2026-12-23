@@ -46,8 +46,8 @@ from cardiolens.contracts.findings import RATE_RELEASED, Evidence, Finding, Find
 from cardiolens.contracts.report import InterpretationReport
 from cardiolens.contracts.signal import SignalRepresentation
 from cardiolens.layer1_ingestion.checks import check_record
+from cardiolens.layer1_ingestion.known_page import HIDDEN_NOTE, ROWS_CROSS_NOTE, TWICE_NOTE
 from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
-from cardiolens.layer1_ingestion.known_page import ROWS_CROSS_NOTE
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
     LEADS_INCONSISTENT_NOTE,
@@ -453,15 +453,17 @@ def run_pipeline(
                         and not (sig.provenance.notes and sig.provenance.notes[0].startswith("ecgscan")) and not known_page)
     # Tall waves of two rows of a known page run into each other: whose they are the ink does not tell (D420).
     rows_overlap = known_page and ROWS_CROSS_NOTE in sig.provenance.notes
+    # ... or something lies on the sheet, or a part of it is torn off: the line was only carried over the gap.
+    unseen = next((n[len(HIDDEN_NOTE):] for n in sig.provenance.notes or [] if n.startswith(HIDDEN_NOTE)), "") if known_page else ""
     if known_page:
-        limbs_or_lag = (limb_gap is not None and limb_gap > KNOWN_PAGE_MAX_LIMB_GAP) or page_unreliable(
+        limbs_or_lag = (limb_gap is not None and limb_gap > KNOWN_PAGE_MAX_LIMB_GAP) or TWICE_NOTE in sig.provenance.notes or page_unreliable(
             photo and {**photo, "einthoven_r": None}, None, cfg.quality.photo_max_panel_lag_ms, 0.0)
     else:
         limbs_or_lag = page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
                                        cfg.quality.photo_min_einthoven_r)
     bad_photo = not no_ecg and not bad_units and (
         scale_conflict or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible or readers_disagree
-        or rows_overlap or coarse_photo or limbs_or_lag)
+        or unseen or rows_overlap or coarse_photo or limbs_or_lag)
     if bad_photo:
         lag = photo["panel_lag_ms"] if photo else None
         ein = (photo_aligned or photo)["einthoven_r"] if photo else None
@@ -475,6 +477,7 @@ def run_pipeline(
                            "to'r chiziqlarini egri chiziqdan olib tashlashga to'g'ri keldi") if grid_in_trace else
                           ("лист прочитан только запасным способом для фото",
                            "varaq faqat suratlar uchun zaxira usul bilan o'qildi") if seg_fallback else
+                          (f"кривая видна не полностью: {unseen}", f"egri chiziq to'liq ko'rinmaydi: {unseen}") if unseen else
                           ("высокие зубцы соседних рядов заходят друг на друга",
                            "qo'shni qatorlarning baland tishlari bir-biriga kirib ketgan") if rows_overlap else
                           (f"QRS {m.intervals.qrs_ms:.0f} мс — уже, чем бывает",
@@ -494,7 +497,7 @@ def run_pipeline(
         # D192: the retake advice follows the reason, not one line for all.
         tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "flat" if leads_inconsistent else
                                      "grid" if grid_in_trace else
-                                     "rows" if rows_overlap else
+                                     "whole" if unseen else "rows" if rows_overlap else
                                      "sharp" if qrs_impossible or readers_disagree else "flat"]
         findings.findings = [Finding(
             code="photo_unreliable", group="quality",
@@ -788,14 +791,16 @@ def limb_only_rate(sig: SignalRepresentation, m: Measurements, other_gate: bool,
                    lag_ms: float | None, max_lag_ms: float) -> float | None:
     """The rate a gated photo may still state (D189), or None.
 
-    Only for a page the scanner read, gated for its limb leads alone (its own limb check,
-    or Einthoven with the panels in time), whose beats fall on the page's columns, whose
+    Only for a page the scanner read, gated for its limb leads alone (its own limb check, or Einthoven with the panels
+    in time), or one read by its known form with its rows running into each other (D420), whose beats fall on the page's columns, whose
     QRS complexes look alike, with enough of them, and without the scanner's own doubt
     about the rhythm (RHYTHM_INCONSISTENT: rates 7 /min high from one extra beat)."""
     notes = sig.provenance.notes or []
     if other_gate or not (notes and notes[0].startswith(("ecgscan", KNOWN_PAGE_NOTE))):
         return None
     if lag_ms is not None and lag_ms >= max_lag_ms:
+        return None
+    if TWICE_NOTE in notes or any(n.startswith(HIDDEN_NOTE) for n in notes):       # the strip itself is in doubt
         return None
     warn = next((n for n in notes if n.startswith("warnings: ")), "")
     if "RHYTHM_INCONSISTENT" in warn or m.page_beat_agreement is not True:
@@ -823,6 +828,8 @@ RETAKE_TIPS = {
               "uni yuboring")),
     "rows": ("переснимать не нужно: пришлите файл или PDF с аппарата либо запишите ЭКГ с усилением 5 мм/мВ",
              "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring yoki EKGni 5 mm/mV kuchaytirishda yozing"),
+    "whole": ("снимите весь лист так, чтобы ничто не закрывало кривую",
+              "varaqni to'liq, egri chiziqni hech narsa to'smaydigan qilib suratga oling"),
     "sharp": ("снимите резко, при хорошем свете, чтобы весь лист был в кадре",
               "varaq butunlay kadrga tushadigan qilib, yaxshi yorug'likda, aniq suratga oling"),
 }

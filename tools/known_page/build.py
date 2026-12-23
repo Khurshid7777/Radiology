@@ -12,11 +12,14 @@ committed: nothing personal may be left on it. The rest of the passport is then 
     speed_mm_s: 25
     gain_mm_mv: 10
     windows:                         # the baseline and the ends of every lead, its start time; the rhythm strip last
-    - {lead: I, y: 352, x0: 128, x1: 628, t0: 0.0}
+    - {lead: I, y: 352, x0: 128, x1: 628, t0: 0.0, label: [142, 297, 154, 325]}
     personal: [[60, 40, 1100, 110]]  # as given here
     settings: [[64, 95, 106, 124], [224, 95, 266, 124]]      # the digits of the printed speed, those of the gain
+
+and looked at once more: ``build.py --check configs/pages/<id>.yaml`` draws every lead's name beside its printed label.
 """
 import argparse
+import sys
 from pathlib import Path
 
 import cv2
@@ -45,7 +48,7 @@ def build(paths: list[Path], personal: list[tuple[int, int, int, int]], px_per_m
             continue
         stack.append(cv2.warpPerspective(im, hom, (w, h), borderMode=cv2.BORDER_REPLICATE))
     if len(stack) < 5:
-        raise SystemExit(f"{len(stack)} sheets: at least 5 different patients are needed for the trace and names to vanish")
+        raise SystemExit(f"{len(stack)} sheets: at least 5 are needed, each of ANOTHER patient, for the trace and names to vanish")
     print("sheets used:", len(stack))
     # dark on four sheets of five, or it is not the form's: a flat trace along the baseline is dark on half of them
     form = np.percentile(np.stack(stack), 80, axis=0).astype(np.uint8)
@@ -60,7 +63,27 @@ def build(paths: list[Path], personal: list[tuple[int, int, int, int]], px_per_m
     return form
 
 
+def check(yaml_path: Path) -> Path:
+    """The passport drawn for the eye: every lead's name beside its own printed label, its band, the boxes."""
+    page = kp.load_page(yaml_path)
+    im = page.image.copy()
+    for w in page.windows:
+        x0, y0, x1, y1 = w["label"]
+        cv2.rectangle(im, (x0, y0), (x1, y1), (0, 140, 0), 1)
+        cv2.line(im, (w["x0"], w["y"]), (w["x1"], w["y"]), (200, 60, 0), 1)
+        cv2.putText(im, f"{w['lead']} {w['t0']:g}s", (x1 + 12, y1), cv2.FONT_HERSHEY_SIMPLEX, 0.09 * page.px_per_mm, (200, 60, 0), 2)
+    for (x0, y0, x1, y1), what in [(b, "speed / gain") for b in page.settings] + [(b, "personal") for b in page.personal]:
+        cv2.rectangle(im, (x0, y0), (x1, y1), (0, 0, 220), 1)
+        cv2.putText(im, what, (x0, y0 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.05 * page.px_per_mm, (0, 0, 220), 1)
+    out = yaml_path.with_suffix(".check.jpg")
+    cv2.imwrite(str(out), im)
+    return out
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--check"]:
+        print("look at", check(Path(sys.argv[2])))
+        sys.exit()
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", required=True)
     ap.add_argument("--out", type=Path, required=True)

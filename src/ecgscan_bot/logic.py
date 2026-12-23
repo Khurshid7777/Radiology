@@ -708,7 +708,7 @@ def apply_choice(scale: PaperScale, choice: str) -> PaperScale:
 
 
 _SOURCE_TEXT = {"user": "scale_src_user", "header_ocr": "scale_src_print", "calibration_pulse": "scale_src_pulse",
-                "format_registry": "scale_src_print"}
+                "format_registry": "scale_src_print", "known_page": "scale_src_print"}
 
 
 def found_scale(body: dict | None) -> tuple[float | None, float | None]:

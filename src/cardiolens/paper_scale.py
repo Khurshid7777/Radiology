@@ -1,7 +1,7 @@
 """Whether a digitised photo's time scale is the 25 mm/s default rather than read or given (D180, D403)."""
 from __future__ import annotations
 
-SPEED_KNOWN = ("(header_ocr)", "(user)")     # where the scanner's calibration note says the speed came from
+SPEED_KNOWN = ("(header_ocr)", "(user)", "(known_page)")     # where the scanner's calibration note says the speed came from
 USER_SCALE_NOTE = "scale given by the user"   # the readers' record rescaled by apply_paper_scale (D179)
 
 

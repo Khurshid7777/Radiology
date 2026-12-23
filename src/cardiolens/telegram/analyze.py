@@ -223,7 +223,7 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
             last = first
             if str(p) != str(path):
                 try:
-                    return _digitize_photo(path, **kw)
+                    return _digitize_photo(path, **kw, ask_forms=False)
                 except ValueError as again:
                     last = again
             if isinstance(last, ScannerRefusal):
@@ -231,7 +231,7 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
             with reduced(path) as small:
                 if small is None:
                     raise last
-                return _digitize_photo(small, **kw)
+                return _digitize_photo(small, **kw, ask_forms=False)
         if str(p) != str(path):
             sig.provenance.notes.append(ENLARGED_NOTE)
         return sig
@@ -257,7 +257,8 @@ def _known_page(path: str | Path, speed: float | None, gain: float | None, gain_
 
 
 def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: float | None = None,
-                    gain_mm_mv: float | None = None, gain_chest_mm_mv: float | None = None) -> SignalRepresentation:
+                    gain_mm_mv: float | None = None, gain_chest_mm_mv: float | None = None,
+                    ask_forms: bool = True) -> SignalRepresentation:
     """The bot's photo reader (D139): the ECG scanner first — on its benchmark it reads paper
     pages at r 0.98 with no unflagged bad case, where the CardioLens readers have 23 % —
     then, when the scanner refuses the layout, the CardioLens readers (device screens,
@@ -265,7 +266,7 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
     A list: one page photographed in parts on the capture board (SD-066, D145), which only
     the scanner composes; a set it does not compose raises ValueError."""
     in_parts = isinstance(path, list)
-    if not in_parts and (known := _known_page(path, paper_speed_mm_s, gain_mm_mv, gain_chest_mm_mv)) is not None:
+    if ask_forms and not in_parts and (known := _known_page(path, paper_speed_mm_s, gain_mm_mv, gain_chest_mm_mv)) is not None:
         return known
     try:
         from ecgscan.contract.cardiolens_adapter import to_signal_representation

@@ -96,3 +96,4 @@ data/ltdb/
 data/sddb/
 data/avb_d395/
 data/bpac_d397/
+configs/pages/*.check.jpg
