@@ -46,6 +46,8 @@ from cardiolens.contracts.findings import RATE_RELEASED, Evidence, Finding, Find
 from cardiolens.contracts.report import InterpretationReport
 from cardiolens.contracts.signal import SignalRepresentation
 from cardiolens.layer1_ingestion.checks import check_record
+from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
+from cardiolens.layer1_ingestion.known_page import ROWS_CROSS_NOTE
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
     LEADS_INCONSISTENT_NOTE,
@@ -55,6 +57,7 @@ from cardiolens.layer1_ingestion.strip import (
 from cardiolens.layer2_preprocess import assess_quality, preprocess
 from cardiolens.layer2_preprocess.photo_quality import (
     align_panels,
+    limb_disagreement,
     page_consistency,
     page_unreliable,
 )
@@ -149,7 +152,11 @@ def run_pipeline(
     # rows' time lag against the lead-II strip is then undone (D115).
     photo = page_consistency(sig)
     photo_aligned = None
-    if photo is not None:
+    # D420: a page laid on its known form has every lead in its place already; a lag of a sample or two found by the
+    # beats would only break the simultaneity of I, II and III.
+    known_page = bool(sig.provenance.digitized and sig.provenance.notes and sig.provenance.notes[0].startswith(KNOWN_PAGE_NOTE))
+    limb_gap = limb_disagreement(sig) if known_page else None
+    if photo is not None and not known_page:
         aligned = align_panels(sig)
         photo_aligned = page_consistency(aligned)
         ein0, ein1 = photo["einthoven_r"], photo_aligned and photo_aligned["einthoven_r"]
@@ -443,10 +450,17 @@ def run_pipeline(
     # screen or a 3x4 page, rate 168 for 86, 115 for 54, no gate; the scanner checks its own).
     readers_disagree = (sig.provenance.digitized and m.page_beat_agreement is False
                         and not (sig.provenance.notes and sig.provenance.notes[0].startswith("ecgscan")))
+    # Tall waves of two rows of a known page run into each other: whose they are the ink does not tell (D420).
+    rows_overlap = known_page and ROWS_CROSS_NOTE in sig.provenance.notes
+    if known_page:
+        limbs_or_lag = (limb_gap is not None and limb_gap > KNOWN_PAGE_MAX_LIMB_GAP) or page_unreliable(
+            photo and {**photo, "einthoven_r": None}, None, cfg.quality.photo_max_panel_lag_ms, 0.0)
+    else:
+        limbs_or_lag = page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
+                                       cfg.quality.photo_min_einthoven_r)
     bad_photo = not no_ecg and not bad_units and (
         scale_conflict or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible or readers_disagree
-        or coarse_photo or page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
-                                                          cfg.quality.photo_min_einthoven_r))
+        or rows_overlap or coarse_photo or limbs_or_lag)
     if bad_photo:
         lag = photo["panel_lag_ms"] if photo else None
         ein = (photo_aligned or photo)["einthoven_r"] if photo else None
@@ -460,14 +474,14 @@ def run_pipeline(
                            "to'r chiziqlarini egri chiziqdan olib tashlashga to'g'ri keldi") if grid_in_trace else
                           ("лист прочитан только запасным способом для фото",
                            "varaq faqat suratlar uchun zaxira usul bilan o'qildi") if seg_fallback else
+                          ("высокие зубцы соседних рядов заходят друг на друга",
+                           "qo'shni qatorlarning baland tishlari bir-biriga kirib ketgan") if rows_overlap else
                           (f"QRS {m.intervals.qrs_ms:.0f} мс — уже, чем бывает",
                            f"QRS {m.intervals.qrs_ms:.0f} ms — bo'lishi mumkin bo'lganidan tor") if qrs_impossible else
                           ("комплексы не совпадают со столбцами листа",
                            "komplekslar varaq ustunlariga mos emas") if readers_disagree else
                           ("снимок слишком мелкий для измерения", "surat o'lchash uchun juda kichik")
-                          if coarse_photo and not (photo and page_unreliable(
-                              photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
-                              cfg.quality.photo_min_einthoven_r)) else
+                          if coarse_photo and not limbs_or_lag else
                           ("отведения не совпадают по времени", "tarmoqlar vaqt bo'yicha mos emas"))
         # A digitised record's rate is the photo's px/mm x 25 mm/s: below ~6 px/mm a QRS
         # is a few pixels wide and the rows cannot be told apart where they cross (D126).
@@ -479,6 +493,7 @@ def run_pipeline(
         # D192: the retake advice follows the reason, not one line for all.
         tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "flat" if leads_inconsistent else
                                      "grid" if grid_in_trace else
+                                     "rows" if rows_overlap else
                                      "sharp" if qrs_impossible or readers_disagree else "flat"]
         findings.findings = [Finding(
             code="photo_unreliable", group="quality",
@@ -777,7 +792,7 @@ def limb_only_rate(sig: SignalRepresentation, m: Measurements, other_gate: bool,
     QRS complexes look alike, with enough of them, and without the scanner's own doubt
     about the rhythm (RHYTHM_INCONSISTENT: rates 7 /min high from one extra beat)."""
     notes = sig.provenance.notes or []
-    if other_gate or not (notes and notes[0].startswith("ecgscan")):
+    if other_gate or not (notes and notes[0].startswith(("ecgscan", KNOWN_PAGE_NOTE))):
         return None
     if lag_ms is not None and lag_ms >= max_lag_ms:
         return None
@@ -791,6 +806,8 @@ def limb_only_rate(sig: SignalRepresentation, m: Measurements, other_gate: bool,
 
 # A file in mV read as µV is 1000x too small and looks like no ECG at all (D119).
 PHOTO_MIN_QRS_MS = 55.0         # D186: a digitised QRS below this was not traced (true adult QRS >= 60)
+# D420: rms of II - (I + III) over the largest of the three; our drawn sheets: read right 0.08-0.44, misread 0.56-1.01.
+KNOWN_PAGE_MAX_LIMB_GAP = 0.5
 PHOTO_LOW_RES_PX_PER_MM = 6.0   # D126: an unreliable photo below this asks for a closer shot sent as a file
 # D192: retake advice by the reason a photo was gated (ru, uz).
 RETAKE_TIPS = {
@@ -803,6 +820,8 @@ RETAKE_TIPS = {
     "grid": ("снимите при ровном свете, без вспышки и бликов; если есть файл или PDF с аппарата — пришлите его",
              ("bir tekis yorug'likda, chaqnoqsiz va yaltirashsiz suratga oling; apparatdan fayl yoki PDF bo'lsa — "
               "uni yuboring")),
+    "rows": ("переснимать не нужно: пришлите файл или PDF с аппарата либо запишите ЭКГ с усилением 5 мм/мВ",
+             "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring yoki EKGni 5 mm/mV kuchaytirishda yozing"),
     "sharp": ("снимите резко, при хорошем свете, чтобы весь лист был в кадре",
               "varaq butunlay kadrga tushadigan qilib, yaxshi yorug'likda, aniq suratga oling"),
 }

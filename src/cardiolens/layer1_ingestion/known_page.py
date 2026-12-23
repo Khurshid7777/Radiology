@@ -1,0 +1,537 @@
+"""D420: read a photo of an ECG page whose blank form is known (the recorder's passport).
+
+A passport (``configs/pages/<id>.yaml`` + ``<id>.png``) is the empty form — frame, lead labels, calibration pulses, grid —
+with no trace and no patient, plus the place of every lead, the paper speed and the gain. The photo is matched to the form
+(SIFT on its printed marks, a homography, then the local bend of the paper by the grid); the trace of each lead is followed
+inside its own band. A page no passport matches returns None and goes the usual way (the scanner, then the readers).
+"""
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+from cardiolens.contracts.signal import Provenance, SignalRepresentation
+
+PAGES_DIR = Path(__file__).resolve().parents[3] / "configs" / "pages"
+NOTE = "known page: "
+ROWS_CROSS_NOTE = "known page: the traces of two rows overlap"
+SCALE = 2                    # the page is read at twice the passport image's resolution
+MIN_MATCHES = 16             # inlier features of the first match
+MIN_MARKS, LOCATE_TURNS, MIN_MARK_SCORE = 8, 8, 0.6     # marks a form must have; passes over them; likeness of one mark
+STEP_MM = 75.0               # how far from a known point the next mark may be
+# This is the form, and the photo lies on it: its marks are in place and its grid is on the form's. On our drawn sheets
+# every exact read had 0.93 / 0.99 or more, another form 0.62 at most, a page laid wrong 0.80 of the grid at most (D420).
+MIN_FOUND, MIN_LAID = 0.8, 0.9
+CHECK_MM = 18.0
+GRID_WINDOWS_MM = ((26.0, 26.0, 18.0), (12.0, 12.0, 14.0))
+MIN_GRID_SCORE, MIN_GRID_SHARE = 0.30, 0.15      # likeness of one window of the grid; share of the page it must cover
+LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
+
+
+@dataclass(frozen=True)
+class Page:
+    id: str
+    image: np.ndarray        # BGR, the empty form
+    px_per_mm: float
+    speed_mm_s: float
+    gain_mm_mv: float
+    windows: tuple[dict, ...]     # {lead, y, x0, x1, t0}: baseline row, columns (px of ``image``), start time (s)
+    personal: tuple[tuple[int, int, int, int], ...]     # boxes that may carry a name or an id: never drawn
+    marks: np.ndarray        # mask of the printed marks (dark, not grid)
+    keypoints: tuple
+    descriptors: np.ndarray
+    boxes: tuple             # the marks one by one: x0, y0, x1, y1
+    centres: np.ndarray
+    colour: np.ndarray | None        # see ``_grid_colour``
+    grid_dark: float         # ink darker than this is not the grid's
+    soft_marks: np.ndarray   # the form's ink, softened: what a mark is compared with
+
+
+def _flat(gray: np.ndarray) -> np.ndarray:
+    """Paper -> 230 whatever the light: divided by the local background."""
+    import cv2
+
+    small = cv2.resize(gray, None, fx=0.125, fy=0.125, interpolation=cv2.INTER_AREA)
+    bg = cv2.resize(cv2.medianBlur(small, 21), (gray.shape[1], gray.shape[0])).astype(np.float32)
+    return np.clip(gray.astype(np.float32) / np.maximum(bg, 20) * 230, 0, 255).astype(np.uint8)
+
+
+def _ink(bgr: np.ndarray) -> np.ndarray:
+    """Darkness 0..1 in the red channel: a red grid is faint there, the black trace is not."""
+    return np.clip(1.0 - _flat(bgr[:, :, 2]).astype(np.float32) / 230.0, 0.0, 1.0)
+
+
+def _sift():
+    import cv2
+
+    return cv2.SIFT_create(8000, contrastThreshold=0.02)
+
+
+def _ink_view(bgr: np.ndarray, px_per_mm: float | None = None) -> np.ndarray:
+    """What the marks are searched on: the dark ink alone, softened (a faint grid and sensor noise give no features)."""
+    import cv2
+
+    soft = cv2.GaussianBlur(_ink(bgr), (0, 0), 1.2 if px_per_mm is None else 0.12 * px_per_mm)
+    return (255 - np.clip((soft - 0.12) / 0.5, 0, 1) * 255).astype(np.uint8)
+
+
+def load_page(yaml_path: Path) -> Page:
+    import cv2
+    import yaml
+
+    d = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    img = cv2.imread(str(yaml_path.with_suffix(".png")))
+    if img is None:
+        raise ValueError(f"no image for the page passport {yaml_path.name}")
+    personal = tuple(tuple(int(v) for v in b) for b in d["personal"])      # a passport must say where names are printed
+    for x0, y0, x1, y1 in personal:
+        img[y0:y1, x0:x1] = 255
+    ppm = float(d["px_per_mm"])
+    marks = (_ink(img) > 0.45).astype(np.uint8) * 255
+    kp, desc = _sift().detectAndCompute(_ink_view(img), cv2.dilate(marks, np.ones((25, 25), np.uint8)))
+    boxes = _mark_boxes(marks, ppm)
+    return Page(id=d["id"], image=img, px_per_mm=ppm, speed_mm_s=float(d["speed_mm_s"]), gain_mm_mv=float(d["gain_mm_mv"]),
+                windows=tuple(d["windows"]), personal=personal, marks=marks, keypoints=tuple(k.pt for k in kp),
+                descriptors=desc, boxes=boxes,
+                centres=np.float32([((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in boxes]).reshape(-1, 2),
+                soft_marks=cv2.GaussianBlur(_ink(img), (0, 0), 0.12 * ppm), colour=_grid_colour(img, marks),
+                grid_dark=max(0.25, 1.5 * float(np.percentile(_ink(img)[marks == 0], 95))))
+
+
+@lru_cache(maxsize=1)
+def pages() -> tuple[Page, ...]:
+    return tuple(load_page(p) for p in sorted(PAGES_DIR.glob("*.yaml"))) if PAGES_DIR.is_dir() else ()
+
+
+def match(img: np.ndarray, page: Page, features=None) -> tuple[np.ndarray, int, np.ndarray] | None:
+    """(first placing photo -> passport image, inlier features, where they lie on the form) or None. Most marks sit in the header and on the left, so it
+    is good near them only: ``locate`` carries it over the page."""
+    import cv2
+
+    f, kp, desc = features if features is not None else photo_features(img)
+    if desc is None or len(kp) < MIN_MATCHES:
+        return None
+    pairs = cv2.BFMatcher().knnMatch(page.descriptors, desc, k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.8 * p[1].distance]
+    if len(good) < MIN_MATCHES:
+        return None
+    a = np.float32([page.keypoints[m.queryIdx] for m in good])
+    b = np.float32([kp[m.trainIdx].pt for m in good]) / f
+    cv2.setRNGSeed(0)
+    # Turn, size and place only: the matches are mostly one line of the header, and any freer fit on it runs away on the far
+    # side of the page (a perspective: 26 mm on our drawn sheets).
+    aff, inl = cv2.estimateAffinePartial2D(b, a, method=cv2.RANSAC, ransacReprojThreshold=1.5 * page.px_per_mm, maxIters=5000)
+    if aff is None or inl is None or int(inl.sum()) < MIN_MATCHES:
+        return None
+    if not 0.3 < abs(np.linalg.det(aff[:, :2])) ** 0.5 * max(img.shape[:2]) / max(page.image.shape[:2]) < 4.0:
+        return None
+    return np.vstack([aff, [0.0, 0.0, 1.0]]), int(inl.sum()), a[inl.ravel() > 0]
+
+
+def _mark_boxes(marks: np.ndarray, px_per_mm: float) -> tuple[tuple[int, int, int, int], ...]:
+    """The printed marks one by one (a label, a pulse, a word): boxes x0, y0, x1, y1 on the form."""
+    import cv2
+
+    k = max(3, int(round(1.2 * px_per_mm)))
+    n, _, st, _ = cv2.connectedComponentsWithStats(cv2.dilate(marks, np.ones((k, k), np.uint8)))
+    h, w = marks.shape
+    boxes = []
+    for x, y, bw, bh, _area in st[1:n]:
+        if max(bw, bh) < 2.0 * px_per_mm or max(bw, bh) > 40.0 * px_per_mm or bh - k < 1.0 * px_per_mm:
+            continue             # too small or too long to place, or a flat leftover of a trace
+        boxes.append((max(0, x), max(0, y), min(w, x + bw), min(h, y + bh)))
+    return tuple(boxes)
+
+
+@dataclass
+class Placed:
+    """Where the photo lies on the form: ``hom`` (photo -> form), then ``field`` (the paper's own bend, px of the form)."""
+
+    hom: np.ndarray
+    field: np.ndarray | None
+    found: int               # marks seen where the form has them
+    total: int
+    laid: float              # share of the page where the photo's grid lies on the form's
+
+
+def _plane(src: np.ndarray, dst: np.ndarray, size: tuple[int, int], px_per_mm: float) -> np.ndarray | None:
+    """The plane that carries ``src`` onto ``dst``: a perspective only when the points hold the page on all sides."""
+    import cv2
+
+    cv2.setRNGSeed(0)
+    if len(dst) >= 12 and (np.ptp(dst, axis=0) / np.float32(size)).min() > 0.5:
+        fix, inl = cv2.findHomography(src, dst, cv2.RANSAC, 3.0 * px_per_mm)
+        if fix is not None and inl.sum() >= 0.6 * len(dst):
+            return fix
+    wide = (np.ptp(dst, axis=0) / np.float32(size)).min() > 0.25
+    fit = cv2.estimateAffine2D if wide else cv2.estimateAffinePartial2D
+    aff, inl = fit(src, dst, method=cv2.RANSAC, ransacReprojThreshold=4.0 * px_per_mm)
+    return None if aff is None or inl.sum() < 4 else np.vstack([aff, [0.0, 0.0, 1.0]])
+
+
+def _spread(points: np.ndarray, shift: np.ndarray, shape: tuple[int, int], reach_px: float) -> np.ndarray:
+    """Shifts known at a few points -> a smooth field over the page, fading to nothing far from them all."""
+    import cv2
+
+    h, w = shape
+    cell = 16
+    gy, gx = np.mgrid[0:h + cell:cell, 0:w + cell:cell].astype(np.float32)
+    d2 = (gx[..., None] - points[:, 0]) ** 2 + (gy[..., None] - points[:, 1]) ** 2
+    k = np.exp(-d2 / (2 * reach_px**2)) + 1e-12
+    out = ((k @ shift.astype(np.float32)) / (k.sum(axis=2, keepdims=True) + 0.05)).astype(np.float32)
+    mx, my = np.meshgrid(np.arange(w, dtype=np.float32) / cell, np.arange(h, dtype=np.float32) / cell)
+    return cv2.remap(out, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _lay(img: np.ndarray, hom: np.ndarray, field: np.ndarray | None, shape: tuple[int, int], scale: int = 1,
+         white: bool = False) -> np.ndarray:
+    """The photo resampled once onto the form (``scale`` times its resolution)."""
+    import cv2
+
+    h, w = shape
+    gx, gy = np.meshgrid(np.arange(w * scale, dtype=np.float32) / scale, np.arange(h * scale, dtype=np.float32) / scale)
+    if field is not None:
+        size = (w * scale, h * scale)
+        gx, gy = (g + (field[..., c] if scale == 1 else cv2.resize(field[..., c], size)) for c, g in ((0, gx), (1, gy)))
+    back = np.linalg.inv(hom)
+    d = back[2, 0] * gx + back[2, 1] * gy + back[2, 2]
+    mx, my = ((back[i, 0] * gx + back[i, 1] * gy + back[i, 2]) / d for i in (0, 1))
+    how = {"borderMode": cv2.BORDER_CONSTANT, "borderValue": (255, 255, 255)} if white else {"borderMode": cv2.BORDER_REPLICATE}
+    return cv2.remap(img, mx.astype(np.float32), my.astype(np.float32), cv2.INTER_LINEAR, **how)
+
+
+def locate(img: np.ndarray, page: Page, hom: np.ndarray, seeds: np.ndarray) -> Placed | None:
+    """Carry the first match over the whole page, from its features (``seeds``) outwards. The marks go first, each looked for
+    only next to known points; then the grid, whose shift is followed cell by cell from the marks to where there are none;
+    then the marks once more, now everywhere: how many are in place says whether this is the form."""
+    shape = page.image.shape[:2]
+    centres = page.centres
+    if len(centres) < MIN_MARKS:
+        return None
+    known, field, found = seeds, None, -1
+    for _turn in range(LOCATE_TURNS):
+        index, off = _seek_marks(_lay(img, hom, field, shape, white=True), page, _far(centres, known))
+        fitted = _fit(centres[index], off, field, page, 18.0)
+        if fitted is None:
+            return None
+        fix, field, at = fitted
+        hom, known = fix @ hom, np.vstack([seeds, at])
+        if len(at) <= found:
+            break
+        found = len(at)
+    ref = _grid_view(page.image, page)
+    for windows in GRID_WINDOWS_MM:              # wide windows first; crumpled paper bends inside them and needs small ones
+        went = False
+        for win_mm in windows:
+            at, off = _grid_shifts(ref, _grid_view(_lay(img, hom, field, shape), page), page, win_mm, known)
+            fitted = _fit(at, off, field, page, 0.4 * win_mm) if len(at) else None
+            if fitted is None:
+                break
+            fix, field, known = fitted
+            hom, went = fix @ hom, True
+        if went:
+            break
+    index, _off = _seek_marks(_lay(img, hom, field, shape, white=True), page, np.zeros(len(centres)))
+    # The last word is the grid's: over how much of the page it lies on the form's own.
+    every = np.float32([(x, y) for y in range(0, shape[0], int(8 * page.px_per_mm)) for x in range(0, shape[1], int(8 * page.px_per_mm))])
+    _at, off = _grid_shifts(ref, _grid_view(_lay(img, hom, field, shape), page), page, CHECK_MM, every)
+    r = int(CHECK_MM * page.px_per_mm) // 2
+    windows = len(range(r, shape[0] - r + 1, r)) * len(range(r, shape[1] - r + 1, r))
+    laid = int((np.abs(off).max(axis=1) < 0.5 * page.px_per_mm).sum()) / windows if len(off) else 0.0
+    return Placed(hom, field, len(index), len(centres), laid)
+
+
+def _far(points: np.ndarray, known: np.ndarray) -> np.ndarray:
+    return np.linalg.norm(points[:, None] - known[None], axis=2).min(axis=1)
+
+
+def _seek_marks(flat: np.ndarray, page: Page, far: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(marks seen on the laid photo, their shifts): the further from a known point, the wider the search."""
+    import cv2
+
+    ppm = page.px_per_mm
+    got = cv2.GaussianBlur(_ink(flat), (0, 0), 0.12 * ppm)
+    index, off = [], []
+    for i in np.nonzero(far < STEP_MM * ppm)[0]:
+        x0, y0, x1, y1 = page.boxes[i]
+        r = int(2.0 * ppm + 0.07 * far[i])
+        area = cv2.copyMakeBorder(got, r, r, r, r, cv2.BORDER_CONSTANT, value=0)[y0:y1 + 2 * r, x0:x1 + 2 * r]
+        _, top, _, at = cv2.minMaxLoc(cv2.matchTemplate(area, page.soft_marks[y0:y1, x0:x1], cv2.TM_CCOEFF_NORMED))
+        if top >= MIN_MARK_SCORE:
+            index.append(i)
+            off.append((at[0] - r, at[1] - r))
+    return np.array(index, int), np.float32(off).reshape(-1, 2)
+
+
+def _fit(at: np.ndarray, off: np.ndarray, field, page: Page, reach_mm: float):
+    """Points of the form seen shifted by ``off`` on the laid photo -> (correction of the plane, the paper's bend it leaves,
+    the points that agree with their neighbours) or None when too few do."""
+    import cv2
+
+    if len(at) < 4:
+        return None
+    h, w = page.image.shape[:2]
+    ppm = page.px_per_mm
+    whole = off if field is None else off + np.float32([field[min(h - 1, int(y)), min(w - 1, int(x))] for x, y in at])
+    src = at + whole
+    fix = _plane(src, at, (w, h), ppm)
+    if fix is None:
+        return None
+    left = cv2.perspectiveTransform(src[None].astype(np.float32), fix)[0] - at
+    keep = np.zeros(len(at), bool)
+    for i, c in enumerate(at):                   # a point agrees with its neighbours, or it is something else's ink
+        away = np.linalg.norm(at - c, axis=1)
+        peers = np.argsort(away)[1:6]
+        slack = 2.0 * ppm + 0.05 * float(np.median(away[peers]))
+        keep[i] = np.abs(np.median(left[peers], axis=0) - left[i]).max() < slack
+    if keep.sum() < 4:
+        return None
+    return fix, _spread(at[keep], left[keep], (h, w), reach_mm * ppm), at[keep]
+
+
+def _grid_shifts(ref: np.ndarray, got: np.ndarray, page: Page, win_mm: float, known: np.ndarray):
+    """(points of the form, shift of the photo's grid there); nothing when too little of the page tells it. A grid repeats
+    itself, so it is followed from the windows next to known points to their neighbours: each is looked for within half a
+    cell of where the found ones around it say it lies."""
+    import cv2
+
+    h, w = ref.shape
+    ppm = page.px_per_mm
+    r, half = int(win_mm * ppm) // 2, int(2.4 * ppm)
+    xs, ys = np.arange(r, w - r + 1, r), np.arange(r, h - r + 1, r)
+    where = np.float32([(x, y) for y in ys for x in xs])
+    far = _far(where, known).reshape(len(ys), len(xs))
+    pad = 6 * half
+    wide = cv2.copyMakeBorder(got, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    done, tried, val = np.zeros(far.shape, bool), np.zeros(far.shape, int), np.zeros((*far.shape, 2), np.float32)
+
+    def look(i: int, j: int, guess: np.ndarray) -> bool:
+        gx, gy = (int(round(float(np.clip(v, half - pad, pad - half)))) for v in guess)
+        x0, y0 = xs[j] - r + pad + gx - half, ys[i] - r + pad + gy - half
+        score = cv2.matchTemplate(wide[y0:y0 + 2 * (r + half), x0:x0 + 2 * (r + half)],
+                                  ref[ys[i] - r:ys[i] + r, xs[j] - r:xs[j] + r], cv2.TM_CCOEFF_NORMED)
+        _, top, _, (px, py) = cv2.minMaxLoc(score)
+        if top < MIN_GRID_SCORE or not (1 <= px < score.shape[1] - 1 and 1 <= py < score.shape[0] - 1):
+            return False
+        sub = []
+        for a, b, c in ((score[py, px - 1], top, score[py, px + 1]), (score[py - 1, px], top, score[py + 1, px])):
+            sub.append(0.5 * (a - c) / min(a - 2 * b + c, -1e-6))
+        val[i, j] = gx + px - half + sub[0], gy + py - half + sub[1]
+        return True
+
+    for i, j in zip(*np.nonzero(far < 0.8 * r), strict=True):
+        done[i, j] = look(i, j, np.zeros(2))
+    grew = done.sum() >= 3
+    while grew:
+        grew = False
+        for i, j in sorted(zip(*np.nonzero(~done), strict=True), key=lambda c: far[c]):
+            i0, j0 = max(0, i - 2), max(0, j - 2)
+            near = done[i0:i + 3, j0:j + 3]
+            if near.sum() < 3 or near.sum() <= tried[i, j]:
+                continue
+            tried[i, j] = near.sum()
+            gi, gj = np.nonzero(near)
+            pts, here = np.column_stack([gi + i0 - i, gj + j0 - j, np.ones(len(gi))]), val[i0:i + 3, j0:j + 3][near]
+            guess = np.median(here, axis=0)
+            if len(gi) >= 6 and np.linalg.matrix_rank(pts) == 3:
+                guess = np.linalg.lstsq(pts, here, rcond=None)[0][2]
+            if look(i, j, guess):
+                done[i, j] = grew = True
+    if done.sum() < MIN_GRID_SHARE * done.size:
+        done[:] = False
+    return where[done.ravel()], val[done]
+
+
+def photo_features(img: np.ndarray):
+    import cv2
+
+    f = min(1.0, 2600 / max(img.shape[:2]))
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    kp, desc = _sift().detectAndCompute(_ink_view(small), None)
+    return f, kp, desc
+
+
+def _grid_view(bgr: np.ndarray, page: Page) -> np.ndarray:
+    """The grid alone. A coloured one by its colour (shade and black ink have none); a grey one without the dark ink: the
+    trace is not on the form and would pull the shifts."""
+    import cv2
+
+    ppm = page.px_per_mm
+    if page.colour is not None:
+        im = cv2.GaussianBlur(bgr, (0, 0), 0.12 * ppm).astype(np.float32)
+        view = im @ page.colour / np.maximum(im.max(axis=2), 30.0)
+    else:
+        ink = _ink(bgr)
+        dark = cv2.dilate((ink > page.grid_dark).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        view = cv2.GaussianBlur(_flat(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)), (0, 0), 0.12 * ppm).astype(np.float32) / 230
+        view[dark] = float(np.median(view[~dark])) if (~dark).any() else 1.0
+    return view - cv2.blur(view, (int(5 * ppm), int(5 * ppm)))
+
+
+def _grid_colour(img: np.ndarray, marks: np.ndarray) -> np.ndarray | None:
+    """Channel weights (sum 0) that show the form's grid and not its paper or ink; None for a grey grid."""
+    px = img[marks == 0].astype(np.float32)
+    lum = px.min(axis=1)
+    grid, paper = px[lum < np.percentile(lum, 10)].mean(axis=0), px[lum > np.percentile(lum, 60)].mean(axis=0)
+    drop = 1.0 - grid / np.maximum(paper, 1.0)               # how much of each channel the grid's ink takes
+    drop -= drop.mean()
+    return (drop / np.abs(drop).max()).astype(np.float32) if np.ptp(drop) > 0.08 else None
+
+
+def trace_ink(flat: np.ndarray, page: Page) -> np.ndarray:
+    """The ink that is not the form's own: its marks are removed, its grid is taken off as dark as it is on this photo."""
+    import cv2
+
+    h, w = flat.shape[:2]
+    ink = _ink(flat)
+    form = _ink(cv2.resize(page.image, (w, h)))
+    form = cv2.dilate(form, np.ones((3, 3), np.uint8))
+    marks = cv2.dilate(cv2.resize(page.marks, (w, h)), np.ones((7, 7), np.uint8)) > 0
+    grid = (form > 0.10) & ~marks
+    dark = float(np.median(ink[grid])) if grid.any() else 0.0
+    out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
+    out[marks] = 0.0
+    return out
+
+
+def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, float]:
+    """The darkest continuous line through a band, column by column -> (row of every column, share of columns with ink)."""
+    import cv2
+
+    a = cv2.GaussianBlur(ink, (3, 3), 0)
+    n, m = a.shape
+    level = max(float(np.percentile(a, 99.7)), 0.15)
+    cost = 1.0 - np.clip(a / level, 0, 1)
+    k = np.arange(-jump, jump + 1)
+    pen = (0.012 * np.abs(k)).astype(np.float32)
+    acc = cost[:, 0] + 0.002 * np.abs(np.arange(n) - centre)
+    back = np.empty((m, n), np.int16)
+    rows = np.arange(n)
+    for t in range(1, m):
+        win = np.lib.stride_tricks.sliding_window_view(np.pad(acc, jump, constant_values=1e9), 2 * jump + 1) + pen
+        j = win.argmin(axis=1)
+        acc, back[t] = win[rows, j] + cost[:, t], j - jump
+    path = np.empty(m, np.int32)
+    path[-1] = int(acc.argmin())
+    for t in range(m - 1, 0, -1):
+        path[t - 1] = path[t] + back[t, path[t]]
+    y, seen = path.astype(np.float64), 0
+    top, bottom = path.astype(np.float64), path.astype(np.float64)
+    on = a > 0.5 * level
+    for t in range(m):
+        q = path[t]
+        lo = max(0, q - 5)
+        c = a[lo:lo + 11, t]
+        if c.max() <= 0.35 * level:
+            continue
+        seen += 1
+        y[t] = lo + float((c * np.arange(len(c))).sum() / c.sum())
+        q = lo + int(c.argmax())
+        if on[q, t]:
+            i = j = q
+            while i > 0 and on[i - 1, t]:
+                i -= 1
+            while j < n - 1 and on[j + 1, t]:
+                j += 1
+            top[t], bottom[t] = i, j
+    run = bottom - top
+    stroke = float(np.median(run[run > 0])) if (run > 0).any() else 0.0
+    for t in np.nonzero(run > 2.0 * stroke + 2)[0]:       # a steep part: the column holds a stretch of the trace
+        near = slice(max(0, t - 4), t + 5)
+        if top[t] <= top[near].min():
+            y[t] = top[t] + stroke / 2
+        elif bottom[t] >= bottom[near].max():
+            y[t] = bottom[t] - stroke / 2
+    return y, seen / max(m, 1)
+
+
+def _follow_rows(ink: np.ndarray, page: Page, half: int, fs: float):
+    """Every lead's line -> ([(left, rows)], [share of columns with ink], do the lines of two rows overlap).
+    A tall wave that reaches the next row's line cannot be told from it by the ink alone (D420: V3, V4 of a 6x2 page took
+    each other's R and S, r 0.2-0.5, with the baseline, ST and T read right), nor can one that leaves its band."""
+    import cv2
+
+    drawn, share, cross = [], [], False
+    for w in page.windows:
+        x0, x1, yc = int(w["x0"] * SCALE), int(w["x1"] * SCALE), int(w["y"] * SCALE)
+        top = max(0, yc - half)
+        band = ink[top:yc + half, x0:x1]
+        y, part = follow(band, yc - top)
+        cross = cross or bool(((y < 4) | (y > len(band) - 5)).any())
+        drawn.append((x0, y + top))
+        share.append(part)
+    near = np.ones((1, 2 * int(0.06 * fs) + 1), np.uint8)          # the two waves belong to one beat
+    for (xa, ya), (xb, yb) in itertools.permutations(drawn, 2):
+        x0, x1 = max(xa, xb), min(xa + len(ya), xb + len(yb))
+        if x1 - x0 < len(near[0]) or np.median(ya) >= np.median(yb):
+            continue
+        low = cv2.dilate(ya[None, x0 - xa:x1 - xa].astype(np.float32), near)[0]
+        high = cv2.erode(yb[None, x0 - xb:x1 - xb].astype(np.float32), near)[0]
+        cross = cross or bool((low >= high).any())
+    return drawn, share, cross
+
+
+def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation:
+    """The leads of a photo laid on its form."""
+    flat = _lay(img, placed.hom, placed.field, page.image.shape[:2], SCALE)
+    ink = trace_ink(flat, page)
+    ppm = page.px_per_mm * SCALE
+    fs = ppm * page.speed_mm_s
+    total = max(w["t0"] + (w["x1"] - w["x0"]) * SCALE / fs for w in page.windows)
+    n = int(round(total * fs))
+    sig, windows, seen = np.zeros((12, n), np.float32), {}, {}
+    rows = sorted({w["y"] for w in page.windows})
+    half = int(min(20.0 * ppm, 0.95 * SCALE * min(np.diff(rows)))) if len(rows) > 1 else int(20 * ppm)
+    drawn, share, cross = _follow_rows(ink, page, half, fs)
+    for w, (x0, y), part in zip(page.windows, drawn, share, strict=True):   # printed twice (the rhythm strip): the last, longer one wins
+        uv = -(y - np.median(y)) / ppm / page.gain_mm_mv * 1000.0
+        i, a = LEADS.index(w["lead"]), int(round(w["t0"] * fs))
+        b = min(n, a + len(uv))
+        sig[i] = 0.0
+        sig[i, a:b] = uv[:b - a]
+        windows[w["lead"]], seen[w["lead"]] = (a / fs, b / fs), part
+    notes = [f"{NOTE}{page.id}", f"marks {placed.found} of {placed.total}, laid {placed.laid:.2f}, least ink {min(seen.values()):.2f}",
+             f"calibration: speed={page.speed_mm_s:g} (known_page) gain={page.gain_mm_mv:g} (known_page)"]
+    if cross:
+        notes.append(ROWS_CROSS_NOTE)
+    out = SignalRepresentation(signal=sig, sampling_rate_hz=float(fs), lead_names=list(LEADS), duration_s=n / fs, source="image",
+                               provenance=Provenance(digitized=True, lead_windows=windows, notes=notes))
+    out.provenance.overlay_jpeg = _overlay(flat, page, drawn)
+    return out
+
+
+def _overlay(flat: np.ndarray, page: Page, drawn: list) -> bytes | None:
+    """What was read, over the straightened page, for the doctor's eye (D163); the personal boxes are blanked."""
+    import cv2
+
+    im = flat.copy()
+    for x0, y0, x1, y1 in page.personal:
+        im[y0 * SCALE:y1 * SCALE, x0 * SCALE:x1 * SCALE] = 255
+    for x0, y in drawn:
+        pts = np.column_stack([x0 + np.arange(len(y)), y]).astype(np.int32)
+        cv2.polylines(im, [pts.reshape(-1, 1, 2)], False, (200, 60, 0), 3, cv2.LINE_AA)
+    im = cv2.resize(im, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return buf.tobytes() if ok else None
+
+
+def read_known_page(img: np.ndarray, candidates: tuple[Page, ...] | None = None) -> SignalRepresentation | None:
+    """The record of a photo of a known form, or None: no passport matches (the usual readers take it)."""
+    todo = pages() if candidates is None else candidates
+    if not todo:
+        return None
+    feats = photo_features(img)
+    laid = []
+    for page in todo:
+        first = match(img, page, feats)
+        placed = None if first is None else locate(img, page, first[0], first[2])
+        if placed is not None and placed.found >= MIN_FOUND * placed.total and placed.laid >= MIN_LAID:
+            laid.append((placed, page))
+    if not laid:
+        return None
+    placed, page = max(laid, key=lambda c: c[0].found / c[0].total)
+    return read_page(img, page, placed)

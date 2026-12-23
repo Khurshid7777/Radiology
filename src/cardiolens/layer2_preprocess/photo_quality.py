@@ -77,6 +77,21 @@ def page_consistency(sig: SignalRepresentation) -> dict | None:
             "einthoven_r": None if ein is None else round(ein, 3)}
 
 
+def limb_disagreement(sig: SignalRepresentation) -> float | None:
+    """rms of II - (I + III) over their shared window, as a share of the largest of the three (D420). For a page whose
+    place on its known form is proven the correlation is the wrong measure: a small II is the difference of two large leads,
+    and a quarter of a millimetre takes r from 1.00 to 0.74 on a trace read right."""
+    windows = getattr(sig.provenance, "lead_windows", None) or {}
+    if any(ln not in windows or ln not in sig.lead_names for ln in ("I", "II", "III")):
+        return None
+    t0, t1 = max(windows[ln][0] for ln in ("I", "II", "III")), min(windows[ln][1] for ln in ("I", "II", "III"))
+    if t1 - t0 < 1.0:
+        return None
+    one, two, three = (_window(sig, ln, t0, t1) for ln in ("I", "II", "III"))
+    size = max(float(np.std(x)) for x in (one, two, three))
+    return float(np.std(two - one - three)) / size if size > 0 else None
+
+
 def page_unreliable(raw: dict | None, aligned: dict | None, max_lag_ms: float,
                     min_einthoven_r: float) -> bool:
     """True when the lag before alignment reached the search limit (not found) or
