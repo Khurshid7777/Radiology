@@ -27,7 +27,8 @@ STEP_MM = 75.0               # how far from a known point the next mark may be
 # every exact read had 0.93 / 0.99 or more, another form 0.62 at most, a page laid wrong 0.80 of the grid at most (D420).
 MIN_FOUND, MIN_LAID = 0.8, 0.9
 CHECK_MM = 18.0
-HIDDEN_COST = 0.25           # of a step under a printed mark: ink costs 0, bare paper 1
+HIDDEN_COST = 0.25           # of a column passed under a printed mark: on ink 0, on bare paper 1
+STEP_COST, PAPER_COST = 0.002, 0.05     # of a pixel up or down: always; more on bare paper
 MAX_INK_LIKENESS = 0.995      # cosine of the two inks' colours above which they are one colour
 GRID_WINDOWS_MM = ((26.0, 26.0, 18.0), (12.0, 12.0, 14.0))
 MIN_GRID_SCORE, MIN_GRID_SHARE = 0.30, 0.15      # likeness of one window of the grid; share of the page it must cover
@@ -421,28 +422,32 @@ def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray]:
     return out, marks
 
 
-def follow(ink: np.ndarray, hidden: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, float]:
+def follow(ink: np.ndarray, hidden: np.ndarray, centre: float) -> tuple[np.ndarray, float]:
     """The darkest continuous line through a band, column by column -> (row of every column, share of columns with ink).
-    Under a printed mark (``hidden``) the line may well go on: better straight through it than away to other ink."""
+    Moving up or down along ink is next to free, over bare paper it is dear: a tall wave is followed to its tip, a speck
+    off the line is not worth the way. Where a printed mark stands on the line (``hidden``) the line may well go on."""
     import cv2
 
     a = cv2.GaussianBlur(ink, (3, 3), 0)
     n, m = a.shape
     level = max(float(np.percentile(a, 99.7)), 0.15)
-    cost = np.where(hidden, HIDDEN_COST, 1.0 - np.clip(a / level, 0, 1)).astype(np.float32)
-    k = np.arange(-jump, jump + 1)
-    pen = (0.012 * np.abs(k)).astype(np.float32)
+    cost = np.where(hidden, HIDDEN_COST, 1.0 - np.clip(a / level, 0, 1)).astype(np.float64)
     acc = cost[:, 0] + 0.002 * np.abs(np.arange(n) - centre)
-    back = np.empty((m, n), np.int16)
+    back = np.empty((m, n), np.int32)
     rows = np.arange(n)
     for t in range(1, m):
-        win = np.lib.stride_tricks.sliding_window_view(np.pad(acc, jump, constant_values=1e9), 2 * jump + 1) + pen
-        j = win.argmin(axis=1)
-        acc, back[t] = win[rows, j] + cost[:, t], j - jump
+        way = np.cumsum(STEP_COST + PAPER_COST * np.minimum(cost[:, t - 1], cost[:, t]))      # up to a row, from the top
+        down, up = acc - way, (acc + way)[::-1]
+        low, high = np.minimum.accumulate(down), np.minimum.accumulate(up)[::-1]
+        at_low = np.maximum.accumulate(np.where(down <= low, rows, 0))
+        at_high = n - 1 - np.maximum.accumulate(np.where(up <= high[::-1], rows, 0))[::-1]
+        below = low + way <= high - way
+        back[t] = np.where(below, at_low, at_high)
+        acc = np.where(below, low + way, high - way) + cost[:, t]
     path = np.empty(m, np.int32)
     path[-1] = int(acc.argmin())
     for t in range(m - 1, 0, -1):
-        path[t - 1] = path[t] + back[t, path[t]]
+        path[t - 1] = back[t, path[t]]
     y, seen = path.astype(np.float64), np.zeros(m, bool)
     top, bottom = path.astype(np.float64), path.astype(np.float64)
     on = a > 0.5 * level
@@ -482,11 +487,14 @@ def _follow_rows(ink: np.ndarray, hidden: np.ndarray, page: Page, half: int, fs:
     import cv2
 
     drawn, share, cross = [], [], False
+    on_line = int(1.5 * page.px_per_mm * SCALE)
     for w in page.windows:
         x0, x1, yc = int(w["x0"] * SCALE), int(w["x1"] * SCALE), int(w["y"] * SCALE)
         top = max(0, yc - half)
         band = ink[top:yc + half, x0:x1]
-        y, part = follow(band, hidden[top:yc + half, x0:x1], yc - top)
+        under = hidden[top:yc + half, x0:x1]
+        under = under & under[yc - top - on_line:yc - top + on_line].any(axis=0)
+        y, part = follow(band, under, yc - top)
         cross = cross or bool(((y < 4) | (y > len(band) - 5)).any())
         drawn.append((x0, y + top))
         share.append(part)
@@ -498,7 +506,19 @@ def _follow_rows(ink: np.ndarray, hidden: np.ndarray, page: Page, half: int, fs:
         low = cv2.dilate(ya[None, x0 - xa:x1 - xa].astype(np.float32), near)[0]
         high = cv2.erode(yb[None, x0 - xb:x1 - xb].astype(np.float32), near)[0]
         cross = cross or bool((low >= high).any())
-    return drawn, share, cross
+    return drawn, share, cross or _touch(ink, drawn)
+
+
+def _touch(ink: np.ndarray, drawn: list) -> bool:
+    """Does unbroken ink run from the line of one row to the line of another?"""
+    import cv2
+
+    at = [(np.clip(np.rint(y).astype(int), 0, ink.shape[0] - 1), x0 + np.arange(len(y))) for x0, y in drawn]
+    level = float(np.median(np.concatenate([ink[rc] for rc in at])))
+    _, lab = cv2.connectedComponents((ink > 0.5 * level).astype(np.uint8))
+    own = [set(np.unique(lab[rc])) - {0} for rc in at]
+    return any(own[i] & own[j] for i, j in itertools.combinations(range(len(drawn)), 2)
+               if abs(np.median(drawn[i][1]) - np.median(drawn[j][1])) > 0.25 * ink.shape[0] / len(drawn))
 
 
 def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation:

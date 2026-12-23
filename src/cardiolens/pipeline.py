@@ -447,9 +447,10 @@ def run_pipeline(
     qrs_impossible = (sig.provenance.digitized and m.intervals.qrs_ms is not None
                       and m.intervals.qrs_ms < PHOTO_MIN_QRS_MS)
     # The readers' layout disagrees with its own beats (D187: ecgdig photos read as a 6x1
-    # screen or a 3x4 page, rate 168 for 86, 115 for 54, no gate; the scanner checks its own).
+    # screen or a 3x4 page, rate 168 for 86, 115 for 54, no gate; the scanner checks its own). A known page's layout is
+    # proven by its marks and grid; the true signals cut to such a page fail the check too (D420: 5 of 6).
     readers_disagree = (sig.provenance.digitized and m.page_beat_agreement is False
-                        and not (sig.provenance.notes and sig.provenance.notes[0].startswith("ecgscan")))
+                        and not (sig.provenance.notes and sig.provenance.notes[0].startswith("ecgscan")) and not known_page)
     # Tall waves of two rows of a known page run into each other: whose they are the ink does not tell (D420).
     rows_overlap = known_page and ROWS_CROSS_NOTE in sig.provenance.notes
     if known_page:
