@@ -383,19 +383,28 @@ def _grid_colour(img: np.ndarray, marks: np.ndarray) -> np.ndarray | None:
 
 
 def trace_ink(flat: np.ndarray, page: Page) -> np.ndarray:
-    """The ink that is not the form's own: its marks are removed, its grid is taken off as dark as it is on this photo."""
+    """The ink that is not the form's own, 0..1: its marks are removed; a coloured grid is told from the black trace by its
+    colour, wherever its lines lie, a grey one is taken off where the form has it, as dark as it is on this photo."""
     import cv2
 
     h, w = flat.shape[:2]
-    ink = _ink(flat)
-    form = _ink(cv2.resize(page.image, (w, h)))
-    form = cv2.dilate(form, np.ones((3, 3), np.uint8))
+    form = cv2.dilate(_ink(cv2.resize(page.image, (w, h))), np.ones((3, 3), np.uint8))
     marks = cv2.dilate(cv2.resize(page.marks, (w, h)), np.ones((7, 7), np.uint8)) > 0
-    grid = (form > 0.10) & ~marks
-    dark = float(np.median(ink[grid])) if grid.any() else 0.0
-    out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
+    grid = (form > np.percentile(form[::4, ::4], 80)) & ~marks
+    if page.colour is not None:
+        # Inks add up in optical density: every pixel is so much of the grid's ink and so much of black.
+        dens = np.dstack([-np.log(np.clip(_flat(flat[:, :, c]).astype(np.float32) / 230.0, 0.03, 1.0)) for c in range(3)])
+        line = dens[grid]
+        line = line[line.sum(axis=1) > np.percentile(line.sum(axis=1), 50)]
+        hue = np.median(line, axis=0) / max(float(np.median(line, axis=0).max()), 1e-3)
+        mix = np.linalg.pinv(np.column_stack([np.ones(3), hue]))
+        out = 1.0 - np.exp(-np.clip(dens @ mix[0].astype(np.float32), 0, None))
+    else:
+        ink = _ink(flat)
+        dark = float(np.median(ink[grid])) if grid.any() else 0.0
+        out = np.where(grid, np.clip(ink - dark, 0, 1), ink)
     out[marks] = 0.0
-    return out
+    return out.astype(np.float32)
 
 
 def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, float]:
@@ -419,7 +428,7 @@ def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, 
     path[-1] = int(acc.argmin())
     for t in range(m - 1, 0, -1):
         path[t - 1] = path[t] + back[t, path[t]]
-    y, seen = path.astype(np.float64), 0
+    y, seen = path.astype(np.float64), np.zeros(m, bool)
     top, bottom = path.astype(np.float64), path.astype(np.float64)
     on = a > 0.5 * level
     for t in range(m):
@@ -428,7 +437,7 @@ def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, 
         c = a[lo:lo + 11, t]
         if c.max() <= 0.35 * level:
             continue
-        seen += 1
+        seen[t] = True
         y[t] = lo + float((c * np.arange(len(c))).sum() / c.sum())
         q = lo + int(c.argmax())
         if on[q, t]:
@@ -446,7 +455,9 @@ def follow(ink: np.ndarray, centre: float, jump: int = 70) -> tuple[np.ndarray, 
             y[t] = top[t] + stroke / 2
         elif bottom[t] >= bottom[near].max():
             y[t] = bottom[t] - stroke / 2
-    return y, seen / max(m, 1)
+    if seen.any():                               # no ink (a mark was there, the end of the trace): held between what was seen
+        y = np.interp(np.arange(m), np.flatnonzero(seen), y[seen])
+    return y, float(seen.mean())
 
 
 def _follow_rows(ink: np.ndarray, page: Page, half: int, fs: float):
