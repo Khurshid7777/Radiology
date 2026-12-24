@@ -267,6 +267,8 @@ def test_a_strip_is_scanned_with_a_word_on_whether_it_is_its_lead(synth_mv, orde
     res = scan(_png(synth_mv, _with_strips(order))[0])
     assert res.layout.name == "3x4+3rhythm" and [t.lead for t in res.rhythm] == ["II", "V1", "V5"]
     seen = {t.lead for t in res.rhythm if RHYTHM_REPEATS_PANEL in t.flags}
+    assert "II" in seen
+    seen -= {"II"}
     assert "V1" in seen if right else not seen
     assert "RHYTHM_INCONSISTENT" not in res.warnings            # V1 and V5 have their panels: no doubt about the page
     windows = to_signal_representation(res).provenance.lead_windows
