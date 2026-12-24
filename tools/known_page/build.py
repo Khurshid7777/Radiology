@@ -14,9 +14,11 @@ committed: nothing personal may be left on it. The rest of the passport is then 
     windows:                         # the baseline and the ends of every lead, its start time; the rhythm strip last
     - {lead: I, y: 352, x0: 128, x1: 628, t0: 0.0, label: [142, 297, 154, 325]}
     personal: [[60, 40, 1100, 110]]  # as given here
-    settings: [[64, 95, 106, 124], [224, 95, 266, 124]]      # the digits of the printed speed, those of the gain
+    settings: [[64, 95, 106, 124], [224, 95, 266, 124]]      # the digits of the printed speed and of EVERY printed gain
 
-and looked at once more: ``build.py --check configs/pages/<id>.yaml`` draws every lead's name beside its printed label.
+A recorder that prints a gain of its own for the chest leads ("V: 5 mm/mV") needs a box there too: the program compares only
+what is boxed. Look for a beat, a name or a number left from the sheets: the program does not see it.
+Then look once more: ``build.py --check configs/pages/<id>.yaml`` draws every lead's name beside its printed label.
 """
 import argparse
 import sys
@@ -72,7 +74,8 @@ def check(yaml_path: Path) -> Path:
         cv2.rectangle(im, (x0, y0), (x1, y1), (0, 140, 0), 1)
         cv2.line(im, (w["x0"], w["y"]), (w["x1"], w["y"]), (200, 60, 0), 1)
         cv2.putText(im, f"{w['lead']} {w['t0']:g}s", (x1 + 12, y1), cv2.FONT_HERSHEY_SIMPLEX, 0.09 * page.px_per_mm, (200, 60, 0), 2)
-    for (x0, y0, x1, y1), what in [(b, "speed / gain") for b in page.settings] + [(b, "personal") for b in page.personal]:
+    typed = f"typed: {page.speed_mm_s:g} mm/s, {page.gain_mm_mv:g} mm/mV"
+    for (x0, y0, x1, y1), what in [(b, typed) for b in page.settings] + [(b, "personal") for b in page.personal]:
         cv2.rectangle(im, (x0, y0), (x1, y1), (0, 0, 220), 1)
         cv2.putText(im, what, (x0, y0 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.05 * page.px_per_mm, (0, 0, 220), 1)
     out = yaml_path.with_suffix(".check.jpg")

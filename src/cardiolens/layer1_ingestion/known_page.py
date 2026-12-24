@@ -20,6 +20,7 @@ NOTE = "known page: "
 ROWS_CROSS_NOTE = "known page: the traces of two rows overlap"
 HIDDEN_NOTE = "known page: the trace is not seen in "
 TWICE_NOTE = "known page: the rhythm strip is unlike the same lead above"
+NAMES_NOTE = "known page: the printed name cannot be told of "
 SCALE = 2                    # the page is read at twice the passport image's resolution
 MIN_MATCHES = 16             # inlier features of the first match
 MIN_MARKS, LOCATE_TURNS, MIN_MARK_SCORE = 8, 8, 0.6     # marks a form must have; passes over them; likeness of one mark
@@ -30,11 +31,14 @@ MIN_FOUND, MIN_LAID = 0.8, 0.9
 CHECK_MM = 18.0
 MIN_FIRST_FOUND = 0.6        # before the grid is asked; the pages read in the end had 0.74 or more
 HIDDEN_COST = 0.25           # of a column passed under a printed mark: on ink 0, on bare paper 1
+MARK_COST = 0.0              # ... of the way through a printed letter: an R wave crosses the label above it
 MIN_SETTINGS = 0.80          # likeness of the worst letter or digit of the print
 MIN_BESIDE = 0.5             # ... of the letters next to those numbers: "10/5mm/mV" pushes them away
-MIN_LETTER, MIN_STROKES = 0.77, 0.8      # of a lead's label: likeness of a letter; share of its strokes seen under a wave
-MAX_GAP_S = 0.12             # of a lead without ink: longer, and it was covered, torn off or lost
-MAX_TWICE_GAP = 0.6          # a lead printed twice: rms of the difference over the larger
+MIN_LETTER = 0.77            # of a lead's name: likeness of its worst letter
+MIN_AHEAD, MAX_MORE = 0.03, 0.5          # ... more like it than any other name by; other ink beside it, in letters
+MAX_GAP_S = 0.06             # of a lead without ink: longer, and a narrow QRS may be under it; whole own sheets had 0.02 at most
+MAX_TWICE_GAP = 0.6          # a lead printed twice: rms of the difference over the larger,
+MAX_TWICE_SHARE = 0.75       # ... and over that to the lead it is next like: 288 drawn strips of other leads had 0.86 or more
 TEXT_MM = 2.5                # how far from its place a printed number or label is looked for: a corner of the sheet lies worst
 HOME_COST = 0.001            # of a column passed a pixel away from the lead's own printed row
 STEP_COST, PAPER_COST = 0.002, 0.05     # of a pixel up or down: always; more on bare paper
@@ -105,6 +109,8 @@ def load_page(yaml_path: Path) -> Page:
         img[y0:y1, x0:x1] = 255
     settings = tuple(tuple(int(v) for v in b) for b in d["settings"])      # ... and where its speed and gain are
     ppm = float(d["px_per_mm"])
+    if d["speed_mm_s"] not in (25, 50) or d["gain_mm_mv"] not in (5, 10, 20):
+        raise ValueError(f"page passport {yaml_path.name}: no recorder prints {d['speed_mm_s']} mm/s, {d['gain_mm_mv']} mm/mV")
     marks = (_ink(img) > 0.45).astype(np.uint8) * 255
     if wrong := _passport_faults(img, _ink(img) * (marks > 0), d["windows"], settings, ppm):
         raise ValueError(f"page passport {yaml_path.name}: {wrong}")
@@ -125,7 +131,13 @@ def _passport_faults(img: np.ndarray, print_: np.ndarray, windows: list[dict], s
         return "every one of the 12 leads must have its place"
     if len(settings) < 2 or not all(_glyphs(print_[y0:y1, x0:x1], ppm) for x0, y0, x1, y1 in settings):
         return "the digits of the printed speed and of the printed gain are not in their boxes"
+    last = {}
     for w in windows:
+        if not (0 <= w["x0"] < w["x1"] <= img.shape[1] and 0 < w["y"] < img.shape[0]):
+            return f"the band of {w['lead']} leaves the page"
+        if w["x1"] - w["x0"] < last.get(w["lead"], 0):
+            return f"{w['lead']} is printed twice: the longer strip goes last"
+        last[w["lead"]] = w["x1"] - w["x0"]
         x0, y0, x1, y1 = w["label"]
         n = len(_glyphs(print_[y0:y1, x0:x1], ppm))
         if n < 1 or (set(w["lead"]) == {"I"} and n != len(w["lead"])):
@@ -391,10 +403,9 @@ def _grid_shifts(ref: np.ndarray, got: np.ndarray, page: Page, win_mm: float, kn
     return where[done.ravel()], val[done]
 
 
-def printed_text(black: np.ndarray, page: Page) -> tuple[float, tuple[str, ...]]:
-    """The small print that tells one page of a recorder from another -> (likeness of the worst digit of the printed speed
-    and gain, the leads whose label is not the form's). The form is the same at 20 mm/mV, at "10/5 mm/mV" and with V7-V9 in
-    place of V4-V6: every other mark is in place (D420). ``black``: the black ink of the laid photo, marks included."""
+def printed_settings(black: np.ndarray, page: Page) -> float:
+    """Likeness of the worst digit of the printed speed and gain. The form is the same at 20 mm/mV and at "10/5 mm/mV":
+    every other mark is in place (D420). ``black``: the black ink of the laid photo, marks included."""
     import cv2
 
     size = black.shape[1::-1]
@@ -417,36 +428,102 @@ def printed_text(black: np.ndarray, page: Page) -> tuple[float, tuple[str, ...]]
                 least = min(least, like if inside else 1.0 if like >= MIN_BESIDE else 0.0)
         if _more_print(black, own, (x0, y0, x1, y1), (dx, dy), ppm):
             least = 0.0
-    core = cv2.erode((own > 0.5).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32)
-    level = 0.5 * float(np.median(black[core > 0]))
-    dark = (cv2.GaussianBlur(black, (3, 3), 0) > level).astype(np.float32)
-    other, more = [], []
-    for w in page.windows:
-        x0, y0, x1, y1 = (int(v * SCALE) for v in w["label"])
-        (dx, dy), _ = _cover(dark, core[y0:y1, x0:x1], x0, y0, int(TEXT_MM * ppm))
-        for a, b, c, d in _glyphs(own[y0:y1, x0:x1], ppm):
-            a, b, c, d = x0 + a, y0 + b, x0 + c, y0 + d
-            # a wave over a letter hides what it is; one that stands clear must be the form's own (8 has every stroke of 5)
-            clear = _stands_clear(dark, (a + dx, b + dy, c + dx, d + dy), int(0.5 * ppm))
-            strokes = _cover(dark, core[b:d, a:c], a + dx, b + dy, play)[1]
-            if strokes < MIN_STROKES or (clear and likeness(a, b, c, d, dx, dy) < MIN_LETTER):
-                other.append(w["lead"])
-        if _more_print(black, own, (x0, y0, x1, y1), (dx, dy), ppm):
-            more.append(w["lead"])
-    return least, tuple(other) if other or len(more) < 2 else tuple(more)         # a piece of a wave may look like one letter
+    return least
 
 
-def _stands_clear(dark: np.ndarray, box: tuple[int, int, int, int], edge: int) -> bool:
-    """Is there bare paper all round the ink of a letter?"""
+def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
+    """Whose names stand at the leads -> (leads named otherwise, leads whose name cannot be told, is the name of the lead
+    printed again, the rhythm strip, surely its own; when it is not, its curve is asked). The followed lines are
+    taken away first, so that a wave is neither an extra letter nor a cover for one: what is left must be the form's own
+    name, more like it than any other name of the form, letter by letter, with nothing beside it (V4 is not V4R). A name a
+    wave hides is told by the others: a recorder prints no lead twice, and only a chest lead has cousins (V7, V4R)."""
     import cv2
 
-    x0, y0, x1, y1 = max(0, box[0] - edge), max(0, box[1] - edge), box[2] + edge, box[3] + edge
-    part = dark[y0:y1, x0:x1].astype(np.uint8)
-    if min(part.shape, default=0) <= 2 * edge:
-        return False
-    _, lab = cv2.connectedComponents(part)
-    inner = set(np.unique(lab[edge:-edge, edge:-edge])) - {0}
-    return not inner & set(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]).tolist())
+    size = black.shape[1::-1]
+    own = _ink(cv2.resize(page.image, size)) * cv2.resize(page.marks, size).clip(0, 1)
+    ppm = page.px_per_mm * SCALE
+    form = (own > 0.5).astype(np.uint8)
+    core = cv2.erode(form, np.ones((3, 3), np.uint8)).astype(np.float32)
+    smooth = cv2.GaussianBlur(black, (3, 3), 0)
+    dark = (smooth > 0.5 * float(np.median(smooth[core > 0]))).astype(np.uint8)
+    got, soft = _soften(black, ppm), _soften(own, ppm)
+    line = np.zeros_like(dark)
+    for x0, y in drawn:
+        pts = np.column_stack([x0 + np.arange(len(y)), np.rint(y)]).astype(np.int32)
+        cv2.polylines(line, [pts.reshape(-1, 1, 2)], False, 1, _stroke(dark, drawn) + 6)
+    bare = line == 0
+    first, strips = {}, {}
+    for w in page.windows:
+        (strips if w["lead"] in first else first)[w["lead"]] = tuple(int(v * SCALE) for v in w["label"])
+    letter = float(np.mean([form[b:d, a:c].sum() / len(_glyphs(own[b:d, a:c], ppm)) for a, b, c, d in first.values()]))   # its ink
+    pad, r = int(0.4 * ppm), int(0.2 * ppm)
+    state, rival, again = {}, {}, {}
+    for named, lead, (x0, y0, x1, y1) in [(state, *v) for v in first.items()] + [(again, *v) for v in strips.items()]:
+        (dx, dy), _ = _cover(dark.astype(np.float32), core[y0:y1, x0:x1], x0, y0, pad)
+        like = {}
+        for k, (a, b, c, d) in first.items():                    # each name of the form laid where this one stands
+            t = _around(soft, (y1 - y0 + 2 * pad, max(x1 - x0, c - a) + 2 * pad), a - pad, b - pad, 0)
+            like[k] = _alike(got, bare, t, x0 + dx - pad, y0 + dy - pad, r - 1, 2)
+        next_like = max((k for k in like if k != lead), key=like.get)
+        if named is state:
+            rival[lead] = next_like
+        ahead = like[lead] - like[next_like]
+        worst, last, seen = 1.0, 1.0, []
+        for a, b, c, d in _glyphs(own[y0:y1, x0:x1], ppm):
+            t = _around(soft, (d - b + 2 * r, c - a + 2 * r), x0 + a - r, y0 + b - r, 0)
+            xa, ya = x0 + a + dx - r, y0 + b + dy - r
+            last = float(_around(bare.astype(np.uint8), t.shape, xa, ya, 0).mean())
+            seen.append(last)
+            if last > 0.6:
+                worst = min(worst, _alike(got, bare, t, xa, ya, r))
+        h = y1 - y0                                              # one letter before the name to two after it
+        box = (int(1.3 * h), x1 - x0 + int(2.1 * h)), x0 - h // 2, y0 - int(0.15 * h)
+        mine = cv2.dilate(_around(form, *box, 0), np.ones((7, 7), np.uint8))
+        rest = _around(dark * bare, box[0], box[1] + dx, box[2] + dy, 0) * (1 - mine)
+        more = float(cv2.morphologyEx(rest, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)).sum()) / letter
+        after = float(_around(bare.astype(np.uint8), (h, int(0.7 * h)), x1 + dx, y0 + dy, 0).mean())
+        if max(seen) < 0.4 and more <= MAX_MORE:
+            named[lead] = "which"
+        elif ahead < -MIN_AHEAD or worst < MIN_LETTER - 0.12 or more > 1.6:
+            named[lead] = "other"
+        elif worst < MIN_LETTER or more > MAX_MORE:
+            named[lead] = "unlike"
+        elif ahead < MIN_AHEAD:
+            named[lead] = "which"
+        elif lead[0] == "V":
+            named[lead] = "hidden" if min(last, after) < 0.4 else "own"
+        else:                                                    # I or II: a letter under a wave may as well not be there
+            named[lead] = "own" if min(seen) > 0.6 else "which"
+    limbs = [k for k in LEADS[:6] if k in state]
+    for k, v in list(state.items()):
+        if v == "which" and (state[rival[k]] == "own" or (k in limbs and all(state[q] == "own" for q in limbs if q != k))):
+            state[k] = "own"
+    return (tuple(k for k, v in state.items() if v == "other"), tuple(k for k, v in state.items() if v not in ("own", "other")),
+            all(v == "own" for v in again.values()))
+
+
+def _stroke(dark: np.ndarray, drawn: list) -> int:
+    """How thick the followed line is on the photo, px: over its flat columns the dark run is the pen's width."""
+    runs = [int(dark[max(0, int(y[t]) - 12):int(y[t]) + 13, x0 + t].sum()) for x0, y in drawn for t in range(0, len(y), 25)]
+    return int(np.median([v for v in runs if v] or [0]))
+
+
+def _alike(got: np.ndarray, bare: np.ndarray, t: np.ndarray, x: int, y: int, r: int, step: int = 1) -> float:
+    """Likeness of a template to the photo within ``r`` px of (x, y), over the pixels no followed line crosses (every
+    ``step``-th of them)."""
+    h, w = t.shape
+    best = 0.0
+    field, free = _around(got, (h, w), x, y, r), _around(bare.astype(np.uint8), (h, w), x, y, r) > 0
+    t = t[::step, ::step]
+    for i in range(0, 2 * r + 1, step):
+        for j in range(0, 2 * r + 1, step):
+            on = free[i:i + h:step, j:j + w:step]
+            if on.sum() < 30:
+                continue
+            a, b = field[i:i + h:step, j:j + w:step][on], t[on]
+            a, b = a - a.mean(), b - b.mean()
+            best = max(best, float((a * b).sum() / max(float(np.sqrt((a * a).sum() * (b * b).sum())), 1e-6)))
+    return best
 
 
 def _cover(dark: np.ndarray, core: np.ndarray, x: int, y: int, r: int) -> tuple[tuple[int, int], float]:
@@ -458,11 +535,13 @@ def _cover(dark: np.ndarray, core: np.ndarray, x: int, y: int, r: int) -> tuple[
 
 
 def _around(img: np.ndarray, size: tuple[int, int], x: int, y: int, r: int) -> np.ndarray:
-    import cv2
-
+    """The part of a picture of ``size`` at (x, y) with ``r`` px more on every side; nothing beyond its edges."""
     h, w = size
-    return cv2.copyMakeBorder(img, r + h, r + h, r + w, r + w, cv2.BORDER_CONSTANT, value=0)[y + h:y + 2 * h + 2 * r,
-                                                                                           x + w:x + 2 * w + 2 * r]
+    out = np.zeros((h + 2 * r, w + 2 * r), img.dtype)
+    x0, y0, x1, y1 = max(x - r, 0), max(y - r, 0), min(x + w + r, img.shape[1]), min(y + h + r, img.shape[0])
+    if x1 > x0 and y1 > y0:
+        out[y0 - y + r:y1 - y + r, x0 - x + r:x1 - x + r] = img[y0:y1, x0:x1]
+    return out
 
 
 def _soften(ink: np.ndarray, ppm: float) -> np.ndarray:
@@ -587,17 +666,18 @@ def trace_ink(flat: np.ndarray, page: Page) -> tuple[np.ndarray, np.ndarray, np.
     return out, marks, black
 
 
-def follow(ink: np.ndarray, hidden: np.ndarray, centre: float) -> tuple[np.ndarray, np.ndarray]:
+def follow(ink: np.ndarray, hidden: np.ndarray, centre: float, marks: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """The darkest continuous line through a band, column by column -> (row of every column, was there ink in it).
     Moving up or down along ink is next to free, over bare paper it is dear: a tall wave is followed to its tip, a speck
-    off the line is not worth the way. Where a printed mark stands on the line (``hidden``) the line may well go on."""
+    off the line is not worth the way. Where a printed mark stands on the line (``hidden``) the line may well go on; through
+    any other mark of the form (``marks``: a label) a wave may pass on its way up, but the line does not run there."""
     import cv2
 
     a = cv2.GaussianBlur(ink, (3, 3), 0)
     n, m = a.shape
     level = max(float(np.percentile(a, 99.7)), 0.15)
     cost = np.where(hidden, HIDDEN_COST, 1.0 - np.clip(a / level, 0, 1)).astype(np.float64)
-    bare = cost.copy()
+    bare = cost.copy() if marks is None else np.where(marks, np.minimum(cost, MARK_COST), cost)
     cost += HOME_COST * np.abs(np.arange(n) - centre)[:, None]
     acc = cost[:, 0].copy()
     back = np.empty((m, n), np.int32)
@@ -659,9 +739,9 @@ def _follow_rows(ink: np.ndarray, hidden: np.ndarray, page: Page, half: int, fs:
         x0, x1, yc = int(w["x0"] * SCALE), int(w["x1"] * SCALE), int(w["y"] * SCALE)
         top = max(0, yc - half)
         band = ink[top:yc + half, x0:x1]
-        under = hidden[top:yc + half, x0:x1]
-        under = under & under[yc - top - on_line:yc - top + on_line].any(axis=0)
-        y, seen = follow(band, under, yc - top)
+        marks = hidden[top:yc + half, x0:x1]
+        under = marks & marks[yc - top - on_line:yc - top + on_line].any(axis=0)
+        y, seen = follow(band, under, yc - top, marks)
         cross = cross or bool(((y < 4) | (y > len(band) - 5)).any())
         drawn.append((x0, y + top))
         bare = np.flatnonzero(np.diff(np.pad(~(seen | under.any(axis=0)), 1).astype(np.int8)))
@@ -690,11 +770,11 @@ def _touch(ink: np.ndarray, drawn: list) -> bool:
 
 
 def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentation | None:
-    """The leads of a photo laid on its form; None when another speed or gain is printed on it."""
+    """The leads of a photo laid on its form; None when another speed, gain or lead is printed on it."""
     flat = _lay(img, placed.hom, placed.field, page.image.shape[:2], SCALE)
     ink, hidden, black = trace_ink(flat, page)
-    alike, wrong = printed_text(black, page)
-    if alike < MIN_SETTINGS or wrong:
+    alike = printed_settings(black, page)
+    if alike < MIN_SETTINGS:
         return None
     ppm = page.px_per_mm * SCALE
     fs = ppm * page.speed_mm_s
@@ -704,13 +784,16 @@ def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentati
     rows = sorted({w["y"] for w in page.windows})
     half = int(min(20.0 * ppm, 0.95 * SCALE * min(np.diff(rows)))) if len(rows) > 1 else int(20 * ppm)
     drawn, gaps, cross = _follow_rows(ink, hidden, page, half, fs)
+    other, unsure, strip_named = lead_names(black, page, drawn)
+    if other:
+        return None
     twice = False
     for w, (x0, y), bare in zip(page.windows, drawn, gaps, strict=True):   # printed twice (the rhythm strip): the last, longer one wins
         uv = -(y - np.median(y)) / ppm / page.gain_mm_mv * 1000.0
         i, a = LEADS.index(w["lead"]), int(round(w["t0"] * fs))
         b = min(n, a + len(uv))
-        if w["lead"] in windows and _unlike(sig[i], uv, a, windows[w["lead"]], fs):
-            twice = True
+        if w["lead"] in windows:
+            twice = twice or not _same_lead(sig, i, uv, a, windows, fs, strip_named)
         sig[i] = 0.0
         sig[i, a:b] = uv[:b - a]
         windows[w["lead"]], gap[w["lead"]] = (a / fs, b / fs), max(bare, gap.get(w["lead"], 0.0))
@@ -720,6 +803,8 @@ def read_page(img: np.ndarray, page: Page, placed: Placed) -> SignalRepresentati
         notes.append(ROWS_CROSS_NOTE)
     if twice:
         notes.append(TWICE_NOTE)
+    if unsure:
+        notes.append(NAMES_NOTE + ", ".join(unsure))
     if any(v > MAX_GAP_S for v in gap.values()):
         notes.append(HIDDEN_NOTE + ", ".join(k for k, v in gap.items() if v > MAX_GAP_S))
     out = SignalRepresentation(signal=sig, sampling_rate_hz=float(fs), lead_names=list(LEADS), duration_s=n / fs, source="image",
@@ -743,8 +828,12 @@ def twice_gap(first: np.ndarray, again: np.ndarray, start: int, window: tuple[fl
     return best / max(float(np.std(x)), float(np.std(again[a - start:b - start])), 1e-6)
 
 
-def _unlike(*a) -> bool:
-    return twice_gap(*a) > MAX_TWICE_GAP
+def _same_lead(sig: np.ndarray, i: int, again: np.ndarray, start: int, windows: dict, fs: float, named: bool) -> bool:
+    """Is a lead printed again (the rhythm strip) the one the form has there? Its curve is not unlike that lead above, and
+    either its printed name is surely the form's (``named``) or, under a wave, the curve is clearly less like any other lead."""
+    gap = {k: twice_gap(sig[k], again, start, windows[lead], fs) for k, lead in enumerate(LEADS) if lead in windows}
+    others = min((v for k, v in gap.items() if k != i), default=np.inf)
+    return gap[i] <= MAX_TWICE_GAP and (named or gap[i] <= MAX_TWICE_SHARE * others)
 
 
 def _overlay(flat: np.ndarray, page: Page, drawn: list) -> bytes | None:

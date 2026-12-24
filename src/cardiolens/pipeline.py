@@ -46,7 +46,12 @@ from cardiolens.contracts.findings import RATE_RELEASED, Evidence, Finding, Find
 from cardiolens.contracts.report import InterpretationReport
 from cardiolens.contracts.signal import SignalRepresentation
 from cardiolens.layer1_ingestion.checks import check_record
-from cardiolens.layer1_ingestion.known_page import HIDDEN_NOTE, ROWS_CROSS_NOTE, TWICE_NOTE
+from cardiolens.layer1_ingestion.known_page import (
+    HIDDEN_NOTE,
+    NAMES_NOTE,
+    ROWS_CROSS_NOTE,
+    TWICE_NOTE,
+)
 from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
@@ -454,16 +459,19 @@ def run_pipeline(
     # Tall waves of two rows of a known page run into each other: whose they are the ink does not tell (D420).
     rows_overlap = known_page and ROWS_CROSS_NOTE in sig.provenance.notes
     # ... or something lies on the sheet, or a part of it is torn off: the line was only carried over the gap.
-    unseen = next((n[len(HIDDEN_NOTE):] for n in sig.provenance.notes or [] if n.startswith(HIDDEN_NOTE)), "") if known_page else ""
+    # ... or a wave hides which lead it is (V4 or V4R), or the rhythm strip is not the lead it stands for.
+    unseen, unnamed = (next((n[len(k):] for n in sig.provenance.notes or [] if n.startswith(k)), "") if known_page else ""
+                       for k in (HIDDEN_NOTE, NAMES_NOTE))
+    other_strip = known_page and TWICE_NOTE in sig.provenance.notes
     if known_page:
-        limbs_or_lag = (limb_gap is not None and limb_gap > KNOWN_PAGE_MAX_LIMB_GAP) or TWICE_NOTE in sig.provenance.notes or page_unreliable(
+        limbs_or_lag = (limb_gap is not None and limb_gap > KNOWN_PAGE_MAX_LIMB_GAP) or page_unreliable(
             photo and {**photo, "einthoven_r": None}, None, cfg.quality.photo_max_panel_lag_ms, 0.0)
     else:
         limbs_or_lag = page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
                                        cfg.quality.photo_min_einthoven_r)
     bad_photo = not no_ecg and not bad_units and (
         scale_conflict or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible or readers_disagree
-        or unseen or rows_overlap or coarse_photo or limbs_or_lag)
+        or unseen or other_strip or unnamed or rows_overlap or coarse_photo or limbs_or_lag)
     if bad_photo:
         lag = photo["panel_lag_ms"] if photo else None
         ein = (photo_aligned or photo)["einthoven_r"] if photo else None
@@ -478,8 +486,12 @@ def run_pipeline(
                           ("лист прочитан только запасным способом для фото",
                            "varaq faqat suratlar uchun zaxira usul bilan o'qildi") if seg_fallback else
                           (f"кривая видна не полностью: {unseen}", f"egri chiziq to'liq ko'rinmaydi: {unseen}") if unseen else
+                          ("лента ритма не похожа на то же отведение выше",
+                           "ritm tasmasi yuqoridagi xuddi shu tarmoqqa o'xshamaydi") if other_strip else
                           ("высокие зубцы соседних рядов заходят друг на друга",
                            "qo'shni qatorlarning baland tishlari bir-biriga kirib ketgan") if rows_overlap else
+                          (f"не видно, какое это отведение — подпись закрыта зубцом: {unnamed}",
+                           f"qaysi tarmoq ekani ko'rinmaydi — yozuvni tish yopgan: {unnamed}") if unnamed else
                           (f"QRS {m.intervals.qrs_ms:.0f} мс — уже, чем бывает",
                            f"QRS {m.intervals.qrs_ms:.0f} ms — bo'lishi mumkin bo'lganidan tor") if qrs_impossible else
                           ("комплексы не совпадают со столбцами листа",
@@ -497,7 +509,8 @@ def run_pipeline(
         # D192: the retake advice follows the reason, not one line for all.
         tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "flat" if leads_inconsistent else
                                      "grid" if grid_in_trace else
-                                     "whole" if unseen else "rows" if rows_overlap else
+                                     "whole" if unseen else "names" if other_strip else "rows" if rows_overlap else
+                                     "names" if unnamed else
                                      "sharp" if qrs_impossible or readers_disagree else "flat"]
         findings.findings = [Finding(
             code="photo_unreliable", group="quality",
@@ -828,6 +841,8 @@ RETAKE_TIPS = {
               "uni yuboring")),
     "rows": ("переснимать не нужно: пришлите файл или PDF с аппарата либо запишите ЭКГ с усилением 5 мм/мВ",
              "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring yoki EKGni 5 mm/mV kuchaytirishda yozing"),
+    "names": ("сверьте подписи отведений на листе: читаются только 12 стандартных",
+              "varaqdagi tarmoq yozuvlarini tekshiring: faqat 12 ta standart tarmoq o'qiladi"),
     "whole": ("снимите весь лист так, чтобы ничто не закрывало кривую",
               "varaqni to'liq, egri chiziqni hech narsa to'smaydigan qilib suratga oling"),
     "sharp": ("снимите резко, при хорошем свете, чтобы весь лист был в кадре",

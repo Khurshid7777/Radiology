@@ -1,4 +1,5 @@
 """D420: a photo of a page whose empty form is known. Everything is drawn here: invented beats, an invented form."""
+import dataclasses
 import importlib.util
 from pathlib import Path
 
@@ -153,31 +154,35 @@ def _printed(monkeypatch, swap):
     monkeypatch.setattr(render, "_text", lambda img, text, *a: was(img, swap(text), *a))
 
 
-def _why_not(img, page):
-    """(likeness of the printed speed and gain, leads named otherwise) of a photo laid on the form."""
+def _laid(img, page):
+    """(likeness of the printed speed and gain, (leads named otherwise, leads whose name cannot be told)) of a photo."""
     first = kp.match(img, page, kp.photo_features(img))
     placed = kp.locate(img, page, first[0], first[2])
     assert placed.found >= kp.MIN_FOUND * placed.total and placed.laid >= kp.MIN_LAID       # the marks alone would let it in
-    return kp.printed_text(kp.trace_ink(kp._lay(img, placed.hom, placed.field, page.image.shape[:2], kp.SCALE), page)[2], page)
+    ink, hidden, black = kp.trace_ink(kp._lay(img, placed.hom, placed.field, page.image.shape[:2], kp.SCALE), page)
+    drawn = kp._follow_rows(ink, hidden, page, int(15 * page.px_per_mm * kp.SCALE), 25 * page.px_per_mm * kp.SCALE)[0]
+    return kp.printed_settings(black, page), kp.lead_names(black, page, drawn)
 
 
 def test_its_own_print_is_recognised(photo, page):
-    alike, wrong = _why_not(photo, page)
-    assert alike > 0.9 and wrong == ()
+    alike, names = _laid(photo, page)
+    assert alike > 0.9 and names == ((), (), True)
 
 
 def test_limbs_and_chest_at_two_gains_are_not_this_form(page, monkeypatch):
     _printed(monkeypatch, lambda t: t.replace("10 mm/mV   ", "10/5mm/mV  "))         # the print after it stays in place
     img = _photo(72)
-    assert _why_not(img, page)[0] < kp.MIN_SETTINGS
+    assert _laid(img, page)[0] < kp.MIN_SETTINGS
     assert kp.read_known_page(img, (page,)) is None
 
 
-@pytest.mark.parametrize("names", [{"V4": "V7", "V5": "V8", "V6": "V9"}, {"V3": "V3R", "V4": "V4R", "V5": "V5R", "V6": "V6R"}])
+@pytest.mark.parametrize("names", [{"V4": "V7", "V5": "V8", "V6": "V9"}, {"V3": "V3R", "V4": "V4R", "V5": "V5R", "V6": "V6R"},
+                                   {"V1": "V1R", "V6": "V8", "aVL": "aVF", "aVR": "-aVR", "III": "II"}, {"V4": "V4R"}, {"V5": "V6"}])
 def test_other_leads_in_their_places_are_not_this_form(page, names, monkeypatch):
     _printed(monkeypatch, lambda t: names.get(t, t))
     img = _photo(72)
-    assert set(_why_not(img, page)[1]) & set(names)
+    other, unsure, _ = _laid(img, page)[1]
+    assert set(other + unsure) == set(names) and other
     assert kp.read_known_page(img, (page,)) is None
 
 
@@ -197,17 +202,65 @@ def test_a_lead_under_a_slip_of_paper_is_not_shown(page):
     assert "видна не полностью: V5" in _gate(rec)
 
 
-def test_a_strip_of_another_lead_is_not_lead_two(record):
-    """The strip is V1 and its label is lost under a wave: the same lead above does not look like it."""
-    x = _beats(72)
-    fs, start = 500, int(2.5 * FS)
-    assert kp.twice_gap(x["II"], x["II"][start:], start, (0.0, 10.0), fs) < 0.1
-    assert kp.twice_gap(x["II"], x["V1"][start:], start, (0.0, 10.0), fs) > kp.MAX_TWICE_GAP
+def test_a_letter_hidden_by_a_wave_is_said_so(page):
+    """V4 or V4R? A line drawn over the place of the R: nobody can tell, and the lead is named to the doctor."""
+    _, y0, x1, _ = next(w["label"] for w in page.windows if w["lead"] == "V4")
+    black, line = kp._ink(cv2.resize(page.image, None, fx=2, fy=2)), []
+    for w in page.windows:
+        line.append((2 * w["x0"], np.full(2 * (w["x1"] - w["x0"]), 2.0 * w["y"])))
+        if w["lead"] == "V4":
+            a = 2 * (x1 - w["x0"])
+            line[-1][1][a + 4:a + 34] = 2 * y0 - 20 + 90.0 * (np.arange(30) % 2)
+    assert kp.lead_names(black, page, line)[:2] == ((), ("V4",))
+
+
+def test_a_name_that_cannot_be_told_is_gated_with_its_rate(record):
     rec = record.model_copy(deep=True)
-    rec.provenance.notes.append(kp.TWICE_NOTE)
-    res = run_pipeline(rec, mode="A")
-    gate = next(f for f in res.findings.findings if f.code == "photo_unreliable")
-    assert "ЧСС" not in gate.label_ru                       # the strip itself is in doubt
+    rec.provenance.notes.append(kp.NAMES_NOTE + "V4")
+    assert "подпись закрыта зубцом: V4" in _gate(rec) and "ЧСС 72" in _gate(rec)
+
+
+@pytest.mark.parametrize("lead", ["V5", "aVF"])
+def test_a_strip_of_another_lead_is_not_lead_two(lead, page):
+    """Its printed name is not the form's, so its curve is asked, and it is more like another lead above."""
+    im, _, _ = _sheet(72, "P", 10.0)
+    layout = dataclasses.replace(get_layout("3x4+rhythm"), rhythm=(lead,))
+    other, _ = render_page(_beats(72), FS, layout, RenderSpec(px_per_mm=10.0, column_markers=True))
+    cut = int(1.25 * (page.windows[-1]["y"] + page.windows[-2]["y"]) / 2)
+    im[cut:] = other[cut:]
+    img = degrade(im, PHOTO, seed=3, px_per_mm=10.0)[0]
+    assert _laid(img, page)[1] == ((), (), False)
+    rec = kp.read_known_page(img, (page,))
+    assert kp.TWICE_NOTE in rec.provenance.notes
+    assert "лента ритма не похожа" in _gate(rec) and "ЧСС" not in _gate(rec)
+
+
+def test_a_strip_under_a_wave_is_told_by_its_curve():
+    """Two leads that look alike (II and aVF): with the name read the strip is II; without it nobody can be sure."""
+    fs, x = 500, _beats(72)
+    sig = np.stack([x[lead][:5000] for lead in kp.LEADS])
+    ii, avf = kp.LEADS.index("II"), kp.LEADS.index("aVF")
+    sig[avf] = sig[ii] + 0.2 * (sig[kp.LEADS.index("V1")])
+    windows = {lead: (0.0, 10.0) for lead in kp.LEADS}
+    strip = sig[ii] + 0.12 * sig[kp.LEADS.index("V1")]
+    assert kp._same_lead(sig, ii, strip, 0, windows, fs, named=True) and not kp._same_lead(sig, ii, strip, 0, windows, fs, named=False)
+    assert kp._same_lead(sig, ii, sig[ii].copy(), 0, windows, fs, named=False)
+    assert not kp._same_lead(sig, ii, sig[kp.LEADS.index("V1")], 0, windows, fs, named=True)
+
+
+def test_an_r_wave_through_a_label_keeps_its_height(page):
+    """D420: the letter above the line was bare paper to the reader, and the wave was cut at its foot."""
+    x0, _, x1, _ = next(w["label"] for w in page.windows if w["lead"] == "V5")
+    w = next(w for w in page.windows if w["lead"] == "V5")
+    at = w["t0"] + ((x0 + x1) / 2 - w["x0"]) / (25 * page.px_per_mm)           # an R wave of V5 right under its name
+    off = {r: abs(((at - 0.2 - r % 7 / 10) * r / 60 + 0.5) % 1 - 0.5) for r in np.arange(55, 95, 0.1)}
+    rate = min(off, key=off.get)
+    assert off[rate] < 0.01
+    rec = kp.read_known_page(_photo(rate, tall=1.3), (page,))
+    fs, (a, b) = rec.sampling_rate_hz, rec.provenance.lead_windows["V5"]
+    got = rec.signal[rec.lead_names.index("V5")][int(a * fs):int(b * fs)] / 1000
+    first, rest = got[:int((at - a + 0.1) * fs)], got[int((at - a + 0.4) * fs):]
+    assert first.max() == pytest.approx(rest.max(), rel=0.15)
 
 
 def test_waves_that_reach_the_next_row_are_not_shown(page):
@@ -239,6 +292,10 @@ def test_a_passport_must_name_its_boxes(page, tmp_path):
     assert "speed" in fault(settings=whole["settings"][:1])
     assert "speed" in fault(settings=[[1500, 95, 1540, 124], [1600, 95, 1640, 124]])      # bare paper
     assert "12 leads" in fault(windows=[w for w in whole["windows"] if w["lead"] != "V6"])
+    assert "20.5 mm/mV" in fault(gain_mm_mv=20.5) and "0 mm/mV" in fault(gain_mm_mv=0)
+    strip = whole["windows"][-1]
+    assert "goes last" in fault(windows=[strip, *whole["windows"][:-1]])
+    assert "leaves the page" in fault(windows=[*whole["windows"][:-1], {**strip, "x1": 5000}])
     assert "px_per_mm" in fault(px_per_mm=10) and "px_per_mm" in fault(px_per_mm=8.2)
     swap = {"I": "III", "III": "I"}
     assert "label" in fault(windows=[{**w, "lead": swap.get(w["lead"], w["lead"])} for w in whole["windows"]])
