@@ -1,5 +1,8 @@
 """D421: of a printed page a beat is judged only in the leads printed around it (the chest leads first), so an early narrow
-beat is no longer "ventricular" because V1 and V5 are blank at its time; a full record is judged as before."""
+beat is no longer "ventricular" because V1 and V5 are blank at its time, and a ventricular run that fills a column of the page
+does not become its "normal" beat; a full record is judged as before."""
+
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -10,8 +13,10 @@ from cardiolens.contracts.signal import Provenance, SignalRepresentation
 FS = 500
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 COLUMNS = {n: (2.5 * (i // 3), 2.5 * (i // 3) + 2.5) for i, n in enumerate(LEADS)}
-PAGES = {"3x4+II": {**COLUMNS, "II": (0.0, 10.0)}, "3x4": COLUMNS,
-         "6x2+II": {**{n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "II": (0.0, 10.0)}}
+PAGES = {"3x4+II": {**COLUMNS, "II": (0.0, 10.0)}, "3x4+V5": {**COLUMNS, "V5": (0.0, 10.0)}, "3x4": COLUMNS,
+         "6x2+II": {**{n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "II": (0.0, 10.0)},
+         "6x2": {n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "12x1": dict.fromkeys(LEADS, (0.0, 10.0))}
+STEP = {"NN": 800, "NV": 450, "VV": 380, "VN": 1100}
 
 
 def _record(rr_ms, wide=(), wide_in=LEADS, page=None, first_ms=400):
@@ -58,40 +63,177 @@ def test_a_wide_early_beat_is_still_ventricular(page, at):
     assert B.detect_pvc_beats(sig, rp, FS) == [at]
 
 
-def test_the_chest_leads_decide_where_they_are_printed():
+def _plan(kinds, page=None, wide_in=LEADS):
+    """A rhythm written as letters: N a beat of the patient's own, V a ventricular one."""
+    rr = [STEP[a + b] for a, b in pairwise(kinds)]
+    keep = 1 + sum(np.cumsum([400, *rr])[1:] < 9700)
+    sig, rp = _record(rr[:keep - 1], wide={k for k in range(keep) if kinds[k] == "V"}, wide_in=wide_in, page=page)
+    return sig, rp, [k for k in range(keep) if kinds[k] == "V"]
+
+
+def _judged(sig, rp):
+    ok = list(range(len(rp)))
+    shapes = B._Shapes(sig, rp, ok, FS)
+    return shapes, shapes.template()
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II", "6x2", "12x1"])
+@pytest.mark.parametrize("before", [2, 3, 4, 5, 6, 7])
+def test_a_run_of_five_is_found_wherever_it_stands(page, before):
+    """In a 3x4 page it fills a column: there is not one normal beat to compare with, the strip tells it."""
+    sig, rp, wide = _plan("N" * before + "V" * 5 + "N" * 8, page)
+    assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == [(before, 5)]
+    assert not set(B.detect_pac_beats(sig, rp, FS)) & set(wide)
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
+def test_a_run_the_strip_does_not_show_is_found_beside_one_beat_in_time(page):
+    """The narrowest beats of II are then as many ventricular ones as the patient's own: only those in time are asked."""
+    sig, rp, _ = _plan("NNNN" + "V" * 5 + "N" * 6, page, wide_in=[n for n in LEADS if n != "II"])
+    assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == [(4, 5)]
+
+
+def test_a_run_is_heard_in_the_group_of_leads_that_shows_it():
+    """V1 and V2 show it, V3 and II do not: on the average no beat would be unlike enough."""
+    sig, rp, wide = _plan("N" * 7 + "V" * 3 + "N" * 6, "3x4+II", wide_in=["V1", "V2"])
+    shapes, tmpl = _judged(sig, rp)
+    assert all(shapes.alike(k, tmpl) > B._RUN_CORR_CORE > shapes.alike(k, tmpl, min) for k in wide)
+    assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == [(7, 3)]
+
+
+def test_a_run_has_no_beat_in_time():
+    """Bigeminy whose narrow beat of the chest column is unlike too (AF with a bundle branch block): the mean step is fast."""
+    rr = [800] * 6 + [450, 430, 760, 430, 1000, 800]
+    for page, found in ((None, [(7, 4)]), ("6x2+II", [])):
+        sig, rp = _record(rr[:11], wide={7, 8, 9, 10}, page=page)
+        assert np.mean(rr[7:10]) < B._RUN_MAX_RR_MS and [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == found
+
+
+def test_without_a_strip_one_beat_is_no_measure():
+    """The columns of such a page show one beat in time beside the early ones, and nothing tells whether it is the usual one."""
+    sig, rp, _ = _plan("NNN" + "V" * 5 + "N" * 6, "3x4")
+    shapes, tmpl = _judged(sig, rp)
+    assert [k for k in sorted(shapes.in_time) if shapes.seen["aVF"][k]] == [] and "aVF" not in tmpl
+    sig, rp, _ = _plan("NNNN" + "V" * 4 + "N" * 6, "3x4")
+    shapes, tmpl = _judged(sig, rp)
+    assert [k for k in sorted(shapes.in_time) if shapes.seen["aVF"][k]] == [3] and "aVF" not in tmpl
+    assert B.detect_ventricular_runs(sig, rp, FS) == []
+
+
+def test_v5_alone_does_not_make_a_run():
+    """Under it no beat in time is printed: V5 is all there is, and it shows the aberrant beats of AF as ventricular ones."""
+    sig, rp, wide = _plan("NNNNNN" + "V" * 7 + "N" * 3, "3x4+V5")
+    shapes, tmpl = _judged(sig, rp)
+    assert ["V5"] in [shapes.leads_at(k, tmpl) for k in wide]
+    assert B.detect_ventricular_runs(sig, rp, FS) == []
+    assert B.detect_pvc_beats(sig, rp, FS) == wide[-1:]
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
+@pytest.mark.parametrize("before", [5, 6, 7])
+def test_a_bigeminy_of_the_last_columns_is_ventricular(page, before):
+    sig, rp, wide = _plan("N" * before + "VN" * 5, page)
+    inner = [k for k in wide if k < len(rp) - 1]
+    assert B.detect_pvc_beats(sig, rp, FS) == inner and B.detect_pac_beats(sig, rp, FS) == []
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
+def test_bigeminy_from_the_first_beat_and_trigeminy(page):
+    for kinds in ("NV" * 8, "N" + "NNV" * 5):
+        sig, rp, wide = _plan(kinds, page)
+        assert B.detect_pvc_beats(sig, rp, FS) == [k for k in wide if k < len(rp) - 1]
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
+def test_couplets(page):
+    for before in (3, 5, 7):
+        sig, rp, wide = _plan("N" * before + "VV" + "N" * 8, page)
+        assert B.detect_ventricular_couplets(sig, rp, FS) == [rp[before]] and wide == [before, before + 1]
+
+
+def test_the_chest_leads_are_heard_where_the_strip_shows_nothing():
     """V1-V6 first, the rest as needed (the owner's word): the strip shows this beat like the others, the chest does not."""
     sig, rp = _record(_early(8, 1040), wide={8}, wide_in=LEADS[6:], page="6x2+II")
     assert B.detect_pvc_beats(sig, rp, FS) == [8]
-    shapes = B._Shapes(sig, rp, list(range(len(rp))), FS)
-    assert shapes.leads_at(8, shapes.template()) == list(LEADS[6:])
-    assert shapes.leads_at(2, shapes.template()) == ["II"]          # no chest lead there: the rhythm strip
+
+
+def test_the_strip_is_heard_beside_the_chest():
+    sig, rp = _record(_early(8, 1040), wide={8}, wide_in=LEADS[:6], page="6x2+II")
+    assert B.detect_pvc_beats(sig, rp, FS) == [8]
+
+
+def test_the_other_limb_leads_are_heard_where_no_chest_lead_is_printed():
+    odd = ("I", "III", "aVR", "aVL", "aVF")
+    sig, rp = _record(_early(4, 1040), wide={4}, wide_in=odd, page="3x4+II")
+    assert B.detect_pvc_beats(sig, rp, FS) == [4]
+    sig, rp = _record(_early(4, 1040), wide={4}, wide_in=odd, page="12x1")       # ... and not beside the whole chest
+    assert B.detect_pvc_beats(sig, rp, FS) == []
+
+
+def test_one_lead_alone_does_not_make_a_beat_supraventricular():
+    """A run that fills the column and looks in II like the patient's own beats: nothing on the page says what it is."""
+    sig, rp, wide = _plan("NNN" + "V" * 5 + "N" * 6, "3x4+II", wide_in=[n for n in LEADS if n != "II"])
+    shapes, tmpl = _judged(sig, rp)
+    assert [shapes.leads_at(k, tmpl) for k in wide[1:4]] == [["II"]] * 3
+    assert not set(B.detect_pac_beats(sig, rp, FS)) & set(wide)
+
+
+def test_the_dominant_beat_of_a_column_is_not_its_majority():
+    sig, rp, wide = _plan("NNNNNN" + "VN" * 5, "3x4+II")
+    shapes, tmpl = _judged(sig, rp)
+    assert sum(shapes.seen["V4"][k] for k in wide) >= 1
+    assert all(shapes.alike(k, tmpl) < 0.5 for k in wide) and all(shapes.alike(k, tmpl) > 0.95 for k in range(len(rp)) if k not in wide)
+    ectopic = shapes.template(wide)                                  # asked for the wrong beats it answers of them
+    assert all(shapes.alike(k, ectopic) > 0.95 for k in wide)
+
+
+def test_a_slow_ventricular_rhythm_that_fills_a_column_is_not_its_dominant_beat():
+    """Its beats come in time; only the strip, which shows the other columns too, says whose they are."""
+    slow = {9, 10, 11}
+    sig, rp = _record([800] * 11, wide=slow, page="3x4+II", first_ms=550)
+    shapes, tmpl = _judged(sig, rp)
+    assert [k for k in range(len(rp)) if shapes.seen["V5"][k]] == [9, 10, 11] and slow <= shapes.in_time
+    assert shapes.strip == ["II"] and "V5" not in tmpl
+    assert all(shapes.alike(k, tmpl) < 0.5 for k in slow) and all(shapes.alike(k, tmpl) > 0.95 for k in range(9))
+
+
+def test_widths_of_a_page_are_those_of_the_strip():
+    sig, rp = _record(_early(8, 1040), wide={8}, wide_in=LEADS[6:], page="6x2+II")
+    shapes, _ = _judged(sig, rp)
+    assert shapes.strip == ["II"] and np.ptp(shapes.widths(FS)) < 10          # wide in the chest only: II does not show it
+    assert np.array_equal(shapes.widths(FS), B._beat_widths(shapes.segs, ["II"], FS))
 
 
 def test_without_a_strip_a_beat_printed_nowhere_in_full_is_not_judged():
     sig, rp = _record(_early(3, 1040), wide={3}, page="3x4", first_ms=320)       # beat 3 straddles two columns
     assert rp[3] / FS == pytest.approx(2.48)
-    shapes = B._Shapes(sig, rp, list(range(len(rp))), FS)
-    assert shapes.leads_at(3, shapes.template()) == [] and np.isnan(shapes.alike(3, shapes.template()))
+    shapes, tmpl = _judged(sig, rp)
+    assert shapes.leads_at(3, tmpl) == [] and np.isnan(shapes.alike(3, tmpl)) and np.isinf(shapes.widths(FS)).all()
     assert B.detect_pvc_beats(sig, rp, FS) == [] and B.detect_pac_beats(sig, rp, FS) == []
     assert B.detect_ventricular_runs(sig, rp, FS) == []
 
 
 @pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
 def test_a_run_is_ventricular_by_its_shape_not_by_blank_leads(page):
-    rr = [800, 800, 800, 430, 430, 430, 430, 900, 800, 800, 800]
-    narrow, rp = _record(rr, page=page)
-    assert B.detect_ventricular_runs(narrow, rp, FS) == []
-    wide, rp = _record(rr, wide={4, 5, 6, 7}, page=page)
-    assert [n for _, n, _ in B.detect_ventricular_runs(wide, rp, FS)] == [4]
+    narrow, rp = _record([800, 800, 800, 430, 430, 430, 430, 900, 800, 800, 800], page=page)
+    assert B.detect_ventricular_runs(narrow, rp, FS) == [] and B.detect_pvc_beats(narrow, rp, FS) == []
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_trace_that_ends_before_its_window_is_not_asked():
+    sig, rp = _record(_early(8, 1040), wide={8}, page="6x2+II")
+    for n in ("V2", "V5"):
+        sig.signal[LEADS.index(n), int(6.0 * FS):] = 0
+    shapes, tmpl = _judged(sig, rp)
+    assert not {"V2", "V5"} & set(shapes.leads_at(8, tmpl)) and B.detect_pvc_beats(sig, rp, FS) == [8]
 
 
 def test_a_full_record_is_judged_over_ii_v1_v5_as_before():
     sig, rp = _record(_early(8, 1040), wide={8})
-    ok = list(range(len(rp)))
-    shapes, half = B._Shapes(sig, rp, ok, FS), int(B._PVC_HALF_S * FS)
+    shapes, half = B._Shapes(sig, rp, list(range(len(rp))), FS), int(B._PVC_HALF_S * FS)
     tmpl = shapes.template()
     assert shapes.leads == ["II", "V1", "V5"]
-    for k in ok:
+    for k in range(len(rp)):
         by_hand = np.mean([np.corrcoef(sig.lead(n)[rp[k] - half:rp[k] + half].astype(float),
                                        np.median([sig.lead(n)[r - half:r + half].astype(float) for r in rp], axis=0))[0, 1]
                            for n in ("II", "V1", "V5")])
