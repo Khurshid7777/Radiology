@@ -216,6 +216,46 @@ def test_a_letter_hidden_by_a_wave_is_said_so(lead, over, page):
     assert kp.lead_names(black, page, line)[:2] == ((), (lead,))
 
 
+def _spike(page, leads: dict, reach: float = 1.5) -> list:
+    """The followed lines of a flat page with one narrow R wave at each lead of ``leads``, that many letter heights after the
+    end of its name (before it when below zero), and up over ``reach`` of the letters' height."""
+    line, seen = [], set()
+    for w in page.windows:
+        y = np.full(2 * (w["x1"] - w["x0"]), 2.0 * w["y"])
+        if w["lead"] in leads and w["lead"] not in seen:
+            _, y0, x1, y1 = w["label"]
+            at = int(2 * (x1 - w["x0"]) + leads[w["lead"]] * 2 * (y1 - y0))
+            y[at - 5:at + 6] = np.interp(np.abs(np.arange(-5, 6)), [0, 5], [2 * y1 - reach * 2 * (y1 - y0), 2.0 * w["y"]])
+        seen.add(w["lead"])
+        line.append((2 * w["x0"], y))
+    return line
+
+
+def test_half_a_letter_after_the_name_is_enough_to_doubt_it(page):
+    """V4R with its R half under a wave was read as V4: the free half looked like bare paper."""
+    black = kp._ink(cv2.resize(page.image, None, fx=2, fy=2))
+    assert kp.lead_names(black, page, _spike(page, {}))[:2] == ((), ())
+    for lead in ("V1", "V4", "V6"):
+        assert kp.lead_names(black, page, _spike(page, {lead: 0.8}))[:2] == ((), (lead,))
+        assert kp.lead_names(black, page, _spike(page, {lead: 1.3}))[:2] == ((), ())           # past the place of one letter
+
+
+def test_a_stroke_after_i_and_ii_may_be_under_a_wave(page):
+    """II read as I, III as II: told by the names it could be, once they are read; a recorder prints no lead twice."""
+    black = kp._ink(cv2.resize(page.image, None, fx=2, fy=2))
+    assert kp.lead_names(black, page, _spike(page, {"I": 0.5, "II": 0.5}))[:2] == ((), ())
+    assert kp.lead_names(black, page, _spike(page, {"I": 0.5, "II": 0.5, "III": -0.2}))[:2] == ((), ("I", "II", "III"))
+    assert kp.lead_names(black, page, _spike(page, {"I": 1.2, "II": 1.2, "III": -0.2}))[:2] == ((), ())
+
+
+def test_a_third_of_a_chest_digit_under_a_wave_is_not_read(page):
+    """V8 with a third of it covered was read as V5, V9 as V2."""
+    black = kp._ink(cv2.resize(page.image, None, fx=2, fy=2))
+    for lead in ("V2", "V5"):
+        assert kp.lead_names(black, page, _spike(page, {lead: -0.35}, 0.05))[:2] == ((), (lead,))
+        assert kp.lead_names(black, page, _spike(page, {lead: -0.35}, -0.3))[:2] == ((), ())    # a wave below the letters
+
+
 def test_a_name_that_cannot_be_told_is_gated_with_its_rate(record):
     rec = record.model_copy(deep=True)
     rec.provenance.notes.append(kp.NAMES_NOTE + "V4")

@@ -36,7 +36,9 @@ MIN_SETTINGS = 0.80          # likeness of the worst letter or digit of the prin
 MIN_BESIDE = 0.5             # ... of the letters next to those numbers: "10/5mm/mV" pushes them away
 MIN_LETTER = 0.77            # of a lead's name: likeness of its worst letter
 MIN_SEEN = 0.6               # ... share of a letter no wave covers, or it has not been read
+MIN_SEEN_CHEST = 0.75        # ... of a chest lead's: with a third of the digit under a wave V8 was read as V5, V9 as V2
 MIN_AHEAD, MAX_MORE = 0.03, 0.5          # ... more like it than any other name by; other ink beside it, in letters
+MIN_AFTER = 0.8             # ... share of the place after it no wave covers, where one more letter makes another name
 MAX_GAP_S = 0.06             # of a lead without ink: longer, and a narrow QRS may be under it; whole own sheets had 0.02 at most
 MAX_TWICE_GAP = 0.6          # a lead printed twice: rms of the difference over the larger,
 MAX_TWICE_SHARE = 0.75       # ... and over that to the lead it is next like: 288 drawn strips of other leads had 0.86 or more
@@ -468,7 +470,7 @@ def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, .
             like[k] = _alike(got, bare, t, x0 + dx - pad, y0 + dy - pad, r - 1, 2)
         next_like = max((k for k in like if k != lead), key=like.get)
         if named is state:
-            rival[lead] = next_like
+            rival[lead] = {next_like}
         ahead = like[lead] - like[next_like]
         worst, last, seen = 1.0, 1.0, []
         for a, b, c, d in _glyphs(own[y0:y1, x0:x1], ppm):
@@ -483,20 +485,24 @@ def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, .
         mine = cv2.dilate(_around(form, *box, 0), np.ones((7, 7), np.uint8))
         rest = _around(dark * bare, box[0], box[1] + dx, box[2] + dy, 0) * (1 - mine)
         more = float(cv2.morphologyEx(rest, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)).sum()) / letter
-        after = float(_around(bare.astype(np.uint8), (h, int(0.7 * h)), x1 + dx, y0 + dy, 0).mean())
+        room = int((0.7 if lead[0] == "V" else 0.35) * h)        # an R after V4, one more stroke after I
+        after = float(_around(bare.astype(np.uint8), (h, room), x1 + dx, y0 + dy, 0).mean())
+        longer = {"I": {"II", "III"}, "II": {"III"}}.get(lead, set()) if after < MIN_AFTER else set()      # what it may be
+        if named is state:
+            rival[lead] |= longer & first.keys()
         if max(seen) < 0.4 and more <= MAX_MORE:
             named[lead] = "which"
         elif ahead < -MIN_AHEAD or worst < MIN_LETTER - 0.12 or more > 1.6:
             named[lead] = "other"
         elif worst < MIN_LETTER or more > MAX_MORE:
             named[lead] = "unlike"
-        elif ahead < MIN_AHEAD or min(seen) <= MIN_SEEN:
-            named[lead] = "which"
+        elif longer or ahead < MIN_AHEAD or min(seen) <= (MIN_SEEN_CHEST if lead[0] == "V" else MIN_SEEN):
+            named[lead] = "which"                                # half a stroke under a wave: II read as I
         else:
-            named[lead] = "hidden" if lead[0] == "V" and after < 0.4 else "own"
+            named[lead] = "hidden" if lead[0] == "V" and after < MIN_AFTER else "own"         # half an R: V4R read as V4
     limbs = [k for k in LEADS[:6] if k in state]
-    for k in limbs:
-        if state[k] == "which" and (state[rival[k]] == "own" or all(state[q] == "own" for q in limbs if q != k)):
+    for k in limbs[::-1]:                                        # II first: once it is told, I is
+        if state[k] == "which" and (all(state[q] == "own" for q in rival[k]) or all(state[q] == "own" for q in limbs if q != k)):
             state[k] = "own"
     return (tuple(k for k, v in state.items() if v == "other"), tuple(k for k, v in state.items() if v not in ("own", "other")),
             all(v == "own" for v in again.values()))
