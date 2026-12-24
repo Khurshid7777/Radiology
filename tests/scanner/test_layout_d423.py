@@ -53,7 +53,7 @@ def _png(mv, layout, **spec):
 # --- which layout -----------------------------------------------------------------------------------------
 
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
-V1_FIRST, II_FIRST = S.STRIP_ORDERS
+V1_FIRST, II_FIRST = ("V1", "II", "V5"), ("II", "V1", "V5")
 
 
 def _with_strips(order):
@@ -139,6 +139,59 @@ def test_a_page_is_named_when_one_fits_and_the_other_does_not(monkeypatch, six, 
     assert S.six_rows(np.zeros((6, 1000))).name == name
 
 
+def test_the_equalities_that_fail_badly_are_counted(monkeypatch):
+    """On a 3x4 page some of the 6x2 equalities hold by chance; the ones that miss by twice the curve say it is none."""
+    six = dict(zip(map(str, S._SIX), (0.1, 0.1, 0.1, 0.2, 1.9, 1.9, 1.9), strict=True))
+    monkeypatch.setattr(S, "_miss", lambda parts, e: six.get(str(e), 0.2))
+    assert S.six_rows(np.zeros((6, 1000))).name == "3x4+3rhythm"
+
+
+@pytest.mark.parametrize("known", [2, 3])
+def test_two_equalities_are_not_enough_for_a_page(monkeypatch, known):
+    left = iter([None] * 7 + [0.1] + ([0.1] * (known - 1) + [None] * (4 - known)) * 2)
+    monkeypatch.setattr(S, "_miss", lambda parts, e: next(left))
+    assert S.six_rows(np.zeros((6, 1000))).name == ("3x4+3rhythm" if known == 3 else None)
+    left = iter([0.1] * (known + 1) + [None] * 20)
+    assert S.six_rows(np.zeros((6, 1000))).name == ("6x2" if known == 3 else None)
+
+
+def test_a_scrap_of_trace_says_nothing(synth_mv):
+    """A third of a quarter read in both rows is not compared; half of it is."""
+    parts = S._quarters(_rows(synth_mv, "6x2"))
+    equality = (1, {1: 1.0}, {0: 1.0, 2: 1.0})
+    assert S._miss(parts, equality) < 0.02
+    parts[1, 1, 125:] = np.nan
+    assert S._miss(parts, equality) < 0.02
+    parts[1, 0, :42] = np.nan
+    assert S._miss(parts, equality) is None
+
+
+@pytest.mark.parametrize(("layout", "strips"), PAGES)
+def test_a_wandering_line_does_not_hide_the_page(synth_mv, layout, strips):
+    """Each lead breathes in its own time: half a millivolt, 3 to 6 s a wave."""
+    t = np.arange(len(synth_mv["I"])) / 500.0
+    mv = {m: v + 0.5 * np.sin(2 * np.pi * t / (3 + 0.27 * k) + k) for k, (m, v) in enumerate(synth_mv.items())}
+    ink, gt = _page(mv, layout if strips is None else _with_strips(strips))
+    got = _asked(ink, gt)
+    assert (got.name, got.strips) == (layout, strips)
+
+
+def test_a_trace_in_short_pieces_is_still_compared(synth_mv):
+    """08016, 03479: the mask broke a noisy first column into pieces shorter than a long stroke."""
+    ink, gt = _page(synth_mv, "6x2")
+    got = _asked(_broken(ink, 16, 141), gt)
+    assert got.name == "6x2" and got.miss_six < 0.35
+
+
+def test_where_no_trace_is_there_is_no_curve(synth_mv):
+    """A gap is not a flat line: it says nothing about the leads."""
+    ink, gt = _page(synth_mv, "6x2")
+    ink[:, int(60 * PPM):int(80 * PPM)] = False
+    base = sorted({int(t.baseline_px) for t in gt.traces})
+    curves = S.row_curves(ink, base, 16 * PPM, PPM, 250 * PPM)
+    assert np.isnan(curves[:, 185:250]).all() and np.isfinite(curves[:, 10:170]).mean() > 0.95 and np.isfinite(curves[:, 265:980]).mean() > 0.95
+
+
 @pytest.mark.parametrize(("width_mm", "speed"), [(250, 25.0), (225, 25.0), (500, 50.0), (125, 12.5), (190, 19.0)])
 def test_the_curves_are_ten_seconds_whatever_the_speed(monkeypatch, width_mm, speed):
     """A trace that ends a little early is not another speed; far off, the rows are taken as long as they are."""
@@ -160,7 +213,7 @@ def test_a_three_strip_page_is_scanned_with_its_own_strips(synth_mv, strips):
     png, _ = _png(_deep(synth_mv, factor=4.0), _with_strips(strips))
     res = scan(png)
     assert res.layout.name == "3x4+3rhythm" and not {"LAYOUT_UNCERTAIN", "LAYOUT_TWO_WAYS"} & set(res.warnings)
-    assert tuple(r.lead for r in res.rhythm) == strips
+    assert tuple(r.lead for r in res.rhythm) == strips and res.layout.confidence >= 0.8
     assert res.leads["V1"].start_s == pytest.approx(5.0, abs=0.05)
     for r in res.rhythm:
         x = np.interp(np.arange(1000) / 100, np.linspace(0, 10, len(r.samples_mv), endpoint=False), np.nan_to_num(np.asarray(r.samples_mv, float)))
@@ -301,3 +354,4 @@ def test_an_undecided_page_carries_its_own_warning(synth_mv, monkeypatch):
     monkeypatch.setattr("ecgscan.pipeline.which_six", lambda *a: S.SixRows(None, None, 0.9, 0.9))
     res = scan(_png(synth_mv, "6x2")[0])
     assert {"LAYOUT_UNCERTAIN", "LAYOUT_TWO_WAYS"} <= set(res.warnings) and res.status == "needs_confirmation"
+    assert res.layout.confidence == 0.4

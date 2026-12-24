@@ -844,8 +844,9 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
     six = None
     if guess.rows == 6 and guess.name in (SIX_BY_TWO, THREE_STRIPS):
         six = which_six(guess.baselines, strokes, pieces, ppm, pulse_right)
-        guess = dataclasses.replace(guess, name=six.name or guess.name, uncertain=six.name is None or guess.drift,
-                                    repeats_open=six.name is None)
+        sure = six.name is not None and not guess.drift
+        guess = dataclasses.replace(guess, name=six.name or guess.name, uncertain=not sure, repeats_open=six.name is None,
+                                    confidence=max(guess.confidence, 0.8) if sure else 0.4)
     dbg.rows = guess.rows
     profile = device_profile(hints.device_profile)
     profile_id = None

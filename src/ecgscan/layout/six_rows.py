@@ -4,7 +4,7 @@ The leads of either page are bound by equalities that hold beat by beat whatever
 a strip repeating its lead's cell), and where one page has II = I + III the other has aVL = -(aVR + aVF): the wrong page
 misses by twice the curve. So both are tried and the one whose equalities hold is the page; when neither holds (another
 order of the leads, a page read badly), the doctor says. The strips' leads are read off the same way: V1, II, V5 on some
-machines and II, V1, V5 on others."""
+machines and II, V1, V5 on others. Strips of any other leads are given the nearer of these two names: not told apart."""
 
 from __future__ import annotations
 
@@ -120,8 +120,7 @@ def six_rows(curves: np.ndarray) -> SixRows:
     zero = _miss(parts, _AVL)
     by_order = []
     for order in STRIP_ORDERS:
-        shown = [_miss(parts, (_CELL[m][0], {3 + k: 1.0}, {_CELL[m][1]: 1.0})) for k, m in enumerate(order)]
-        got = known([zero, *shown])
+        got = known([zero, *(_miss(parts, (q, {3 + k: 1.0}, {r: 1.0})) for k, (q, r) in enumerate(_CELL[m] for m in order))])
         by_order.append((float(np.mean(got)) if len(got) >= 3 else 1.0, order))
     miss, order = min(by_order)
     name = None
