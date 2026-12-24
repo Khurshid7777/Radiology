@@ -35,6 +35,7 @@ MARK_COST = 0.0              # ... of the way through a printed letter: an R wav
 MIN_SETTINGS = 0.80          # likeness of the worst letter or digit of the print
 MIN_BESIDE = 0.5             # ... of the letters next to those numbers: "10/5mm/mV" pushes them away
 MIN_LETTER = 0.77            # of a lead's name: likeness of its worst letter
+MIN_SEEN = 0.6               # ... share of a letter no wave covers, or it has not been read
 MIN_AHEAD, MAX_MORE = 0.03, 0.5          # ... more like it than any other name by; other ink beside it, in letters
 MAX_GAP_S = 0.06             # of a lead without ink: longer, and a narrow QRS may be under it; whole own sheets had 0.02 at most
 MAX_TWICE_GAP = 0.6          # a lead printed twice: rms of the difference over the larger,
@@ -435,8 +436,9 @@ def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, .
     """Whose names stand at the leads -> (leads named otherwise, leads whose name cannot be told, is the name of the lead
     printed again, the rhythm strip, surely its own; when it is not, its curve is asked). The followed lines are
     taken away first, so that a wave is neither an extra letter nor a cover for one: what is left must be the form's own
-    name, more like it than any other name of the form, letter by letter, with nothing beside it (V4 is not V4R). A name a
-    wave hides is told by the others: a recorder prints no lead twice, and only a chest lead has cousins (V7, V4R)."""
+    name, more like it than any other name of the form, letter by letter, with nothing beside it (V4 is not V4R). A limb
+    lead's name under a wave is told by the others: a recorder prints no lead twice. A chest lead's is not: the digit may be
+    that of a lead the form does not have (V7 read as V1 made RBBB of LBBB)."""
     import cv2
 
     size = black.shape[1::-1]
@@ -474,7 +476,7 @@ def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, .
             xa, ya = x0 + a + dx - r, y0 + b + dy - r
             last = float(_around(bare.astype(np.uint8), t.shape, xa, ya, 0).mean())
             seen.append(last)
-            if last > 0.6:
+            if last > MIN_SEEN:
                 worst = min(worst, _alike(got, bare, t, xa, ya, r))
         h = y1 - y0                                              # one letter before the name to two after it
         box = (int(1.3 * h), x1 - x0 + int(2.1 * h)), x0 - h // 2, y0 - int(0.15 * h)
@@ -488,15 +490,13 @@ def lead_names(black: np.ndarray, page: Page, drawn: list) -> tuple[tuple[str, .
             named[lead] = "other"
         elif worst < MIN_LETTER or more > MAX_MORE:
             named[lead] = "unlike"
-        elif ahead < MIN_AHEAD:
+        elif ahead < MIN_AHEAD or min(seen) <= MIN_SEEN:
             named[lead] = "which"
-        elif lead[0] == "V":
-            named[lead] = "hidden" if min(last, after) < 0.4 else "own"
-        else:                                                    # I or II: a letter under a wave may as well not be there
-            named[lead] = "own" if min(seen) > 0.6 else "which"
+        else:
+            named[lead] = "hidden" if lead[0] == "V" and after < 0.4 else "own"
     limbs = [k for k in LEADS[:6] if k in state]
-    for k, v in list(state.items()):
-        if v == "which" and (state[rival[k]] == "own" or (k in limbs and all(state[q] == "own" for q in limbs if q != k))):
+    for k in limbs:
+        if state[k] == "which" and (state[rival[k]] == "own" or all(state[q] == "own" for q in limbs if q != k)):
             state[k] = "own"
     return (tuple(k for k, v in state.items() if v == "other"), tuple(k for k, v in state.items() if v not in ("own", "other")),
             all(v == "own" for v in again.values()))
@@ -670,7 +670,7 @@ def follow(ink: np.ndarray, hidden: np.ndarray, centre: float, marks: np.ndarray
     """The darkest continuous line through a band, column by column -> (row of every column, was there ink in it).
     Moving up or down along ink is next to free, over bare paper it is dear: a tall wave is followed to its tip, a speck
     off the line is not worth the way. Where a printed mark stands on the line (``hidden``) the line may well go on; through
-    any other mark of the form (``marks``: a label) a wave may pass on its way up, but the line does not run there."""
+    the letters of a label (``marks``) a wave may pass on its way up, but the line does not run there."""
     import cv2
 
     a = cv2.GaussianBlur(ink, (3, 3), 0)
@@ -735,13 +735,17 @@ def _follow_rows(ink: np.ndarray, hidden: np.ndarray, page: Page, half: int, fs:
 
     drawn, gaps, cross = [], [], False
     on_line = int(1.5 * page.px_per_mm * SCALE)
+    letters = np.zeros_like(hidden)
+    for w in page.windows:
+        a, b, c, d = (int(v * SCALE) for v in w["label"])
+        letters[b - 4:d + 4, a - 4:c + 4] = hidden[b - 4:d + 4, a - 4:c + 4]
     for w in page.windows:
         x0, x1, yc = int(w["x0"] * SCALE), int(w["x1"] * SCALE), int(w["y"] * SCALE)
         top = max(0, yc - half)
         band = ink[top:yc + half, x0:x1]
-        marks = hidden[top:yc + half, x0:x1]
+        marks, names = hidden[top:yc + half, x0:x1], letters[top:yc + half, x0:x1]
         under = marks & marks[yc - top - on_line:yc - top + on_line].any(axis=0)
-        y, seen = follow(band, under, yc - top, marks)
+        y, seen = follow(band, under, yc - top, names)
         cross = cross or bool(((y < 4) | (y > len(band) - 5)).any())
         drawn.append((x0, y + top))
         bare = np.flatnonzero(np.diff(np.pad(~(seen | under.any(axis=0)), 1).astype(np.int8)))

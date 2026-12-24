@@ -490,8 +490,8 @@ def run_pipeline(
                            "ritm tasmasi yuqoridagi xuddi shu tarmoqqa o'xshamaydi") if other_strip else
                           ("высокие зубцы соседних рядов заходят друг на друга",
                            "qo'shni qatorlarning baland tishlari bir-biriga kirib ketgan") if rows_overlap else
-                          (f"не видно, какое это отведение — подпись закрыта зубцом: {unnamed}",
-                           f"qaysi tarmoq ekani ko'rinmaydi — yozuvni tish yopgan: {unnamed}") if unnamed else
+                          (f"не удалось уверенно прочитать подпись отведения: {unnamed}",
+                           f"tarmoq yozuvini ishonchli o'qib bo'lmadi: {unnamed}") if unnamed else
                           (f"QRS {m.intervals.qrs_ms:.0f} мс — уже, чем бывает",
                            f"QRS {m.intervals.qrs_ms:.0f} ms — bo'lishi mumkin bo'lganidan tor") if qrs_impossible else
                           ("комплексы не совпадают со столбцами листа",

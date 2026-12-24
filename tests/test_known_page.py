@@ -202,22 +202,24 @@ def test_a_lead_under_a_slip_of_paper_is_not_shown(page):
     assert "видна не полностью: V5" in _gate(rec)
 
 
-def test_a_letter_hidden_by_a_wave_is_said_so(page):
-    """V4 or V4R? A line drawn over the place of the R: nobody can tell, and the lead is named to the doctor."""
-    _, y0, x1, _ = next(w["label"] for w in page.windows if w["lead"] == "V4")
+@pytest.mark.parametrize(("lead", "over"), [("V4", "after"), ("V1", "digit"), ("V5", "digit")])
+def test_a_letter_hidden_by_a_wave_is_said_so(lead, over, page):
+    """V4 or V4R? V1 or V7? A line drawn over the place of the letter: nobody can tell, and the lead is named to the doctor,
+    however surely the other names are read (a V7 taken for V1 made RBBB of LBBB)."""
+    x0, y0, x1, _ = next(w["label"] for w in page.windows if w["lead"] == lead)
     black, line = kp._ink(cv2.resize(page.image, None, fx=2, fy=2)), []
     for w in page.windows:
         line.append((2 * w["x0"], np.full(2 * (w["x1"] - w["x0"]), 2.0 * w["y"])))
-        if w["lead"] == "V4":
-            a = 2 * (x1 - w["x0"])
-            line[-1][1][a + 4:a + 34] = 2 * y0 - 20 + 90.0 * (np.arange(30) % 2)
-    assert kp.lead_names(black, page, line)[:2] == ((), ("V4",))
+        if w["lead"] == lead:
+            a = 2 * (x1 - w["x0"]) + 4 if over == "after" else x0 + x1 - 2 * w["x0"]
+            line[-1][1][a:a + 30] = 2 * y0 - 20 + 90.0 * (np.arange(30) % 2)
+    assert kp.lead_names(black, page, line)[:2] == ((), (lead,))
 
 
 def test_a_name_that_cannot_be_told_is_gated_with_its_rate(record):
     rec = record.model_copy(deep=True)
     rec.provenance.notes.append(kp.NAMES_NOTE + "V4")
-    assert "подпись закрыта зубцом: V4" in _gate(rec) and "ЧСС 72" in _gate(rec)
+    assert "прочитать подпись отведения: V4" in _gate(rec) and "ЧСС 72" in _gate(rec)
 
 
 @pytest.mark.parametrize("lead", ["V5", "aVF"])
