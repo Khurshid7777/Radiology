@@ -120,6 +120,19 @@ def rhythm_check(panels: dict[str, Trace], rhythm: Trace, fs: float) -> dict[str
     return out
 
 
+def strip_against_panel(panels: dict[str, Trace], rhythm: Trace, fs: float, min_share: float = 0.8) -> float | None:
+    """D423: residual of a strip against the panel of the lead it is named, the one stretch of the page that says whether
+    it is that lead. None: no such panel, or less than ``min_share`` of it can be compared."""
+    panel = panels.get(rhythm.lead)
+    if panel is None:
+        return None
+    n = int(round(max(t.start_s + len(t.samples_mv) / fs for t in (panel, rhythm)) * fs))
+    a, b = _on_axis(rhythm, fs, n), _on_axis(panel, fs, n)
+    if (np.isfinite(a) & np.isfinite(b)).sum() < min_share * len(panel.samples_mv):
+        return None
+    return _residual(a, b, fs)
+
+
 def rhythm_inconsistent(checks: dict[str, float], warn: float, rule: str = "any") -> bool:
     """RHYTHM_INCONSISTENT from ``rhythm_check``. ``all`` (R3, SD-103): the strip is suspect only
     when it disagrees with every reference it has; one reference off while the other agrees is

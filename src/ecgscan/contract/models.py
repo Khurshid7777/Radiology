@@ -21,6 +21,8 @@ TraceMethod = Literal["dp_path", "legacy_track", "hybrid", "weighted_centroid", 
 
 # Trace flag: a rhythm strip unrelated to every panel recorded with it (SD-060).
 RHYTHM_MISMATCH = "RHYTHM_MISMATCH"
+# Trace flag: a strip of V1 or V5 that repeats its lead's panel, so it is that lead (D423).
+RHYTHM_REPEATS_PANEL = "RHYTHM_REPEATS_PANEL"
 
 REJECT_CODES = (
     "LOW_RESOLUTION", "GLARE", "BLUR", "GRID_NOT_FOUND", "CALIBRATION_MISSING", "LAYOUT_UNKNOWN",

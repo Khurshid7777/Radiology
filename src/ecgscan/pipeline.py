@@ -44,7 +44,13 @@ from ecgscan.calibration.pulse import (
 from ecgscan.calibration.resolve import resolve
 from ecgscan.config import load_yaml, repo_root
 from ecgscan.contract import Calibration, Layout, QualitySummary, ScanResult, Source
-from ecgscan.contract.models import RHYTHM_MISMATCH, BuildInfo, DeviceMeasurements, HeaderOcr
+from ecgscan.contract.models import (
+    RHYTHM_MISMATCH,
+    RHYTHM_REPEATS_PANEL,
+    BuildInfo,
+    DeviceMeasurements,
+    HeaderOcr,
+)
 from ecgscan.geometry.grid import (
     GridEstimate,
     estimate_coarse_grid,
@@ -58,7 +64,7 @@ from ecgscan.io import ImageRefused, _mime, flat_field, load_image, paper_level
 from ecgscan.layout import get_layout
 from ecgscan.layout.detect import detect_layout
 from ecgscan.layout.devices import device_profile
-from ecgscan.layout.panels import frame_page, panels, pulses_before_rows
+from ecgscan.layout.panels import frame_page, panels, pulses_before_rows, without_feet
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
 from ecgscan.layout.six_rows import THREE_STRIPS, which_six
@@ -70,6 +76,7 @@ from ecgscan.validate import (
     pr_unstable,
     rhythm_check,
     rhythm_inconsistent,
+    strip_against_panel,
 )
 from ecgscan.validate.artifacts import assess as assess_artifacts
 from ecgscan.validate.coherence import coherence_by_lead
@@ -838,13 +845,17 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                 warnings.append("GRID_IN_TRACE")
     strokes = long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge, exclude_boxes=pulse_boxes)
     # D423: a wave taken for a pulse does not say where the rows start; a noisy trace is in short pieces.
-    pulse_right = [p.x_right for p in pulses_before_rows(pulses, strokes, guess.baselines, ppm)]
+    before = pulses_before_rows(pulses, strokes, guess.baselines, ppm)
+    pulse_right = [p.x_right for p in before]
     pieces = long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes)
+    strokes, pieces = without_feet(strokes, before, ppm), without_feet(pieces, before, ppm)
     # D423: 6x2 or 3x4 with three rhythm strips, and which leads the strips show: the rows' own curves say.
     six = None
     if guess.repeats_open:
         six = which_six(guess.baselines, strokes, pieces, ppm, pulse_right)
-        if six.name is not None:
+        if six.limbs_only:              # six limb leads for ten seconds: no layout of ours
+            guess = dataclasses.replace(guess, name=None, repeats_open=False)
+        elif six.name is not None:
             pitch = get_layout(six.name).row_pitch_mm
             near = abs(guess.pitch_mm - pitch) <= cfg["layout"]["pitch_tolerance"] * pitch
             guess = dataclasses.replace(guess, name=six.name, uncertain=guess.drift, repeats_open=False,
@@ -1014,6 +1025,12 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         if checks and min(checks.values()) >= val.get("rhythm_unrelated", 0.9):
             rt.flags = sorted({*rt.flags, RHYTHM_MISMATCH})
             rt.quality = 0.0
+        if rt.lead != "II":
+            same = strip_against_panel(leads, rt, fs_out)
+            if same is not None:
+                dbg.rhythm_checks[rt.lead] = {f"panel_{rt.lead}": round(same, 4)}
+            if same is not None and same <= val.get("rhythm_same", 0.14):
+                rt.flags = sorted({*rt.flags, RHYTHM_REPEATS_PANEL})
     if val.get("speed_hr_check") and header is not None and header.device_measurements is not None:
         ratio = speed_hr_ratio([*leads.values(), *rhythm], fs_out, header.device_measurements.hr_bpm,
                                min_beats=int(val.get("speed_hr_min_beats", 5)))

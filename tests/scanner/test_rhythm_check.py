@@ -7,7 +7,7 @@ from cardiolens.layer1_ingestion import generate_synthetic_ecg
 from ecgscan.contract import Trace
 from ecgscan.contract.cardiolens_adapter import to_signal_representation
 from ecgscan.contract.models import RHYTHM_MISMATCH
-from ecgscan.validate import rhythm_check
+from ecgscan.validate import rhythm_check, strip_against_panel
 
 FS = 500.0
 
@@ -51,3 +51,23 @@ def test_a_flagged_strip_is_not_measured(mv, result_factory):
     ii = sig.lead_names.index("II")
     assert sig.provenance.lead_windows["II"] == (0.0, 2.5)          # the panel only
     assert np.allclose(sig.signal[ii, :1250], panels["II"].array() * 1000, atol=1)
+
+
+@pytest.mark.parametrize(("named", "really", "same"), [("V1", "V1", True), ("V5", "V5", True), ("V1", "aVF", False),
+                                                       ("V1", "V2", False), ("V1", "aVR", False), ("V5", "V3", False), ("V5", "I", False)])
+def test_a_strip_is_the_lead_it_is_named_only_if_it_repeats_its_panel(mv, named, really, same):
+    noise = np.random.default_rng(1).normal(0, 0.01, 5000)
+    r = strip_against_panel(_panels(mv), Trace.from_array(mv[really] + noise, start_s=0, fs=FS, lead=named, quality=1.0), FS)
+    assert (r <= 0.14) is same                                       # pipeline.yaml rhythm_same
+
+
+def test_a_panel_mostly_lost_says_nothing_about_its_strip(mv):
+    panels = _panels(mv)
+    strip = Trace.from_array(mv["V1"], start_s=0, fs=FS, lead="V1", quality=1.0)
+    for lost, says in ((0.1, True), (0.3, False)):
+        x = mv["V1"][2500:3750].copy()
+        x[:int(lost * 1250)] = np.nan
+        panels["V1"] = Trace.from_array(x, start_s=5.0, fs=FS, lead="V1", quality=1.0)
+        assert (strip_against_panel(panels, strip, FS) is not None) is says
+    del panels["V1"]
+    assert strip_against_panel(panels, strip, FS) is None

@@ -3,7 +3,8 @@
 The leads of either page are bound by equalities that hold beat by beat whatever the heart does (Einthoven, Goldberger, and
 a strip repeating its lead's cell), and where one page has II = I + III the other has aVL = -(aVR + aVF): the wrong page
 misses by twice the curve. So both are tried and the one whose equalities hold is the page; when neither holds (another
-order of the leads, a page read badly), the doctor says. The strips' leads are read off the same way: V1, II, V5 on some
+order of the leads, a page read badly), the doctor says. A sheet of the six limb leads for ten seconds is neither: its
+right half, V1-V6 on a 6x2 page, obeys the limb leads' equalities as well. The strips' leads are read off the same way: V1, II, V5 on some
 machines and II, V1, V5 on others. Strips of any other leads are given the nearer of these two names: not told apart."""
 
 from __future__ import annotations
@@ -27,12 +28,14 @@ WANDER_S = 0.6            # what is slower than this is the paper's or the breat
 MIN_SHARE = 0.4           # of a quarter must be readable in all the rows of an equality
 FITS = 0.55               # the miss of a page's equalities (0: they hold, 1: unrelated curves, 2: opposite ones) ...
 MARGIN = 0.25             # ... and how much smaller it must be than the other page's
+LIMBS = 0.5               # the limb leads' equalities hold in the right half too (129 6x2 pages: 0.79-1.45, 134 others: 0-0.42)
 
 # (quarter, {row: factor}, {row: factor}): the two sums are one curve. Rows and quarters from 0.
 _CELL = {"II": (0, 1), "V1": (2, 0), "V5": (3, 1)}                                    # quarter and row of a strip's lead
 _AVL = (1, {1: 1.0}, {0: -1.0, 2: -1.0})                                              # aVL = -(aVR + aVF), 3x4
 _SIX = [(q, *e) for q in (0, 1) for e in (({3: 1.0}, {0: -0.5, 1: -0.5}), ({4: 1.0}, {0: 0.5, 2: -0.5}),
                                          ({5: 1.0}, {1: 0.5, 2: 0.5}))] + [(1, {1: 1.0}, {0: 1.0, 2: 1.0})]
+_LATE = [(q + 2, left, right) for q, left, right in _SIX]
 
 
 @dataclass
@@ -41,6 +44,7 @@ class SixRows:
     strips: tuple[str, ...] | None            # the strips' leads, top to bottom: also for the doctor who then says 3x4
     miss_six: float
     miss_strips: float
+    limbs_only: bool = False                  # I ... aVF over the whole page: neither of the two
 
 
 def row_curves(ink: np.ndarray, baselines: list[float], x0: float, px_per_mm: float, record_px: float) -> np.ndarray:
@@ -125,6 +129,9 @@ def six_rows(curves: np.ndarray) -> SixRows:
     name = None
     if min(miss_six, miss) < FITS and abs(miss_six - miss) >= MARGIN:
         name = SIX_BY_TWO if miss_six < miss else THREE_STRIPS
+    late = known(_miss(parts, e) for e in _LATE)
+    if name == SIX_BY_TWO and len(late) >= 4 and float(np.mean(late)) < LIMBS:
+        return SixRows(None, None, round(miss_six, 3), round(miss, 3), limbs_only=True)
     return SixRows(name, order if name != SIX_BY_TWO and miss < 1.0 else None, round(miss_six, 3), round(miss, 3))
 
 

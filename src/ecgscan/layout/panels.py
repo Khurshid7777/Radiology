@@ -93,20 +93,37 @@ def fill_gaps(baselines: list[int], pitch_px: float | None, tol: float = 0.15) -
 
 
 def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], px_per_mm: float,
-                       trace_mm: float = 10.0) -> list:
+                       trace_mm: float = 10.0, flat_mm: float = 1.5, same_mm: float = 1.0) -> list:
     """D423: the pulses that can mark where the rows start. Calibration pulses stand one above another before
     the rows. A "pulse" with ``trace_mm`` of its row's trace to its left, or to the right of the pulses' column,
     is a wave taken for one (3 mm tall, a flat top): every row then started after it, and a 6x2 page was read
-    0.3-2.4 s late, its first column ending in the second."""
+    0.3-2.4 s late, its first column ending in the second.
+
+    Some printers draw a line before the pulse. It is flat (within ``flat_mm`` of the pulse's foot) and half of the
+    rows have the same pulse at the same place; a wave has a curve to its left (437 records: 5 mm or more against
+    0.4) and no equal in the other rows."""
     if len(baselines) == 0 or not pulses:
         return list(pulses)
     rows = np.sort(np.asarray(baselines, float))
     half = int(0.45 * float(np.median(np.diff(rows)))) if len(rows) > 1 else int(12 * px_per_mm)
+
+    def row(p) -> int:
+        return int(np.argmin(np.abs(rows - p.bottom)))
+
+    def in_rows(p) -> int:
+        """Rows with the same pulse (place, height, width) as ``p``."""
+        return len({row(q) for q in pulses if q.x_left < p.x_right and p.x_left < q.x_right
+                    and abs(q.height_mm - p.height_mm) <= same_mm and abs(q.width_mm - p.width_mm) <= same_mm})
+
     before = []
     for p in sorted(pulses, key=lambda q: q.x_left):
-        yb = int(rows[int(np.argmin(np.abs(rows - p.bottom)))])
-        left = strokes[max(0, yb - half):yb + half + 1, :max(0, int(p.x_left - px_per_mm))]
-        if left.size == 0 or left.any(axis=0).sum() < trace_mm * px_per_mm:
+        top = max(0, int(rows[row(p)]) - half)
+        left = strokes[top:int(rows[row(p)]) + half + 1, :max(0, int(p.x_left - px_per_mm))]
+        long = left.any(axis=0).sum() >= trace_mm * px_per_mm
+        if long and in_rows(p) >= max(2, len(rows) / 2):
+            off = np.abs(np.flatnonzero(left.any(axis=1)) + top - p.bottom).max()
+            long = off > flat_mm * px_per_mm              # a flat line before the pulse, not a trace
+        if not long:
             before.append(p)
     columns: list[list] = []
     for p in before:
@@ -119,6 +136,24 @@ def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], 
     most = max(len(c) for c in columns)
     k = next(i for i, c in enumerate(columns) if 2 * len(c) >= most)
     return [p for c in columns[:k + 1] for p in c]
+
+
+def without_feet(mask: np.ndarray, pulses: list, px_per_mm: float, foot_mm: float = 3.0, gap_mm: float = 0.3) -> np.ndarray:
+    """D423: ``mask`` less the ink that a pulse leaves to its right (its foot), when blank paper follows within ``foot_mm``.
+    A pulse standing apart is not in the mask; with a line drawn before it it is, and the rows seemed to start at its
+    foot, 3 mm early. A trace that goes on from the pulse without a gap stays."""
+    out = mask
+    band, foot, gap = (max(1, int(round(v * px_per_mm))) for v in (1.5, foot_mm, gap_mm))
+    for p in pulses:
+        y0, y1 = max(0, int(p.bottom) - band), int(p.bottom) + band + 1
+        if not mask[y0:y1, int(p.x_left):int(p.x_right) + 1].any():
+            continue
+        after = mask[y0:y1, int(p.x_right) + 1:int(p.x_right) + 1 + foot + gap].any(axis=0)
+        end = next((i for i in range(len(after) - gap + 1) if not after[i:i + gap].any()), None)
+        if end:
+            out = out.copy() if out is mask else out
+            out[y0:y1, int(p.x_right) + 1:int(p.x_right) + 1 + end] = False
+    return out
 
 
 def trace_start(strokes: np.ndarray, baselines: list[float], px_per_mm: float, pulse_right: list[int],

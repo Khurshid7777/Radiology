@@ -5,8 +5,10 @@
 * mV -> µV; every trace is placed on one time axis at ``sampling_rate_hz``;
 * outside a lead's time window the samples are 0 and ``provenance.lead_windows``
   says where the lead has data (what Layer 3 already understands);
-* a rhythm strip of a lead replaces its panel and widens its window — unless it is
+* the rhythm strip of lead II replaces its panel and widens its window — unless it is
   flagged ``RHYTHM_MISMATCH`` (it disagrees with every panel recorded with it, SD-060);
+  a strip of another lead does so only when flagged ``RHYTHM_REPEATS_PANEL`` or when the
+  page has no panel of that lead (D423);
 * missing samples inside a window are linearly bridged **on the CardioLens side**
   only, so the filters can run; where they were goes to ``provenance.sample_mask``
   and Layer 3 measures no beat on them (M4). The ``ScanResult`` keeps them missing.
@@ -16,7 +18,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from ecgscan.contract.models import DIGITIZED_FLAG, RHYTHM_MISMATCH, STANDARD_LEADS, ScanResult
+from ecgscan.contract.models import (
+    DIGITIZED_FLAG,
+    RHYTHM_MISMATCH,
+    RHYTHM_REPEATS_PANEL,
+    STANDARD_LEADS,
+    ScanResult,
+)
 from ecgscan.i18n import LANGS
 from ecgscan.report_block import scanner_rows
 
@@ -72,7 +80,10 @@ def to_signal_representation(result: ScanResult):
     missing = np.zeros_like(signal, dtype=bool)
     # Panels first, rhythm strips after: a strip overwrites its lead's panel.
     # A strip flagged RHYTHM_MISMATCH (unrelated to its panels, SD-060) is not measured.
-    strips = [(t.lead, t) for t in result.rhythm if RHYTHM_MISMATCH not in t.flags]
+    # D423: a "V1" or "V5" strip may be another lead (machines let the user choose): aVF stood in V1, a right bundle
+    # branch block was lost. It replaces the panel only when it was seen to repeat it.
+    strips = [(t.lead, t) for t in result.rhythm if RHYTHM_MISMATCH not in t.flags
+              and (t.lead == "II" or RHYTHM_REPEATS_PANEL in t.flags or t.lead not in result.leads)]
     for lead, t in [(k, v) for k, v in result.leads.items()] + strips:
         if lead not in STANDARD_LEADS:
             continue

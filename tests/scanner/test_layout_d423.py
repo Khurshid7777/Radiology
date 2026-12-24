@@ -7,9 +7,12 @@ import numpy as np
 import pytest
 
 from ecgscan.bench.render import RenderSpec, render_page
-from ecgscan.layout import get_layout
+from ecgscan.contract.cardiolens_adapter import to_signal_representation
+from ecgscan.contract.models import RHYTHM_REPEATS_PANEL
+from ecgscan.layout import available_layouts, get_layout
 from ecgscan.layout import six_rows as S
-from ecgscan.layout.panels import frame_page, pulses_before_rows
+from ecgscan.layout.detect import SAME_ROWS
+from ecgscan.layout.panels import frame_page, pulses_before_rows, without_feet
 from ecgscan.layout.rows import long_stroke_mask
 from ecgscan.pipeline import ScanDebug, ScanHints, scan
 
@@ -37,7 +40,8 @@ def _boxes(gt):
 
 
 def _pulse(x_mm, bottom, w_mm=5.0, h_mm=10.0):
-    return SimpleNamespace(x_left=int(x_mm * PPM), x_right=int((x_mm + w_mm) * PPM), top=int(bottom - h_mm * PPM), bottom=int(bottom))
+    return SimpleNamespace(x_left=int(x_mm * PPM), x_right=int((x_mm + w_mm) * PPM), top=int(bottom - h_mm * PPM), bottom=int(bottom),
+                           width_mm=w_mm, height_mm=h_mm)
 
 
 def _deep(mv, leads=("V2", "V3"), factor=6.0):
@@ -78,6 +82,11 @@ def test_the_rows_say_which_page_they_are(synth_mv, layout, strips, factor):
     got = _asked(ink, gt)
     assert (got.name, got.strips) == (layout, strips)
     assert min(got.miss_six, got.miss_strips) < 0.35 and max(got.miss_six, got.miss_strips) > 0.7
+
+
+def test_no_third_layout_with_six_rows():
+    """With a third one in the registry the rows' curves would no longer be asked, without a word (``detect_layout``)."""
+    assert sorted(n for n in available_layouts() if get_layout(n).n_trace_rows == 6) == sorted(SAME_ROWS)
 
 
 def _rows(mv, layout, strips=V1_FIRST):
@@ -148,6 +157,29 @@ def test_a_page_that_asks_still_says_its_strips(synth_mv, strips):
     assert S.six_rows(np.full((6, 1000), np.nan)).strips is None
 
 
+def test_six_limb_leads_for_ten_seconds_are_not_a_6x2_page(synth_mv):
+    """The right half was read as V1-V6: 10 of 11 such drawn sheets were shown to the doctor."""
+    x = {k: np.asarray(v, float)[::5][:1000] * 10.0 for k, v in synth_mv.items()}
+    got = S.six_rows(np.array([x[m] for m in LEADS[:6]]))
+    assert got.name is None and got.limbs_only and got.strips is None
+    assert not S.six_rows(_rows(synth_mv, "6x2")).limbs_only
+
+
+def test_a_right_half_that_cannot_be_read_is_not_held_against_the_page(synth_mv):
+    rows = np.array([np.asarray(synth_mv[m], float)[::5][:1000] * 10.0 for m in LEADS[:6]])
+    rows[:, 500:] = np.nan
+    got = S.six_rows(rows)
+    assert got.name == "6x2" and not got.limbs_only
+
+
+@pytest.mark.parametrize(("known", "miss", "limbs"), [(3, 0.1, False), (4, 0.1, True), (7, S.LIMBS - 0.01, True), (7, S.LIMBS + 0.01, False)])
+def test_when_the_right_half_says_it_is_limb_leads(monkeypatch, known, miss, limbs):
+    late = {str(e): miss if k < known else None for k, e in enumerate(S._LATE)}
+    monkeypatch.setattr(S, "_miss", lambda parts, e: late.get(str(e), 0.1 if e in S._SIX else 0.9))
+    got = S.six_rows(np.zeros((6, 1000)))
+    assert got.limbs_only is limbs and got.name == (None if limbs else "6x2")
+
+
 def test_the_equalities_that_fail_badly_are_counted(monkeypatch):
     """On a 3x4 page some of the 6x2 equalities hold by chance; the ones that miss by twice the curve say it is none."""
     six = dict(zip(map(str, S._SIX), (0.1, 0.1, 0.1, 0.2, 1.9, 1.9, 1.9), strict=True))
@@ -158,7 +190,7 @@ def test_the_equalities_that_fail_badly_are_counted(monkeypatch):
 @pytest.mark.parametrize("known", [2, 3])
 def test_two_equalities_are_not_enough_for_a_page(monkeypatch, known):
     left = iter([None] * 7 + [0.1] + ([0.1] * (known - 1) + [None] * (4 - known)) * 2)
-    monkeypatch.setattr(S, "_miss", lambda parts, e: next(left))
+    monkeypatch.setattr(S, "_miss", lambda parts, e: next(left, None))
     assert S.six_rows(np.zeros((6, 1000))).name == ("3x4+3rhythm" if known == 3 else None)
     left = iter([0.1] * (known + 1) + [None] * 20)
     assert S.six_rows(np.zeros((6, 1000))).name == ("6x2" if known == 3 else None)
@@ -229,6 +261,17 @@ def test_a_three_strip_page_is_scanned_with_its_own_strips(synth_mv, strips):
         assert np.corrcoef(x[20:980], np.asarray(synth_mv[r.lead])[::5][20:980])[0, 1] > 0.9, r.lead
 
 
+@pytest.mark.parametrize(("order", "right"), [(("II", "V1", "V5"), True), (("II", "V3", "V2"), False)])
+def test_a_strip_is_scanned_with_a_word_on_whether_it_is_its_lead(synth_mv, order, right):
+    """The whole scan: aVF in the place of V1 was shown as V1 for ten seconds (31 of 47 drawn pages with other strips)."""
+    res = scan(_png(synth_mv, _with_strips(order))[0])
+    assert res.layout.name == "3x4+3rhythm" and [t.lead for t in res.rhythm] == ["II", "V1", "V5"]
+    seen = {t.lead for t in res.rhythm if RHYTHM_REPEATS_PANEL in t.flags}
+    assert "V1" in seen if right else not seen
+    windows = to_signal_representation(res).provenance.lead_windows
+    assert {m for m in ("V1", "V5") if windows[m] == (0.0, 10.0)} == seen and windows["II"] == (0.0, 10.0)
+
+
 def test_the_doctors_layout_stands_and_its_strips_are_still_read_off(synth_mv):
     png, _ = _png(synth_mv, _with_strips(II_FIRST))
     res = scan(png, hints=ScanHints(layout="3x4+3rhythm"))
@@ -288,6 +331,77 @@ def test_one_mark_in_the_margin_does_not_stand_for_the_pulses(synth_mv):
     base = sorted({t.baseline_px for t in gt.traces})
     frame, before = _frame(ink, gt, [_pulse(1, base[0], 2.5, 4.0), *_real(gt)])
     assert len(before) == 7 and frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
+
+
+def _lined(mv, layout, line_mm, rows=None):
+    """A page whose printer draws a line before each pulse, joined to it: (ink, truth, pulses, their boxes)."""
+    lay = dataclasses.replace(get_layout(layout), margin_mm=20.0)
+    lay = dataclasses.replace(lay, pulse=dataclasses.replace(lay.pulse, every_n_rows=1))
+    img, gt = render_page(mv, 500.0, lay, RenderSpec(header=False, px_per_mm=PPM))
+    ink = img.max(axis=2) < 130
+    base = sorted({int(round(t.baseline_px)) for t in gt.traces})
+    for r, y in enumerate(base):
+        if rows is None or r in rows:
+            ink[y - 1:y + 2, int((21 - line_mm) * PPM):int(21 * PPM)] = True
+    pulses = [_pulse(21, y) for y in base]
+    return ink, gt, pulses, [(p.x_left - 20, p.top - 20, p.x_right + 20, p.bottom + 20) for p in pulses], base
+
+
+def _start(ink, gt, pulses, boxes, base, layout):
+    """x0 in mm from the true start, and how many pulses were taken, step by step as the pipeline goes."""
+    st = long_stroke_mask(ink, PPM, min_height_mm=2.0, bridge_mm=1.0, exclude_boxes=boxes)
+    pieces = long_stroke_mask(ink, PPM, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=boxes)
+    before = pulses_before_rows(pulses, st, base, PPM)
+    st, pieces = without_feet(st, before, PPM), without_feet(pieces, before, PPM)
+    x0 = frame_page(get_layout(layout), base, st, PPM, [p.x_right for p in before], pieces).x0
+    return (x0 - gt.traces[0].x0_px) / PPM, len(before)
+
+
+@pytest.mark.parametrize("layout", ["6x2", "12x1", "3x4", "3x4+rhythm", "3x4+3rhythm"])
+@pytest.mark.parametrize("line_mm", [0, 6, 12, 16])
+def test_a_line_printed_before_the_pulses_does_not_move_the_start(synth_mv, layout, line_mm):
+    """The pulses with 10 mm of ink to their left were "waves", and the next beat's edge began the page (09216, 12627);
+    on 12x1 it began at the pulse's foot, 3 mm early (04009)."""
+    ink, gt, pulses, boxes, base = _lined(synth_mv, layout, line_mm)
+    off, taken = _start(ink, gt, pulses, boxes, base, layout)
+    assert abs(off) < 0.6 and taken == len(base)
+
+
+def test_a_wave_after_a_flat_stretch_is_not_a_pulse(synth_mv):
+    """Flat to its left like a printed line, but alone in its row."""
+    t = np.arange(len(synth_mv["I"])) / 500.0
+    ink, gt = _page({k: np.where(t < 2.4, 0.0, v) if k == "III" else v for k, v in synth_mv.items()}, "6x2")
+    base = sorted({t.baseline_px for t in gt.traces})
+    wave = _pulse(60, base[2], 2.0, 3.4)
+    ink[:, :int(15.5 * PPM)] = False
+    for real in (_real(gt), []):
+        frame, before = _frame(ink, gt, [*real, wave])
+        assert wave not in before and frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
+
+
+@pytest.mark.parametrize(("flat", "sizes"), [(False, [3.4] * 6), (True, [3.4, 5.0, 7.0, 9.0, 11.0, 13.0])])
+def test_a_beat_in_every_row_is_not_the_pulses(synth_mv, flat, sizes):
+    """No pulse was found, only waves, one above another: equal ones after a curve, or unequal ones after a flat line."""
+    t = np.arange(len(synth_mv["I"])) / 500.0
+    ink, gt = _page({k: np.where(t < 2.4, 0.0, v) if flat else v for k, v in synth_mv.items()}, "6x2")
+    base = sorted({t.baseline_px for t in gt.traces})
+    ink[:, :int(15.5 * PPM)] = False
+    frame, before = _frame(ink, gt, [_pulse(60, y, 2.0, h) for y, h in zip(base, sizes, strict=True)])
+    assert before == [] and frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
+
+
+def test_a_trace_that_goes_on_from_the_pulse_is_not_cut():
+    mask = np.zeros((60, 400), bool)
+    mask[29:32, 50:350] = True
+    p = _pulse(10, 30)
+    assert without_feet(mask, [p], PPM) is mask
+    gone = mask.copy()
+    gone[:, 165:200] = False                                  # the foot ends 1.5 mm after the pulse
+    cut = without_feet(gone, [p], PPM)
+    assert not cut[:, 151:200].any() and (cut[:, :151] == gone[:, :151]).all() and (cut[:, 200:] == gone[:, 200:]).all()
+    apart = gone.copy()
+    apart[:, :151] = False                                    # the pulse itself is not in the mask: nothing of it is
+    assert without_feet(apart, [p], PPM) is apart
 
 
 def _off_line(mv, leads, mm, seconds=2.0):
@@ -358,9 +472,30 @@ def test_a_page_with_a_pulse_like_wave_is_read_in_time(synth_mv):
     assert dbg.frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
+def test_a_page_with_lines_before_its_pulses_is_read_in_time(synth_mv):
+    """The whole scan: 16 mm of line before every pulse."""
+    lay = dataclasses.replace(get_layout("6x2"), margin_mm=20.0)
+    img, gt = render_page(synth_mv, 500.0, lay, RenderSpec(header=False, px_per_mm=PPM))
+    for y in {int(round(t.baseline_px)) for t in gt.traces}:
+        img[y - 1:y + 2, int(5 * PPM):int(21 * PPM)] = 25
+    dbg = ScanDebug()
+    res = scan(cv2.imencode(".png", img)[1].tobytes(), debug=dbg)
+    assert len(dbg.pulses) >= 6 and (res.layout.name, res.layout.confidence) == ("6x2", 0.9)
+    assert dbg.frame.x0 == pytest.approx(gt.traces[0].x0_px, abs=0.6 * PPM)
+
+
 def test_an_undecided_page_carries_its_own_warning(synth_mv, monkeypatch):
     """The whole scan: the site gives no conclusion on LAYOUT_TWO_WAYS (tests/test_layout_open_d423.py)."""
     monkeypatch.setattr("ecgscan.pipeline.which_six", lambda *a: S.SixRows(None, None, 0.9, 0.9))
     res = scan(_png(synth_mv, "6x2")[0])
     assert {"LAYOUT_UNCERTAIN", "LAYOUT_TWO_WAYS"} <= set(res.warnings) and res.status == "needs_confirmation"
     assert res.layout.confidence == 0.4
+
+
+def test_a_sheet_of_six_limb_leads_is_refused(synth_mv):
+    """The whole scan: no layout of ours; the doctor who says 6x2 is still believed."""
+    sheet = dataclasses.replace(get_layout("6x2"), rows=tuple((m,) for m in LEADS[:6]), panel_s=10.0)
+    png, _ = _png(synth_mv, sheet)
+    res = scan(png)
+    assert res.status == "rejected" and res.reject_reasons == ["LAYOUT_UNKNOWN"] and "LAYOUT_TWO_WAYS" not in res.warnings
+    assert scan(png, hints=ScanHints(layout="6x2")).layout.name == "6x2"
