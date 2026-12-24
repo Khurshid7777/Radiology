@@ -61,7 +61,7 @@ from ecgscan.layout.devices import device_profile
 from ecgscan.layout.panels import frame_page, panels, pulses_before_rows
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
-from ecgscan.layout.six_rows import SIX_BY_TWO, THREE_STRIPS, which_six
+from ecgscan.layout.six_rows import THREE_STRIPS, which_six
 from ecgscan.segmentation import TraceMask, make_segmenter
 from ecgscan.segmentation.grid_lines import drop_grid_lines, drop_labels, drop_red
 from ecgscan.validate import (
@@ -842,11 +842,13 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
     pieces = long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes)
     # D423: 6x2 or 3x4 with three rhythm strips, and which leads the strips show: the rows' own curves say.
     six = None
-    if guess.rows == 6 and guess.name in (SIX_BY_TWO, THREE_STRIPS):
+    if guess.repeats_open:
         six = which_six(guess.baselines, strokes, pieces, ppm, pulse_right)
-        sure = six.name is not None and not guess.drift
-        guess = dataclasses.replace(guess, name=six.name or guess.name, uncertain=not sure, repeats_open=six.name is None,
-                                    confidence=max(guess.confidence, 0.8) if sure else 0.4)
+        if six.name is not None:
+            pitch = get_layout(six.name).row_pitch_mm
+            near = abs(guess.pitch_mm - pitch) <= cfg["layout"]["pitch_tolerance"] * pitch
+            guess = dataclasses.replace(guess, name=six.name, uncertain=guess.drift, repeats_open=False,
+                                        confidence=0.4 if guess.drift else 0.9 if near else 0.8)
     dbg.rows = guess.rows
     profile = device_profile(hints.device_profile)
     profile_id = None
