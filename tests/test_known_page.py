@@ -251,7 +251,7 @@ def test_a_stroke_after_i_and_ii_may_be_under_a_wave(page):
 def test_ii_with_a_stroke_under_a_wave_is_not_i(page):
     """The name of II stands where I belongs, its second stroke under a wave, and III cannot be read either."""
     black, im = (kp._ink(cv2.resize(page.image, None, fx=2, fy=2)) for _ in range(2))
-    (a, b, c, d), (e, f, g, h) = (next([2 * v for v in w["label"]] for w in page.windows if w["lead"] == k) for k in ("I", "II"))
+    (a, b, _, d), (e, f, g, h) = (next([2 * v for v in w["label"]] for w in page.windows if w["lead"] == k) for k in ("I", "II"))
     im[b:d, a:a + g - e] = black[f:h, e:g][:d - b]
     for shift in (0.2, 0.3, 0.4):
         assert "I" in sum(kp.lead_names(im, page, _spike(page, {"I": shift, "III": -0.2}))[:2], ()), shift

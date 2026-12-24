@@ -384,6 +384,34 @@ def _rr_for_regularity(rr: np.ndarray) -> tuple[np.ndarray, int]:
     return np.asarray(out), n
 
 
+PRINTED_EDGE_S = 0.3     # D422: a lead that starts / ends this near the page's own start / end is printed along all of it
+P_BEFORE_R_S = 0.3       # ... the P wave of a beat lies within this before its R
+PART_MIN_S = 5.0         # ... of a shorter part (2.5 s: two or three beats) nothing is counted, the page is read as before
+
+
+def cut_windows(sig: SignalRepresentation) -> dict[str, tuple[float, float]]:
+    """Where each lead is printed, on a page that prints lead II only in part but for 5 s at least (6x2 without a strip);
+    empty for a record, for a page with II along all of it and for one with II in a 2.5-s column (D422: read as before)."""
+    windows = getattr(sig.provenance, "lead_windows", None) or {}
+    t0, t1 = windows.get("II", (0.0, sig.duration_s))
+    cut = t0 > PRINTED_EDGE_S or t1 < sig.duration_s - PRINTED_EDGE_S
+    return windows if cut and t1 - t0 >= PART_MIN_S else {}
+
+
+def beats_shown(sig: SignalRepresentation, lead: str, rpeaks) -> np.ndarray:
+    """Which beats ``lead`` shows with their P waves: all, but on a page with lead II cut short (``cut_windows``) those of the
+    part where ``lead`` is printed (D422: the blank rest counted as beats without a P wave, and a 6x2 page read as
+    fibrillation)."""
+    t = np.asarray(rpeaks, dtype=float) / float(sig.sampling_rate_hz)
+    t0, t1 = cut_windows(sig).get(lead, (0.0, sig.duration_s))
+    keep = np.ones(len(t), dtype=bool)
+    if t0 > PRINTED_EDGE_S:
+        keep &= t - P_BEFORE_R_S >= t0
+    if t1 < sig.duration_s - PRINTED_EDGE_S:
+        keep &= t <= t1
+    return keep
+
+
 def _lead_off(sig: SignalRepresentation, lead: str) -> bool:
     """True when ``lead`` carries no signal (Layer-2 lead-off criterion)."""
     return lead in sig.lead_names and is_lead_off(sig.lead(lead))
@@ -917,20 +945,25 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         else:
             m.notes.append("delineation failed (P/T marks unavailable, low confidence)")
 
-        base = float(np.median(cleaned))
-        r_ref = float(np.percentile(np.abs(cleaned - base), 99)) or 1.0
+        # The height of R is taken where the lead is printed: over a half-blank page it came out low, and noise passed for P (D422).
+        t0, t1 = cut_windows(sig).get(sig.lead_names[lead_idx], (0.0, sig.duration_s))
+        part = cleaned[max(0, round(t0 * fs)):round(t1 * fs)]
+        part = part if part.size else cleaned
+        base = float(np.median(part))
+        r_ref = float(np.percentile(np.abs(part - base), 99)) or 1.0
 
         # PR from amplitude-refined P onsets: dwt onsets land late on real signals,
         # which under-estimates PR and hides first-degree AV block.
         p_on_ref = refine_p_onsets(
             cleaned, qrs_on, t_off, fs, max(P_ONSET_MIN_UV, P_ONSET_MIN_FRACTION * r_ref))
-        pr_list = [qrs_on[i] - p_on_ref[i] for i in range(n_beats)
+        shown = np.flatnonzero(beats_shown(sig, sig.lead_names[lead_idx], rpeaks))   # P is asked of the beats this lead shows
+        pr_list = [qrs_on[i] - p_on_ref[i] for i in shown
                    if np.isfinite(p_on_ref[i]) and np.isfinite(qrs_on[i])]
-        m.p_onset_ratio = round(len(pr_list) / max(1, n_beats), 2)
+        m.p_onset_ratio = round(len(pr_list) / len(shown), 2) if len(shown) else None
         if len(pr_list) >= 3:
             m.pr_std_ms = round(float(np.std(pr_list) / fs * 1000.0), 1)
-        if len(pr_list) < 0.5 * n_beats:
-            pr_list = ([qrs_on[i] - p_on[i] for i in range(n_beats)
+        if len(pr_list) < 0.5 * len(shown):
+            pr_list = ([qrs_on[i] - p_on[i] for i in shown
                         if np.isfinite(p_on[i]) and np.isfinite(qrs_on[i])]
                        if p_on is not None else [])
             if pr_list:
@@ -977,20 +1010,21 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             # deflection instead: a peak-to-peak below ~15% of the R reference counts
             # as an absent/disorganized P.
             p_present = 0
-            for i in range(n_beats):
+            for i in shown:
                 a, b = p_on[i], p_off[i]
                 if np.isfinite(a) and np.isfinite(b) and 0 <= a < b < len(cleaned):
                     seg = cleaned[int(a):int(b)] - base
                     if seg.size and float(seg.max() - seg.min()) >= P_PRESENCE_FRACTION * r_ref:
                         p_present += 1
-            m.p_wave_ratio = round(p_present / max(1, n_beats), 2)
+            m.p_wave_ratio = round(p_present / len(shown), 2) if len(shown) else None
             # P-wave duration/amplitude for atrial enlargement (P-mitrale/-pulmonale).
-            pdur = [(p_off[i] - p_on[i]) for i in range(n_beats)
+            pdur = [(p_off[i] - p_on[i]) for i in shown
                     if np.isfinite(p_on[i]) and np.isfinite(p_off[i]) and p_off[i] > p_on[i]]
             m.p_wave_duration_ms = _median_ms(pdur, fs)
             # Global P and PR on the 12-lead median beat (D111), like 12SL/Glasgow: the
             # single-lead per-beat P is noisy (D103: P 28 ms short, SD 26; PR SD 15-21).
-            if P_MEDIAN_BEAT and (m.p_wave_ratio or 0.0) >= 0.5:
+            # (Not on a page with lead II cut short, D422: the median of a beat over leads half of which are blank under it.)
+            if P_MEDIAN_BEAT and (m.p_wave_ratio or 0.0) >= 0.5 and not cut_windows(sig):
                 mb = _median_beat_p(sig.signal, rpeaks, qrs_on, fs, m.intervals.qt_ms)
                 if mb is not None:
                     mb_pd, mb_pr = mb
@@ -1041,11 +1075,13 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         # A complete block has P waves by definition: without organised P waves the
         # periodic residual is fibrillatory/noise (AF with a slow response), not
         # dissociation.
-        if (av is True and _lacks_organised_p(m.p_wave_ratio, n_beats)
+        if (av is True and _lacks_organised_p(m.p_wave_ratio, len(shown))
                 and (m.p_onset_ratio or 0.0) < 0.5):
             av = False
             notes.append("atrial activity: no organised P waves -> not AV dissociation")
-        if ATRIAL_P_TRAIN:
+        if cut_windows(sig):         # D422: no lead shows the P waves long enough to tell two rhythms apart (five beats of 5 s)
+            av = False
+        elif ATRIAL_P_TRAIN:
             train = p_train({ln: sig.lead(ln).astype(np.float64)
                              for ln in P_TRAIN_LEADS if ln in sig.lead_names}, rpeaks, fs,
                             m.intervals.qrs_ms)

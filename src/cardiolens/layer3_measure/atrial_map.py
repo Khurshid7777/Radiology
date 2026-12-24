@@ -40,9 +40,10 @@ def _in_place_p(leads: dict[str, np.ndarray], fs: float) -> np.ndarray:
     return np.asarray([float(np.median(g)) for g in groups], float)
 
 
-def conducted_p(leads: dict[str, np.ndarray], rpeaks, fs: float) -> dict | None:
+def conducted_p(leads: dict[str, np.ndarray], rpeaks, fs: float, windows: dict | None = None) -> dict | None:
     """``share`` of QRS with a conducted P, ``pr_iqr_s``, ``shape_ii`` / ``shape_v1`` (median correlation; None when
-    the lead is missing or fewer than 3 P); None with fewer than 4 QRS or no P detector."""
+    the lead is missing or fewer than 3 P); None with fewer than 4 QRS or no P detector. ``windows``: where a page prints each
+    lead; the shape of a P is asked only there (D422)."""
     from scipy.signal import butter, filtfilt
 
     rp = np.asarray(rpeaks if rpeaks is not None else [], int)
@@ -66,7 +67,8 @@ def conducted_p(leads: dict[str, np.ndarray], rpeaks, fs: float) -> dict | None:
         if x is None or len(pos) < 3 or len(x) < 3 * w:
             continue
         y = filtfilt(b, a, np.asarray(x, float))
-        segs = np.array([y[t - w:t + w] for t in pos if t - w >= 0 and t + w <= len(y)])
+        t0, t1 = (windows or {}).get(ln, (0.0, len(y) / fs))
+        segs = np.array([y[t - w:t + w] for t in pos if t - w >= max(0, t0 * fs) and t + w <= min(len(y), t1 * fs)])
         if len(segs) < 3:
             continue
         tpl = np.median(segs, axis=0)
