@@ -61,6 +61,7 @@ from ecgscan.layout.devices import device_profile
 from ecgscan.layout.panels import frame_page, panels, pulses_before_rows
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
+from ecgscan.layout.six_rows import SIX_BY_TWO, THREE_STRIPS, which_six
 from ecgscan.segmentation import TraceMask, make_segmenter
 from ecgscan.segmentation.grid_lines import drop_grid_lines, drop_labels, drop_red
 from ecgscan.validate import (
@@ -835,6 +836,16 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                 ink, guess = clean, again
                 mask = TraceMask(ink=ink, darkness=mask.darkness, method=mask.method + "+nogrid")
                 warnings.append("GRID_IN_TRACE")
+    strokes = long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge, exclude_boxes=pulse_boxes)
+    # D423: a wave taken for a pulse does not say where the rows start; a noisy trace is in short pieces.
+    pulse_right = [p.x_right for p in pulses_before_rows(pulses, strokes, guess.baselines, ppm)]
+    pieces = long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes)
+    # D423: 6x2 or 3x4 with three rhythm strips, and which leads the strips show: the rows' own curves say.
+    six = None
+    if guess.rows == 6 and guess.name in (SIX_BY_TWO, THREE_STRIPS):
+        six = which_six(guess.baselines, strokes, pieces, ppm, pulse_right)
+        guess = dataclasses.replace(guess, name=six.name or guess.name, uncertain=six.name is None or guess.drift,
+                                    repeats_open=six.name is None)
     dbg.rows = guess.rows
     profile = device_profile(hints.device_profile)
     profile_id = None
@@ -860,11 +871,9 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
     frame = None
     if layout_name is not None:
         spec = get_layout(layout_name)
-        strokes = long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge, exclude_boxes=pulse_boxes)
-        # D423: a wave taken for a pulse does not say where the rows start; a noisy trace is in short pieces.
-        before = pulses_before_rows(pulses, strokes, guess.baselines, ppm)
-        frame = frame_page(spec, guess.baselines, strokes, ppm, [p.x_right for p in before],
-                           long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes))
+        if six is not None and six.strips and layout_name == THREE_STRIPS:
+            spec = dataclasses.replace(spec, rhythm=six.strips)
+        frame = frame_page(spec, guess.baselines, strokes, ppm, pulse_right, pieces)
     dbg.frame = frame
     if (frame is not None and not hints.layout and "LAYOUT_UNCERTAIN" in warnings and not guess.repeats_open and not guess.drift
             and profile_id is None and abs(frame.pitch_px / ppm - spec.row_pitch_mm) <= cfg["layout"]["pitch_tolerance"] * spec.row_pitch_mm):
