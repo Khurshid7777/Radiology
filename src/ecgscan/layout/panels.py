@@ -99,9 +99,9 @@ def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], 
     is a wave taken for one (3 mm tall, a flat top): every row then started after it, and a 6x2 page was read
     0.3-2.4 s late, its first column ending in the second.
 
-    Some printers draw a line before the pulse. It is flat (within ``flat_mm`` of the pulse's foot) and half of the
-    rows have the same pulse at the same place; a wave has a curve to its left (437 records: 5 mm or more against
-    0.4) and no equal in the other rows."""
+    Some printers draw a line before the pulse. It is flat (within ``flat_mm`` of the pulse's foot) and another row
+    has the same pulse at the same place; a wave has a curve to its left (437 records: 5 mm or more against 0.4) and no
+    equal in the other rows. Two rows are enough: a pulse may stand in every third or fourth row only."""
     if len(baselines) == 0 or not pulses:
         return list(pulses)
     rows = np.sort(np.asarray(baselines, float))
@@ -120,7 +120,7 @@ def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], 
         top = max(0, int(rows[row(p)]) - half)
         left = strokes[top:int(rows[row(p)]) + half + 1, :max(0, int(p.x_left - px_per_mm))]
         long = left.any(axis=0).sum() >= trace_mm * px_per_mm
-        if long and in_rows(p) >= max(2, len(rows) / 2):
+        if long and in_rows(p) >= 2:
             off = np.abs(np.flatnonzero(left.any(axis=1)) + top - p.bottom).max()
             long = off > flat_mm * px_per_mm              # a flat line before the pulse, not a trace
         if not long:

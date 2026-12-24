@@ -58,3 +58,18 @@ def test_the_code_is_in_the_contract_and_the_languages():
     for d in ("configs/scanner/i18n", "mobile/ecg_scanner/assets/i18n"):
         for lang in ("ru", "uz"):
             assert "6×2" in json.loads(Path(f"{d}/{lang}.json").read_text())["warning.LAYOUT_TWO_WAYS"]
+
+
+def test_six_limb_leads_do_not_go_to_readers_that_name_them_v1_to_v6(monkeypatch, tmp_path):
+    """20114: the scanner knew the sheet, the next reader showed aVF as V6 with Q waves and inverted T in "V1-V6"."""
+    refused = _res(status="rejected")
+    refused.reject_reasons = ["LAYOUT_UNKNOWN", "LIMB_LEADS_ONLY"]
+    monkeypatch.setattr(an, "scan_keeping_overlay", lambda *a, **k: (refused, None))
+    monkeypatch.setattr("cardiolens.feedback.quality.scanner_fields", lambda r: {})
+    monkeypatch.setattr(an, "digitize_auto_to_signal", lambda *a, **k: pytest.fail("asked the readers"))
+    with pytest.raises(an.ScannerRefusal, match="только шесть отведений от конечностей"):
+        an._digitize_photo(tmp_path / "x.png", ask_forms=False)
+    refused.reject_reasons = ["LAYOUT_UNKNOWN"]                  # any other unknown layout is still theirs to read
+    sig = generate_synthetic_ecg(heart_rate_bpm=72)
+    monkeypatch.setattr(an, "digitize_auto_to_signal", lambda *a, **k: sig)
+    assert an._digitize_photo(tmp_path / "x.png", ask_forms=False) is sig

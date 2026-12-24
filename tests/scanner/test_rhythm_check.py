@@ -81,6 +81,13 @@ def test_a_strip_a_little_off_its_panel_is_still_its_lead(mv, off_ms, same):
     assert (misses["V1"] < 0.02) is same
 
 
+def test_a_strip_drawn_off_its_line_is_still_its_lead(mv):
+    """Panel and strip have each its own zero: half a millivolt between them says nothing about the lead."""
+    strip = Trace.from_array(mv["V1"] + 0.5, start_s=0, fs=FS, lead="V1", quality=1.0)
+    misses = strip_misses(_panels(mv), strip, FS)
+    assert misses["V1"] < 0.01 and strip_is_its_lead(misses, "V1")
+
+
 def test_a_panel_mostly_lost_says_nothing_about_a_strip(mv):
     panels = _panels(mv)
     strip = Trace.from_array(mv["V1"], start_s=0, fs=FS, lead="V1", quality=1.0)

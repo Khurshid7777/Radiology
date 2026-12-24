@@ -275,6 +275,19 @@ def test_a_strip_is_scanned_with_a_word_on_whether_it_is_its_lead(synth_mv, orde
     assert {m for m in ("V1", "V5") if windows[m] == (0.0, 10.0)} == seen and windows["II"] == (0.0, 10.0)
 
 
+def test_the_limits_of_a_strip_are_those_accepted(synth_mv, monkeypatch):
+    """The whole scan with the misses given: 0.15 of its own panel and 0.7 of the nearest other one (configs/scanner)."""
+    near = {"II": {"II": 0.010, "I": 0.012}, "V1": {"V1": 0.16, "V2": 0.90}, "V5": {"V5": 0.14, "V4": 0.19}}
+    monkeypatch.setattr("ecgscan.pipeline.strip_misses", lambda leads, strip, fs: near[strip.lead])
+    png, _ = _png(synth_mv, _with_strips(II_FIRST))
+    marked = lambda r: {t.lead for t in r.rhythm if RHYTHM_REPEATS_PANEL in t.flags}
+    res = scan(png)
+    assert marked(res) == set() and "RHYTHM_INCONSISTENT" not in res.warnings
+    near |= {"II": {"II": 0.040, "I": 0.012}, "V1": {"V1": 0.14, "V2": 0.90}, "V5": {"V5": 0.14, "V4": 0.21}}
+    res = scan(png)
+    assert marked(res) == {"V1", "V5"} and "RHYTHM_INCONSISTENT" in res.warnings
+
+
 def test_three_strips_without_lead_ii_are_not_trusted(synth_mv):
     """The whole scan: aVF stood in lead II for ten seconds, with a false extreme axis and WPW (06873). The site gives no
     conclusion on RHYTHM_INCONSISTENT (``leads_inconsistent``)."""
@@ -417,6 +430,19 @@ def test_a_beat_in_every_row_is_not_the_pulses(synth_mv, flat, sizes):
     assert before == [] and frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
+@pytest.mark.parametrize(("rows", "x_mm"), [((0, 3), (10, 10)), ((2,), (10,)), ((0, 3), (10, 18))])
+def test_a_line_before_the_pulses_of_two_rows_only(synth_mv, rows, x_mm):
+    """A pulse in every third row, 9 mm of line and more before each: the same pulse at the same place in two rows is the
+    machine's; one alone, or two at different places, are not."""
+    ink, gt = _page(synth_mv, "6x2")
+    base = sorted({int(t.baseline_px) for t in gt.traces})
+    mask = np.zeros((ink.shape[0], 60 * int(PPM)), bool)
+    for y in base:
+        mask[y - 1:y + 2] = True
+    pulses = [_pulse(20 + x, base[r]) for r, x in zip(rows, x_mm, strict=True)]
+    assert pulses_before_rows(pulses, mask, base, PPM) == (pulses if len(set(x_mm)) == 1 and len(rows) == 2 else [])
+
+
 def test_a_trace_that_goes_on_from_the_pulse_is_not_cut():
     mask = np.zeros((60, 400), bool)
     mask[29:32, 50:350] = True
@@ -499,15 +525,18 @@ def test_a_page_with_a_pulse_like_wave_is_read_in_time(synth_mv):
     assert dbg.frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
-def test_a_page_with_lines_before_its_pulses_is_read_in_time(synth_mv):
-    """The whole scan: 16 mm of line before every pulse."""
-    lay = dataclasses.replace(get_layout("6x2"), margin_mm=20.0)
+@pytest.mark.parametrize(("layout", "every", "line_mm"), [("6x2", 1, 16), ("6x2", 3, 16), ("12x1", 3, 12)])
+def test_a_page_with_lines_before_its_pulses_is_read_in_time(synth_mv, layout, every, line_mm):
+    """The whole scan, a line before every row; pulses in every row or in every third one (09472). On 12x1 pages the pulse's
+    foot, left among the short pieces, was the start: 3 mm early."""
+    lay = get_layout(layout)
+    lay = dataclasses.replace(lay, margin_mm=20.0, pulse=dataclasses.replace(lay.pulse, every_n_rows=every))
     img, gt = render_page(synth_mv, 500.0, lay, RenderSpec(header=False, px_per_mm=PPM))
     for y in {int(round(t.baseline_px)) for t in gt.traces}:
-        img[y - 1:y + 2, int(5 * PPM):int(21 * PPM)] = 25
+        img[y - 1:y + 2, int((20 - line_mm) * PPM):int(20 * PPM) + 5] = 25
     dbg = ScanDebug()
     res = scan(cv2.imencode(".png", img)[1].tobytes(), debug=dbg)
-    assert len(dbg.pulses) >= 6 and (res.layout.name, res.layout.confidence) == ("6x2", 0.9)
+    assert len(dbg.pulses) >= len(lay.rows) // every and (res.layout.name, res.layout.confidence) == (layout, 0.9)
     assert dbg.frame.x0 == pytest.approx(gt.traces[0].x0_px, abs=0.6 * PPM)
 
 
@@ -524,5 +553,6 @@ def test_a_sheet_of_six_limb_leads_is_refused(synth_mv):
     sheet = dataclasses.replace(get_layout("6x2"), rows=tuple((m,) for m in LEADS[:6]), panel_s=10.0)
     png, _ = _png(synth_mv, sheet)
     res = scan(png)
-    assert res.status == "rejected" and res.reject_reasons == ["LAYOUT_UNKNOWN"] and "LAYOUT_TWO_WAYS" not in res.warnings
+    assert res.status == "rejected" and res.reject_reasons == ["LAYOUT_UNKNOWN", "LIMB_LEADS_ONLY"]
+    assert "LAYOUT_TWO_WAYS" not in res.warnings
     assert scan(png, hints=ScanHints(layout="6x2")).layout.name == "6x2"

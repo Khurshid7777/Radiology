@@ -76,9 +76,10 @@ class ScannerRefusal(ValueError):
 # Scanner refusals about the picture itself (D139): the CardioLens readers would read the
 # same picture worse, so the refusal stands. Refusals about the layout (a screen, a report
 # sheet, part of a strip: GRID_NOT_FOUND, LAYOUT_UNKNOWN, PAGE_INCOMPLETE, SCREEN_PHOTO, ...)
-# go on to the CardioLens readers, which read those formats behind their photo gates.
+# go on to the CardioLens readers, which read those formats behind their photo gates. Six limb leads for ten
+# seconds (D423) are final: a reader that takes six rows for a 6x2 page shows aVF as V6.
 SCANNER_FINAL_REFUSALS = frozenset({"LOW_RESOLUTION", "GLARE", "BLUR", "TRACE_BROKEN", "LIMB_LEADS_INCONSISTENT",
-                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING"})
+                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", "LIMB_LEADS_ONLY"})
 
 
 PHOTO_GATES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})

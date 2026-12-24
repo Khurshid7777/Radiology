@@ -980,7 +980,8 @@
         "PAGE_INCOMPLETE",
         "PROCESSING_ERROR",
         "IMAGE_TOO_LARGE",
-        "BOARD_NOT_FOUND"
+        "BOARD_NOT_FOUND",
+        "LIMB_LEADS_ONLY"
       ]
     },
     "warning_code": {

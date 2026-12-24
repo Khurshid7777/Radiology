@@ -907,6 +907,8 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     if layout_name is None or frame is None:
         reasons.append("LAYOUT_UNKNOWN")
+        if six is not None and six.limbs_only:      # D423: known what it is; no other reader may name six rows V1-V6
+            reasons.append("LIMB_LEADS_ONLY")
         return result("rejected", ppm=raw_ppm, contrast=contrast,
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     # Header / footer OCR only outside the trace rows (TZ §5.4: never on the trace).
