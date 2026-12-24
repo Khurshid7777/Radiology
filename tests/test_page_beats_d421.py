@@ -16,7 +16,8 @@ COLUMNS = {n: (2.5 * (i // 3), 2.5 * (i // 3) + 2.5) for i, n in enumerate(LEADS
 PAGES = {"3x4+II": {**COLUMNS, "II": (0.0, 10.0)}, "3x4+V5": {**COLUMNS, "V5": (0.0, 10.0)}, "3x4": COLUMNS,
          "3x4+V1": {**COLUMNS, "V1": (0.0, 10.0)}, "12x1 cut": dict.fromkeys(LEADS, (0.0, 9.0)),
          "6x2+II": {**{n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "II": (0.0, 10.0)},
-         "6x2": {n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "12x1": dict.fromkeys(LEADS, (0.0, 10.0))}
+         "6x2": {n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "12x1": dict.fromkeys(LEADS, (0.0, 10.0)),
+         "3x4+II,V1,V5": {**COLUMNS, "II": (0.0, 10.0), "V1": (0.0, 10.0), "V5": (0.0, 10.0)}}
 STEP = {"NN": 800, "NV": 450, "VV": 380, "VN": 1100}
 
 
@@ -317,3 +318,82 @@ def test_a_full_record_is_judged_over_ii_v1_v5_as_before():
                            for n in ("II", "V1", "V5")])
         assert shapes.alike(k, tmpl) == by_hand
     assert B.detect_pvc_beats(sig, rp, FS) == [8]
+
+
+def _torn(sig, rp, leads, ms, beats=None):
+    """The page as a scanner reads it: ``ms`` missing (bridged) at the R of the beats, in ``leads``."""
+    w = ms / 2000.0
+    sig.provenance.sample_mask = {n: [(r / FS - w, r / FS + w) for k, r in enumerate(rp) if beats is None or k in beats] for n in leads}
+    return sig
+
+
+@pytest.mark.parametrize("leads", [("V2",), ("V3", "V6"), ("II",), ("aVL", "V2")])
+@pytest.mark.parametrize("at", [2, 4, 8, 10])
+def test_a_millimetre_gap_in_one_lead_does_not_silence_its_column(leads, at):
+    sig, rp = _record(_early(at, 1040), wide={at}, page="6x2")
+    assert B.detect_pvc_beats(_torn(sig, rp, leads, 20), rp, FS) == [at]
+
+
+@pytest.mark.parametrize("at", [2, 8])
+def test_a_beat_is_judged_in_the_leads_that_were_read(at):
+    """Half of the QRS of every beat lost in one lead: that lead has no say, the others have."""
+    lost = "II" if at < 5 else "V2"
+    sig, rp = _record(_early(at, 1040), wide={at}, page="6x2")
+    shapes, tmpl = _judged(_torn(sig, rp, (lost,), 100), rp)
+    assert lost not in shapes.leads_at(at, tmpl)
+    assert len(shapes.leads_at(at, tmpl)) == 5
+    assert B.detect_pvc_beats(sig, rp, FS) == [at]
+
+
+@pytest.mark.parametrize(("ms", "seen"), [(20, True), (38, True), (46, False), (100, False)])
+def test_how_much_of_a_qrs_may_be_missing(ms, seen):
+    sig, rp = _record([800] * 11, page="6x2")
+    assert B._seen(_torn(sig, rp, ("V2",), ms), "V2", rp, FS // 10, FS)[8:].all() == seen
+    half = _torn(_record([800] * 11, page="6x2")[0], rp, ("V2",), ms / 2)                    # two gaps in one QRS add up
+    half.provenance.sample_mask["V2"] = [g for a, b in half.provenance.sample_mask["V2"] for g in ((a - 0.03, b - 0.03), (a + 0.03, b + 0.03))]
+    assert B._seen(half, "V2", rp, FS // 10, FS)[8:].all() == seen
+
+
+@pytest.mark.parametrize("page", ["12x1", "3x4+II,V1,V5"])
+def test_gaps_do_not_turn_a_page_with_ii_v1_v5_all_along_into_a_cut_one(page):
+    """It is read by the rule of a record, whatever the scanner missed: a gap once made a critical alarm of three beats."""
+    sig, rp = _record(_early(4, 900), page=page)
+    shapes, _ = _judged(_torn(sig, rp, ("II", "V1", "V5"), 60, beats={3, 6}), rp)
+    assert not shapes.page
+    assert shapes.leads == ["II", "V1", "V5"]
+
+
+def test_a_beat_at_the_very_start_does_not_either():
+    sig, rp = _record([800] * 11, page="12x1", first_ms=120)
+    assert not _judged(sig, rp)[0].page
+
+
+@pytest.mark.parametrize("lead", ["aVL", "V3"])
+def test_a_lead_left_off_does_not_silence_its_column(lead):
+    at = 2 if lead == "aVL" else 8
+    sig, rp = _record(_early(at, 1040), wide={at}, page="6x2")
+    sig.signal[list(LEADS).index(lead)] = 0.0
+    assert B.detect_pvc_beats(sig, rp, FS) == [at]
+
+
+def test_a_torn_lead_has_no_say_in_which_beats_are_alike():
+    sig, rp = _record([800] * 11, page="6x2")
+    _torn(sig, rp, ("V2",), 100, beats={9})
+    sig.signal[LEADS.index("V2"), rp[9] - 50:rp[9] + 50] = np.linspace(400, -400, 100)          # what bridged the gap
+    shapes, tmpl = _judged(sig, rp)
+    chest = {n: t for n, t in tmpl.items() if n[0] == "V"}
+    assert len(chest) == 6
+    assert shapes._like(chest, range(len(rp))) == [k for k in range(len(rp)) if 5.15 <= rp[k] / FS <= 9.85]
+
+
+def test_a_lead_with_nothing_but_the_filter_s_residue_shows_no_beat():
+    sig, rp = _record([800] * 11, page="6x2")
+    sig.signal[LEADS.index("V3")] = np.random.default_rng(1).normal(0, 1e-3, sig.signal.shape[1])
+    assert not B._seen(sig, "V3", rp, FS // 10, FS).any()
+    assert B._seen(sig, "V4", rp, FS // 10, FS).any()
+
+
+@pytest.mark.parametrize(("ratio", "steady"), [(1.55, False), (1.65, True), (2.35, True), (2.45, False)])
+def test_which_long_step_of_a_run_is_a_missed_beat(ratio, steady):
+    rr = np.array([400.0, 400.0, 400.0 * ratio, 400.0])
+    assert B._steady(rr) == pytest.approx(400.0 if steady else 400.0 * ratio)

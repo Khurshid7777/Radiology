@@ -255,6 +255,8 @@ _PVC_POST_MIN = 1.10      # compensatory pause: following RR >= 1.10 x median RR
 _PVC_CORR_MAX = 0.90      # shape differs from the dominant beat (mean over leads)
 _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
+_PAGE_EDGE_S = 0.15        # D421: whole complexes only, this far from where a lead begins and ends (measure's own margin)
+_QRS_GAP_MAX_S = 0.04      # ... and with no more than this of the QRS window (200 ms) missing
 _PAGE_STRIP_BEATS = 0.8    # D421: the rhythm strip of a page is what shows this share of the beats
 # D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
 # supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
@@ -311,8 +313,8 @@ class _Shapes:
         printed = [n for n in sig.lead_names if n in (windows or {})]
         usual = [n for n in leads or _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
         self.seen = {n: _seen(sig, n, rp[ok], half, fs) for n in printed}
-        self.page = bool(printed) and not all(n in self.seen and self.seen[n].all() for n in usual)
-        self.leads = printed if self.page else usual             # a page without a blank under any beat is read as a record
+        self.page = bool(printed) and not all(n in printed and _spans(windows[n], rp[ok] / fs) for n in usual)
+        self.leads = printed if self.page else usual             # a page that prints these all along is read as a record
         self.window = {n: tuple(windows[n]) for n in printed}
         self.segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in self.leads}
         if not self.page:
@@ -338,16 +340,16 @@ class _Shapes:
         out = {}
         for column in dict.fromkeys(self.window.values()):       # the pause after an ectopic beat may leave one beat in time
             leads = [n for n in self.leads if self.window[n] == column]
-            here = [k for k in pick if all(self.seen[n][k] for n in leads)]
+            here = [k for k in pick if any(self.seen[n][k] for n in leads)]
             if len(here) == 1:
                 here = self._like(self._medians(leads, here), every)
             out |= self._medians(leads, here, 2)
         return out
 
     def _like(self, tmpl: dict, beats) -> list[int]:
-        """Those of ``beats`` that look like ``tmpl`` in all its leads together."""
-        return [k for k in beats if all(self.seen[n][k] for n in tmpl)
-                and np.mean([_corr(self.segs[n][k], t) for n, t in tmpl.items()]) > _PVC_CORR_MAX]
+        """Those of ``beats`` that look like ``tmpl`` in the leads that show them, taken together."""
+        alike = {k: [_corr(self.segs[n][k], t) for n, t in tmpl.items() if self.seen[n][k]] for k in beats}
+        return [k for k, r in alike.items() if r and np.mean(r) > _PVC_CORR_MAX]
 
     def _medians(self, leads: list[str], pick, least: int = 1) -> dict[str, np.ndarray]:
         own = {n: [k for k in pick if self.seen[n][k]] for n in leads}
@@ -380,11 +382,25 @@ class _Shapes:
         return np.where(np.all([self.seen[n] for n in self.strip], axis=0), _beat_widths(self.segs, self.strip, fs), np.inf)
 
 
-def _seen(sig, lead: str, rp: np.ndarray, half: int, fs: float) -> np.ndarray:
-    """Which beats of a digitised page are printed in ``lead``."""
-    from cardiolens.layer3_measure.measure import _lead_mask
+def _spans(window: tuple[float, float], t: np.ndarray) -> bool:
+    """Whether a lead printed in ``window`` (s) has every beat ``t`` in it."""
+    return len(t) == 0 or bool(window[0] <= t[0] and t[-1] <= window[1])
 
-    return _lead_mask(sig, lead, rp, fs) & np.array([np.ptp(sig.lead(lead)[r - half:r + half]) > 0 for r in rp], dtype=bool)
+
+def _seen(sig, lead: str, rp: np.ndarray, half: int, fs: float) -> np.ndarray:
+    """Which beats of a digitised page ``lead`` shows: their QRS is inside its window and all of it but _QRS_GAP_MAX_S was read.
+    A clean page is read with a dozen gaps of a millimetre or less: they are bridged, and spoil no shape."""
+    from cardiolens.layer3_measure.measure import _lead_off
+
+    if _lead_off(sig, lead):
+        return np.zeros(len(rp), dtype=bool)
+    t, w = np.asarray(rp, dtype=float) / fs, half / fs
+    t0, t1 = sig.provenance.lead_windows[lead]
+    keep = (t >= t0 + _PAGE_EDGE_S) & (t <= t1 - _PAGE_EDGE_S)
+    lost = np.zeros(len(rp))
+    for a, b in (getattr(sig.provenance, "sample_mask", None) or {}).get(lead, []):
+        lost += np.clip(np.minimum(t + w, b) - np.maximum(t - w, a), 0.0, None)
+    return keep & (lost <= _QRS_GAP_MAX_S) & np.array([np.ptp(sig.lead(lead)[r - half:r + half]) > 0 for r in rp], dtype=bool)
 
 
 def _corr(a: np.ndarray, b: np.ndarray) -> float:
