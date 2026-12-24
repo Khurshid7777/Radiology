@@ -268,8 +268,33 @@ def test_a_strip_is_scanned_with_a_word_on_whether_it_is_its_lead(synth_mv, orde
     assert res.layout.name == "3x4+3rhythm" and [t.lead for t in res.rhythm] == ["II", "V1", "V5"]
     seen = {t.lead for t in res.rhythm if RHYTHM_REPEATS_PANEL in t.flags}
     assert "V1" in seen if right else not seen
+    assert "RHYTHM_INCONSISTENT" not in res.warnings            # V1 and V5 have their panels: no doubt about the page
     windows = to_signal_representation(res).provenance.lead_windows
     assert {m for m in ("V1", "V5") if windows[m] == (0.0, 10.0)} == seen and windows["II"] == (0.0, 10.0)
+
+
+def test_three_strips_without_lead_ii_are_not_trusted(synth_mv):
+    """The whole scan: aVF stood in lead II for ten seconds, with a false extreme axis and WPW (06873). The site gives no
+    conclusion on RHYTHM_INCONSISTENT (``leads_inconsistent``)."""
+    mv = dict(synth_mv)
+    mv["I"] = 1.2 * np.roll(mv["V5"], 20)                       # the synthetic limb leads are all alike: made to differ
+    mv["III"] = mv["II"] - mv["I"]
+    mv |= {"aVR": -(mv["I"] + mv["II"]) / 2, "aVL": mv["I"] - mv["II"] / 2, "aVF": mv["II"] - mv["I"] / 2}
+    warned = {}
+    for order in (("II", "V1", "V5"), ("aVF", "V1", "V5")):
+        dbg = ScanDebug()
+        res = scan(_png(mv, _with_strips(order))[0], debug=dbg)
+        assert res.layout.name == "3x4+3rhythm" and [t.lead for t in res.rhythm] == ["II", "V1", "V5"]
+        warned[order[0]] = "RHYTHM_INCONSISTENT" in res.warnings
+        assert min(dbg.rhythm_checks["II"].values()) < 0.5       # the check of a single strip lets both pass
+        assert set(dbg.strip_misses) == {"II", "V1", "V5"}
+    assert warned == {"II": False, "aVF": True}
+
+
+def test_a_page_of_one_strip_is_checked_as_before(synth_mv):
+    dbg = ScanDebug()
+    res = scan(_png(synth_mv, "3x4+rhythm")[0], debug=dbg)
+    assert [t.lead for t in res.rhythm] == ["II"] and res.rhythm[0].flags == [] and dbg.strip_misses == {}
 
 
 def test_the_doctors_layout_stands_and_its_strips_are_still_read_off(synth_mv):

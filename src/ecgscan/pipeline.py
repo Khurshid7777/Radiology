@@ -76,7 +76,9 @@ from ecgscan.validate import (
     pr_unstable,
     rhythm_check,
     rhythm_inconsistent,
-    strip_against_panel,
+    strip_is_another,
+    strip_is_its_lead,
+    strip_misses,
 )
 from ecgscan.validate.artifacts import assess as assess_artifacts
 from ecgscan.validate.coherence import coherence_by_lead
@@ -116,6 +118,7 @@ class ScanDebug:
     readings: list = field(default_factory=list)
     consistency: object | None = None
     rhythm_checks: dict[str, dict[str, float]] = field(default_factory=dict)
+    strip_misses: dict[str, dict[str, float]] = field(default_factory=dict)      # D423: strip -> every lead -> miss
     board: object | None = None             # BoardFit (a list for a set of parts), None: no marker seen
     composite: object | None = None         # board.Composite of a set of parts
     timings: dict[str, float] = field(default_factory=dict)
@@ -1017,6 +1020,10 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
     # of them is misread: the doctor looks. A strip unrelated to every panel it overlaps
     # (glare, a stain on the strip) stays in the result for the doctor but is flagged and
     # left out of the measurements: it gave HR 49 for 64 and 56 for 78.
+    # D423: which leads the three strips are is the user's choice on many machines, and the names here are only the two
+    # usual orders. The page tells: the strip repeats the panel of its own lead. One that does so clearly better than any
+    # other lead's is measured for its ten seconds; a strip II nearer to another lead's panel makes the page doubtful
+    # (aVF for II gave a false axis with no gate).
     for rt in rhythm:
         checks = rhythm_check(leads, rt, fs_out)
         dbg.rhythm_checks[rt.lead] = checks
@@ -1025,12 +1032,13 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         if checks and min(checks.values()) >= val.get("rhythm_unrelated", 0.9):
             rt.flags = sorted({*rt.flags, RHYTHM_MISMATCH})
             rt.quality = 0.0
-        if rt.lead != "II":
-            same = strip_against_panel(leads, rt, fs_out)
-            if same is not None:
-                dbg.rhythm_checks[rt.lead] = {f"panel_{rt.lead}": round(same, 4)}
-            if same is not None and same <= val.get("rhythm_same", 0.14):
+        if len(spec.rhythm) > 1:
+            misses = strip_misses(leads, rt, fs_out)
+            dbg.strip_misses[rt.lead] = {m: round(v, 4) for m, v in misses.items()}
+            if strip_is_its_lead(misses, rt.lead, val.get("strip_same", 0.15), val.get("strip_ratio", 0.7)):
                 rt.flags = sorted({*rt.flags, RHYTHM_REPEATS_PANEL})
+            if rt.lead == "II" and strip_is_another(misses, rt.lead, val.get("strip_other", 0.02)):
+                warnings.append("RHYTHM_INCONSISTENT")
     if val.get("speed_hr_check") and header is not None and header.device_measurements is not None:
         ratio = speed_hr_ratio([*leads.values(), *rhythm], fs_out, header.device_measurements.hr_bpm,
                                min_beats=int(val.get("speed_hr_min_beats", 5)))
