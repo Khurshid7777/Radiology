@@ -327,17 +327,16 @@ def _torn(sig, rp, leads, ms, beats=None):
     return sig
 
 
-@pytest.mark.parametrize("leads", [("V2",), ("V3", "V6"), ("II",), ("aVL", "V2")])
+@pytest.mark.parametrize("leads", [("I",), ("V1",), ("V2",), ("V3", "V6"), ("II",), ("aVL", "V2")])
 @pytest.mark.parametrize("at", [2, 4, 8, 10])
 def test_a_millimetre_gap_in_one_lead_does_not_silence_its_column(leads, at):
     sig, rp = _record(_early(at, 1040), wide={at}, page="6x2")
     assert B.detect_pvc_beats(_torn(sig, rp, leads, 20), rp, FS) == [at]
 
 
-@pytest.mark.parametrize("at", [2, 8])
-def test_a_beat_is_judged_in_the_leads_that_were_read(at):
-    """Half of the QRS of every beat lost in one lead: that lead has no say, the others have."""
-    lost = "II" if at < 5 else "V2"
+@pytest.mark.parametrize(("at", "lost"), [(2, "I"), (2, "II"), (8, "V1"), (8, "V2")])
+def test_a_beat_is_judged_in_the_leads_that_were_read(at, lost):
+    """Half of the QRS of every beat lost in one lead, the column's first or another: it has no say, the others have."""
     sig, rp = _record(_early(at, 1040), wide={at}, page="6x2")
     shapes, tmpl = _judged(_torn(sig, rp, (lost,), 100), rp)
     assert lost not in shapes.leads_at(at, tmpl)
