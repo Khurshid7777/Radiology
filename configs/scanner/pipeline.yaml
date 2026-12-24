@@ -206,6 +206,10 @@ validate:
   rhythm_warn: 0.5                # SD-060: rhythm strip vs panel II / (aVF - aVR)/1.5 residual above -> RHYTHM_INCONSISTENT
   rhythm_warn_rule: all           # SD-103: all = every reference above rhythm_warn (the strip is off); any = the old rule
   rhythm_unrelated: 0.9           # SD-060: every check at least this (~1 = unrelated) -> strip flagged, not measured
+  # D423: a page of several strips; the miss of a strip with the panel of a lead (0 the same curve, 1 unrelated)
+  strip_same: 0.15                # the strip is its lead and is measured for ten seconds: miss with its own panel up to this ...
+  strip_ratio: 0.7                # ... and up to this share of the miss with the nearest other lead
+  strip_other: 0.02               # the strip named II is nearer to another lead by more than this -> RHYTHM_INCONSISTENT
   min_median_coverage: 0.5       # below -> rejected TRACE_BROKEN
   min_page_extent: 0.8           # SD-067: ...unless the ink spans less than this of the layout width -> PAGE_INCOMPLETE (a piece of a page)
   lead_min_coverage: 0.8         # any lead with less coverage -> LEAD_INCOMPLETE (needs confirmation)

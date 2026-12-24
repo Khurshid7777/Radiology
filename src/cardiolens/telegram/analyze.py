@@ -19,6 +19,7 @@ from cardiolens.feedback import Feedback, FindingFeedback
 from cardiolens.layer1_ingestion.digitize import estimate_grid_pitch
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
+    LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
@@ -70,13 +71,18 @@ class ScannerRefusal(ValueError):
     """D275: the ECG scanner refused the picture itself (low resolution, glare, blur, ...): the answer is to retake
     it, not to read it again from another copy of the same pixels."""
 
+    codes: tuple[str, ...] = ()
+
 
 # Scanner refusals about the picture itself (D139): the CardioLens readers would read the
 # same picture worse, so the refusal stands. Refusals about the layout (a screen, a report
 # sheet, part of a strip: GRID_NOT_FOUND, LAYOUT_UNKNOWN, PAGE_INCOMPLETE, SCREEN_PHOTO, ...)
-# go on to the CardioLens readers, which read those formats behind their photo gates.
+# go on to the CardioLens readers, which read those formats behind their photo gates. Six limb leads for ten
+# seconds (D423) are final: a reader that takes six rows for a 6x2 page shows aVF as V6. On a device's screen they
+# are a page of the record (D123): the screen readers name its leads and join the chest page.
+LIMB_LEADS_ONLY = "LIMB_LEADS_ONLY"
 SCANNER_FINAL_REFUSALS = frozenset({"LOW_RESOLUTION", "GLARE", "BLUR", "TRACE_BROKEN", "LIMB_LEADS_INCONSISTENT",
-                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING"})
+                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", LIMB_LEADS_ONLY})
 
 
 PHOTO_GATES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
@@ -172,6 +178,12 @@ def leads_inconsistent(result) -> bool:
             and ("RHYTHM_INCONSISTENT" in warnings or {"LIMB_LEADS_INCONSISTENT", "TRACE_GAPS"} <= warnings))
 
 
+def layout_open(result) -> bool:
+    """D423: a page of six rows the scanner could not settle between 6x2 and 3x4 with three rhythm strips. Read by the
+    wrong one of the two, the curves stand under other leads' names: no conclusion is given on it."""
+    return result.status == "needs_confirmation" and "LAYOUT_TWO_WAYS" in set(result.warnings or [])
+
+
 def grid_in_trace(result) -> bool:
     """The scanner found no layout until it stripped black grid lines out of the trace
     (SD-099); pieces of the trace go with them. A b/w ecgdig scan so read gave a rate of 69
@@ -219,8 +231,9 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
             # 3000 x 4000) is tried once more from a reduced copy, which the scanner's coarse mode can read. The
             # scanner's own refusals (low resolution, glare, blur) stay: retake the photo. The last refusal is
             # the one shown.
+            # D423: six limb leads seen on the enlarged copy are what the sheet has; the small original only hides them.
             last = first
-            if str(p) != str(path):
+            if str(p) != str(path) and LIMB_LEADS_ONLY not in getattr(first, "codes", ()):
                 try:
                     return _digitize_photo(path, **kw)
                 except ValueError as again:
@@ -289,6 +302,11 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
         unknown = scale_unknown(result)
         grid = grid_in_trace(result)
         fallback = segmenter_fallback(result)
+        if layout_open(result):         # the readers below would take one of the two layouts without asking
+            sig.provenance.notes.append(LAYOUT_OPEN_NOTE)
+            if unknown:
+                sig.provenance.notes.append(SCALE_CONFLICT_NOTE)
+            return sig
         if not unknown and not grid and not fallback and not leads_inconsistent(result):
             return sig
         # D144: read, but with no time or gain scale it trusts and its own rhythm row at
@@ -307,10 +325,13 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
                                     else SEGMENTER_FALLBACK_NOTE if fallback else LEADS_INCONSISTENT_NOTE)
         return sig
     final = [r for r in result.reject_reasons if r in SCANNER_FINAL_REFUSALS]
+    if final == [LIMB_LEADS_ONLY] and readers is not None and _is_device_screen(path):
+        final = []
     if final or readers is None:
         text = "; ".join(scanner_text(f"reject.{r}") for r in (final or result.reject_reasons))
         refusal = ScannerRefusal(text) if final else ValueError(text)
         refusal.scan_journal = dict(journal)
+        refusal.codes = tuple(final)
         raise refusal
     try:
         return readers()

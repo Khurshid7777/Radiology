@@ -44,7 +44,13 @@ from ecgscan.calibration.pulse import (
 from ecgscan.calibration.resolve import resolve
 from ecgscan.config import load_yaml, repo_root
 from ecgscan.contract import Calibration, Layout, QualitySummary, ScanResult, Source
-from ecgscan.contract.models import RHYTHM_MISMATCH, BuildInfo, DeviceMeasurements, HeaderOcr
+from ecgscan.contract.models import (
+    RHYTHM_MISMATCH,
+    RHYTHM_REPEATS_PANEL,
+    BuildInfo,
+    DeviceMeasurements,
+    HeaderOcr,
+)
 from ecgscan.geometry.grid import (
     GridEstimate,
     estimate_coarse_grid,
@@ -58,9 +64,10 @@ from ecgscan.io import ImageRefused, _mime, flat_field, load_image, paper_level
 from ecgscan.layout import get_layout
 from ecgscan.layout.detect import detect_layout
 from ecgscan.layout.devices import device_profile
-from ecgscan.layout.panels import frame_page, panels
+from ecgscan.layout.panels import frame_page, panels, pulses_before_rows, without_feet
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
+from ecgscan.layout.six_rows import THREE_STRIPS, which_six
 from ecgscan.segmentation import TraceMask, make_segmenter
 from ecgscan.segmentation.grid_lines import drop_grid_lines, drop_labels, drop_red
 from ecgscan.validate import (
@@ -69,6 +76,9 @@ from ecgscan.validate import (
     pr_unstable,
     rhythm_check,
     rhythm_inconsistent,
+    strip_is_another,
+    strip_is_its_lead,
+    strip_misses,
 )
 from ecgscan.validate.artifacts import assess as assess_artifacts
 from ecgscan.validate.coherence import coherence_by_lead
@@ -108,6 +118,7 @@ class ScanDebug:
     readings: list = field(default_factory=list)
     consistency: object | None = None
     rhythm_checks: dict[str, dict[str, float]] = field(default_factory=dict)
+    strip_misses: dict[str, dict[str, float]] = field(default_factory=dict)      # D423: strip -> every lead -> miss
     board: object | None = None             # BoardFit (a list for a set of parts), None: no marker seen
     composite: object | None = None         # board.Composite of a set of parts
     timings: dict[str, float] = field(default_factory=dict)
@@ -835,6 +846,23 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                 ink, guess = clean, again
                 mask = TraceMask(ink=ink, darkness=mask.darkness, method=mask.method + "+nogrid")
                 warnings.append("GRID_IN_TRACE")
+    strokes = long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge, exclude_boxes=pulse_boxes)
+    # D423: a wave taken for a pulse does not say where the rows start; a noisy trace is in short pieces.
+    before = pulses_before_rows(pulses, strokes, guess.baselines, ppm)
+    pulse_right = [p.x_right for p in before]
+    pieces = long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes)
+    strokes, pieces = without_feet(strokes, before, ppm), without_feet(pieces, before, ppm)
+    # D423: 6x2 or 3x4 with three rhythm strips, and which leads the strips show: the rows' own curves say.
+    six = None
+    if guess.repeats_open:
+        six = which_six(guess.baselines, strokes, pieces, ppm, pulse_right)
+        if six.limbs_only:              # six limb leads for ten seconds: no layout of ours
+            guess = dataclasses.replace(guess, name=None, repeats_open=False)
+        elif six.name is not None:
+            pitch = get_layout(six.name).row_pitch_mm
+            near = abs(guess.pitch_mm - pitch) <= cfg["layout"]["pitch_tolerance"] * pitch
+            guess = dataclasses.replace(guess, name=six.name, uncertain=guess.drift, repeats_open=False,
+                                        confidence=0.4 if guess.drift else 0.9 if near else 0.8)
     dbg.rows = guess.rows
     profile = device_profile(hints.device_profile)
     profile_id = None
@@ -854,13 +882,15 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                 warnings.append("LAYOUT_UNCERTAIN")
         elif guess.uncertain and guess.name:
             warnings.append("LAYOUT_UNCERTAIN")
+            if guess.repeats_open:      # D423: the other layout with as many rows names the leads otherwise
+                warnings.append("LAYOUT_TWO_WAYS")
     mine = {"confirmed_by_user": bool(hints.layout), "device_profile_id": profile_id}
     frame = None
     if layout_name is not None:
         spec = get_layout(layout_name)
-        frame = frame_page(spec, guess.baselines, long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge,
-                                                            exclude_boxes=pulse_boxes), ppm,
-                           [p.x_right for p in pulses])
+        if six is not None and six.strips and layout_name == THREE_STRIPS:
+            spec = dataclasses.replace(spec, rhythm=six.strips)
+        frame = frame_page(spec, guess.baselines, strokes, ppm, pulse_right, pieces)
     dbg.frame = frame
     if (frame is not None and not hints.layout and "LAYOUT_UNCERTAIN" in warnings and not guess.repeats_open and not guess.drift
             and profile_id is None and abs(frame.pitch_px / ppm - spec.row_pitch_mm) <= cfg["layout"]["pitch_tolerance"] * spec.row_pitch_mm):
@@ -877,6 +907,8 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     if layout_name is None or frame is None:
         reasons.append("LAYOUT_UNKNOWN")
+        if six is not None and six.limbs_only:      # D423: known what it is; no other reader may name six rows V1-V6
+            reasons.append("LIMB_LEADS_ONLY")
         return result("rejected", ppm=raw_ppm, contrast=contrast,
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     # Header / footer OCR only outside the trace rows (TZ §5.4: never on the trace).
@@ -990,6 +1022,10 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
     # of them is misread: the doctor looks. A strip unrelated to every panel it overlaps
     # (glare, a stain on the strip) stays in the result for the doctor but is flagged and
     # left out of the measurements: it gave HR 49 for 64 and 56 for 78.
+    # D423: which leads the three strips are is the user's choice on many machines, and the names here are only the two
+    # usual orders. The page tells: the strip repeats the panel of its own lead. One that does so clearly better than any
+    # other lead's is measured for its ten seconds; a strip II nearer to another lead's panel makes the page doubtful
+    # (aVF for II gave a false axis with no gate).
     for rt in rhythm:
         checks = rhythm_check(leads, rt, fs_out)
         dbg.rhythm_checks[rt.lead] = checks
@@ -998,6 +1034,13 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         if checks and min(checks.values()) >= val.get("rhythm_unrelated", 0.9):
             rt.flags = sorted({*rt.flags, RHYTHM_MISMATCH})
             rt.quality = 0.0
+        if len(spec.rhythm) > 1:
+            misses = strip_misses(leads, rt, fs_out)
+            dbg.strip_misses[rt.lead] = {m: round(v, 4) for m, v in misses.items()}
+            if strip_is_its_lead(misses, rt.lead, val.get("strip_same", 0.15), val.get("strip_ratio", 0.7)):
+                rt.flags = sorted({*rt.flags, RHYTHM_REPEATS_PANEL})
+            if rt.lead == "II" and strip_is_another(misses, rt.lead, val.get("strip_other", 0.02)):
+                warnings.append("RHYTHM_INCONSISTENT")
     if val.get("speed_hr_check") and header is not None and header.device_measurements is not None:
         ratio = speed_hr_ratio([*leads.values(), *rhythm], fs_out, header.device_measurements.hr_bpm,
                                min_beats=int(val.get("speed_hr_min_beats", 5)))

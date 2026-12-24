@@ -120,6 +120,48 @@ def rhythm_check(panels: dict[str, Trace], rhythm: Trace, fs: float) -> dict[str
     return out
 
 
+def strip_misses(panels: dict[str, Trace], strip: Trace, fs: float, *, lag_ms: float = 16.0,
+                 min_share: float = 0.5) -> dict[str, float]:
+    """D423: which lead a full-width strip is, by the panel of every lead: Σ(strip - panel)² / (Σstrip² + Σpanel²), each less
+    its median (0 the same curve, 1 unrelated, 2 opposite), at the best shift within ``lag_ms``. On a photographed sheet a
+    strip stands 4-16 ms off its own panel (tilt, stretch), enough to make the right lead look foreign. A panel with less
+    than ``min_share`` of it to compare is left out."""
+    x, out = strip.array(), {}
+    reach = int(round(lag_ms * fs / 1000))
+    for lead, panel in panels.items():
+        y = panel.array()
+        at = int(round((panel.start_s - strip.start_s) * fs))
+        best = None
+        for d in range(-reach, reach + 1):
+            lo, hi = max(0, at + d), min(len(x), at + d + len(y))
+            if hi <= lo:
+                continue
+            u, v = x[lo:hi], y[lo - at - d:hi - at - d]
+            ok = np.isfinite(u) & np.isfinite(v)
+            if ok.sum() < min_share * len(y):
+                continue
+            u, v = u[ok] - np.median(u[ok]), v[ok] - np.median(v[ok])
+            miss = float(((u - v) ** 2).sum() / max(float((u ** 2).sum() + (v ** 2).sum()), 1e-9))
+            best = miss if best is None else min(best, miss)
+        if best is not None:
+            out[lead] = best
+    return out
+
+
+def _nearest_other(misses: dict[str, float], lead: str) -> float:
+    return min((v for m, v in misses.items() if m != lead), default=float("inf"))
+
+
+def strip_is_its_lead(misses: dict[str, float], lead: str, same: float = 0.15, ratio: float = 0.7) -> bool:
+    """The strip repeats the panel of the lead it is named, and clearly better than any other lead's (D423)."""
+    return lead in misses and misses[lead] <= min(same, ratio * _nearest_other(misses, lead))
+
+
+def strip_is_another(misses: dict[str, float], lead: str, margin: float = 0.02) -> bool:
+    """Another lead's panel is nearer to the strip than its own (D423)."""
+    return lead in misses and misses[lead] > _nearest_other(misses, lead) + margin
+
+
 def rhythm_inconsistent(checks: dict[str, float], warn: float, rule: str = "any") -> bool:
     """RHYTHM_INCONSISTENT from ``rhythm_check``. ``all`` (R3, SD-103): the strip is suspect only
     when it disagrees with every reference it has; one reference off while the other agrees is
