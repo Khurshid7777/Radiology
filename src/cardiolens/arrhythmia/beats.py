@@ -255,6 +255,9 @@ _PVC_POST_MIN = 1.10      # compensatory pause: following RR >= 1.10 x median RR
 _PVC_CORR_MAX = 0.90      # shape differs from the dominant beat (mean over leads)
 _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
+_PAGE_MIN_BEATS = 3        # D421: of a page, beats a lead must show for its dominant beat
+_PAGE_MARK_OFF_S = 0.20    # ... an "unlike" beat with the dominant QRS itself this near is a mark put beside the QRS
+_PAGE_MARK_OFF_MIN = 0.95  # ... (the same near-perfect match as _RUN_SHIFTED_RESCUE_MIN)
 # D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
 # supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
 PVC_NARROW_SKIP = False      # D387 / D388: not accepted (fresh PTB-XL PVC -1.8 p.p.) — off; see DECISIONS
@@ -293,6 +296,78 @@ def _bigeminal_rr(rr: np.ndarray) -> bool:
     return bool(np.mean(big) >= 0.7 and np.mean(alt) >= 0.7)
 
 
+class _Shapes:
+    """The QRS shapes of the beats ``ok`` (indices into ``rp``) and how alike they are to the dominant beat.
+
+    A record: over II, V1 and V5, as the rules were tuned. A digitised page (D421) prints each lead for a part of the time
+    only; where it is not printed the samples are blank, and a blank correlates with anything or nothing: every early beat of
+    a 3x4 page looked ventricular. There a beat is compared in the leads printed around it, the chest leads first (the
+    owner's word: V1-V6, the rest as needed), each with a dominant beat made of its own printed beats."""
+
+    def __init__(self, sig, rp: np.ndarray, ok: list[int], fs: float, leads=None):
+        half = int(_PVC_HALF_S * fs)
+        windows = getattr(sig.provenance, "lead_windows", None)
+        printed = [n for n in sig.lead_names if n in (windows or {})]
+        self.page = bool(printed)
+        if self.page:
+            from cardiolens.layer3_measure.measure import _lead_mask
+
+            self.leads = printed
+            self.seen = {n: _lead_mask(sig, n, rp[ok], fs) for n in self.leads}
+        else:
+            self.leads = [n for n in leads or _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
+        self.segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in self.leads}
+        self.sig, self.marks, self.half, self.reach = sig, rp[ok], half, int(_PAGE_MARK_OFF_S * fs)
+
+    def template(self, pick=None) -> dict[str, np.ndarray]:
+        """The dominant beat of every lead: the median of the beats ``pick`` (of all, when None)."""
+        if not self.page:
+            return {n: np.median(self.segs[n] if pick is None else self.segs[n][pick], axis=0) for n in self.leads}
+        out = {}
+        for n in self.leads:
+            own = np.flatnonzero(self.seen[n]) if pick is None else [k for k in pick if self.seen[n][k]]
+            if len(own) >= _PAGE_MIN_BEATS:
+                out[n] = np.median(self.segs[n][own], axis=0)
+        return out
+
+    def leads_at(self, k: int, tmpl: dict) -> list[str]:
+        """The leads beat ``k`` is compared in; of a page may be none: the beat is not judged."""
+        if not self.page:
+            return self.leads
+        return self._first([n for n in tmpl if self.seen[n][k]])
+
+    @staticmethod
+    def _first(printed: list[str]) -> list[str]:
+        """Which of the leads printed around a beat judge it: the chest leads; without them II; without it the rest."""
+        return [n for n in printed if n[0] == "V"] or [n for n in printed if n == "II"] or printed
+
+    def alike(self, k: int, tmpl: dict) -> float:
+        """Mean correlation with the dominant beat over those leads; nan when there is none."""
+        leads = self.leads_at(k, tmpl)
+        return float(np.mean([np.corrcoef(self.segs[n][k], tmpl[n])[0, 1] for n in leads])) if leads else float("nan")
+
+    def mark_off(self, k: int, tmpl: dict) -> bool:
+        """Of a page: the dominant QRS stands beside the mark of beat ``k``, in all its leads at once. The mark is off (on a
+        P or T wave), the beat is not another one; among the few beats a page prints one such mark is enough to mislead."""
+        leads, r = self.leads_at(k, tmpl), int(self.marks[k])
+        if not self.page or not leads:
+            return False
+        for at in range(max(self.half, r - self.reach), min(self.sig.signal.shape[1] - self.half, r + self.reach) + 1):
+            x = [self.sig.lead(n)[at - self.half:at + self.half].astype(float) for n in leads]
+            if (min(float(np.ptp(v)) for v in x) > 0
+                    and np.mean([np.corrcoef(v, tmpl[n])[0, 1] for v, n in zip(x, leads)]) >= _PAGE_MARK_OFF_MIN):
+                return True
+        return False
+
+    def widths(self, fs: float) -> np.ndarray:
+        """QRS width of every beat; of a page in the leads that judge it, inf where nothing is printed."""
+        if not self.page:
+            return _beat_widths(self.segs, self.leads, fs)
+        by = [self._first([n for n in self.leads if self.seen[n][k]]) for k in range(len(next(iter(self.segs.values()))))]
+        return np.array([_beat_widths({n: self.segs[n][k:k + 1] for n in leads}, leads, fs)[0] if leads else np.inf
+                         for k, leads in enumerate(by)])
+
+
 def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> list[int]:
     """Indices (into ``rpeaks``) of beats meeting the 12-lead PVC rule.
 
@@ -303,7 +378,6 @@ def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> lis
     rp = np.asarray(rpeaks, dtype=int)
     if rp.size < 5:
         return []
-    leads = [n for n in _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
     narrow_ok = (PVC_NARROW_SKIP and len(sig.lead_names) >= 8          # D387: 12-lead records only (a Holter keeps the rule)
                  and qrs_ms is not None and qrs_ms < PVC_NARROW_QRS_MAX_MS)   # D388: and a narrow dominant QRS
     half = int(_PVC_HALF_S * fs)
@@ -311,8 +385,7 @@ def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> lis
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
     if len(ok) < 5:
         return []
-    segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok])
-            for n in leads}
+    shapes = _Shapes(sig, rp, ok, fs)
     rr = np.diff(rp).astype(float)
     med = float(np.median(rr)) or 1.0
     # Bigeminy (D204): half the beats are early, so the median RR sits between the short and the
@@ -322,21 +395,17 @@ def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> lis
     if _bigeminal_rr(rr):
         ref = float(np.percentile(rr, _RUN_TEMPLATE_RR_PCT))
         late = [k for k, i in enumerate(ok) if i > 0 and rr[i - 1] >= 0.92 * ref]
-        if len(late) >= 3:
-            tmpl = {n: np.median(segs[n][late], axis=0) for n in leads}
-        else:
-            tmpl = {n: np.median(segs[n], axis=0) for n in leads}
+        tmpl = shapes.template(late if len(late) >= 3 else None)
     else:
-        tmpl = {n: np.median(segs[n], axis=0) for n in leads}
+        tmpl = shapes.template()
     out = []
     for k, i in enumerate(ok):
         if i == 0 or i >= len(rp) - 1:
             continue
         if rr[i - 1] / ref > _PVC_PRE_MAX or rr[i] / med < _PVC_POST_MIN:
             continue
-        corr = np.mean([np.corrcoef(segs[n][k], tmpl[n])[0, 1] for n in leads])
-        if corr <= _PVC_CORR_MAX:
-            if narrow_ok and _narrow_and_alike(segs, tmpl, k, half, fs):
+        if shapes.alike(k, tmpl) <= _PVC_CORR_MAX and not shapes.mark_off(k, tmpl):
+            if narrow_ok and _narrow_and_alike({n: shapes.segs[n] for n in shapes.leads_at(k, tmpl)}, tmpl, k, half, fs):
                 continue                                   # D387: a narrow, alike premature beat is not a PVC
             out.append(i)
     return out
@@ -367,20 +436,19 @@ def detect_ventricular_couplets(sig, rpeaks, fs: float, *, corr_max: float = COU
     # D254: complexes the global recovery (D75) leaves out because an inserted ectopic beat makes the rhythm
     # less regular are added here, for the couplet search only (the record's beats and rate are unchanged).
     rp = _with_missed_complexes(sig, rp0, fs) if recover else rp0
-    leads = [n for n in _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
     half = int(_PVC_HALF_S * fs)
     n_samples = sig.signal.shape[1]
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
     if len(ok) < 5:
         return []
-    segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in leads}
+    shapes = _Shapes(sig, rp, ok, fs)
     rr = np.diff(rp).astype(float)
     normal = [k for k, i in enumerate(ok) if i >= 1 and rr[i - 1] >= 0.92 * ref]
     pick = normal if len(normal) >= 3 else list(range(len(ok)))
-    tmpl = {n: np.median(segs[n][pick], axis=0) for n in leads}
+    tmpl = shapes.template(pick)
     corr = np.ones(len(rp))
     for k, i in enumerate(ok):
-        corr[i] = np.mean([np.corrcoef(segs[n][k], tmpl[n])[0, 1] for n in leads])
+        corr[i] = shapes.alike(k, tmpl)
     unlike = corr <= corr_max
     out = []
     for i in range(1, len(rp) - 2):
@@ -438,14 +506,13 @@ def pac_beat_stats(sig, rpeaks, fs: float, skip=()) -> list[tuple[int, float, fl
     rp = np.asarray(rpeaks, dtype=int)
     if rp.size < 5:
         return []
-    leads = [n for n in _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
     half = int(_PVC_HALF_S * fs)
     n_samples = sig.signal.shape[1]
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
     if len(ok) < 5:
         return []
-    segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in leads}
-    tmpl = {n: np.median(segs[n], axis=0) for n in leads}
+    shapes = _Shapes(sig, rp, ok, fs)
+    tmpl = shapes.template()
     rr = np.diff(rp).astype(float)
     ref = float(np.percentile(rr, _RUN_TEMPLATE_RR_PCT)) or 1.0
     skip = set(skip)
@@ -453,8 +520,7 @@ def pac_beat_stats(sig, rpeaks, fs: float, skip=()) -> list[tuple[int, float, fl
     for k, i in enumerate(ok):
         if i < 2 or i >= len(rp) - 1 or i in skip or (i - 1) in skip:
             continue
-        corr = float(np.mean([np.corrcoef(segs[n][k], tmpl[n])[0, 1] for n in leads]))
-        out.append((i, rr[i - 1] / ref, rr[i - 1] / rr[i - 2], corr))
+        out.append((i, rr[i - 1] / ref, rr[i - 1] / rr[i - 2], shapes.alike(k, tmpl)))
     return out
 
 
@@ -588,14 +654,12 @@ def detect_ventricular_runs(sig, rpeaks, fs: float, recovered=None) -> list[tupl
         # D314: wide complexes inside a run are what the R detector misses most (10 of 18 missed 3-beat runs); the
         # couplet rule's recovery (D254) adds complexes the multi-lead envelope shows but the detector skipped
         rp = _with_missed_complexes(sig, rp, fs)
-    leads = [n for n in _RUN_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
     half = int(_PVC_HALF_S * fs)
     n_samples = sig.signal.shape[1]
     ok = [i for i, r in enumerate(rp) if r - half >= 0 and r + half < n_samples]
     if len(ok) < 5:
         return []
-    segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok])
-            for n in leads}
+    shapes = _Shapes(sig, rp, ok, fs, _RUN_LEADS)
     rr = np.diff(rp).astype(float)
     med = float(np.percentile(rr, _RUN_TEMPLATE_RR_PCT)) or 1.0
     timing_normal = [k for k, i in enumerate(ok) if i >= 1 and rr[i - 1] >= _RUN_TEMPLATE_PRE_MIN * med]
@@ -603,20 +667,23 @@ def detect_ventricular_runs(sig, rpeaks, fs: float, recovered=None) -> list[tupl
     if _RUN_TEMPLATE_NARROW_MS is not None:
         # D307: when the run is most of the strip, its own beats are "not premature" and become the template
         # (D306: 7 of 13 missed runs); a sinus / conducted beat is the narrowest QRS of the strip.
-        width = _beat_widths(segs, leads, fs)
-        narrow = [k for k in range(len(ok)) if width[k] <= float(np.min(width)) + _RUN_TEMPLATE_NARROW_MS]
+        width = shapes.widths(fs)
+        narrow = [k for k in range(len(ok)) if np.isfinite(width[k]) and width[k] <= float(np.min(width)) + _RUN_TEMPLATE_NARROW_MS]
         if len(narrow) >= 3:
             pick = narrow
             # ... and the reference cycle is the one that ends on those beats, not the strip's (fast) RR
             ends = [rr[ok[k] - 1] for k in narrow if ok[k] >= 1]
             if ends:
                 med = float(np.median(ends)) or med
-    tmpl = {n: np.median(segs[n][pick], axis=0) for n in leads}
+    tmpl = shapes.template(pick)
     corr = np.ones(len(rp))
     shift = int(_RUN_RECOVERED_SHIFT_MS / 1000.0 * fs)
     rec = {int(r) for r in (recovered or [])}
     for k, i in enumerate(ok):
-        corr[i] = np.mean([np.corrcoef(segs[n][k], tmpl[n])[0, 1] for n in leads])
+        leads = shapes.leads_at(k, tmpl)
+        if not leads:
+            continue                                # D421: nothing printed to judge the beat by
+        corr[i] = shapes.alike(k, tmpl)
         r = int(rp[i])
         if (corr[i] <= _RUN_CORR_MAX and shift and r - half - shift >= 0
                 and r + half + shift < n_samples):
