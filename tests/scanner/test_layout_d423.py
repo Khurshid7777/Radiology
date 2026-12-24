@@ -430,17 +430,19 @@ def test_a_beat_in_every_row_is_not_the_pulses(synth_mv, flat, sizes):
     assert before == [] and frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
-@pytest.mark.parametrize(("rows", "x_mm"), [((0, 3), (10, 10)), ((2,), (10,)), ((0, 3), (10, 18))])
-def test_a_line_before_the_pulses_of_two_rows_only(synth_mv, rows, x_mm):
+@pytest.mark.parametrize(("rows", "x_mm", "wide", "real"), [
+    ((0, 3), (10, 10), 5.0, True), ((2,), (10,), 5.0, False), ((0, 3), (10, 18), 5.0, False),
+    ((0, 3), (10, 10), 2.9, False), ((0, 2, 3), (10, 10, 10), 2.9, True)])
+def test_a_line_before_the_pulses_of_two_rows_only(synth_mv, rows, x_mm, wide, real):
     """A pulse in every third row, 9 mm of line and more before each: the same pulse at the same place in two rows is the
-    machine's; one alone, or two at different places, are not."""
+    machine's; one alone, two at different places, or two beats of a thick line (14467: 2-2.9 mm wide) are not."""
     ink, gt = _page(synth_mv, "6x2")
     base = sorted({int(t.baseline_px) for t in gt.traces})
     mask = np.zeros((ink.shape[0], 60 * int(PPM)), bool)
     for y in base:
         mask[y - 1:y + 2] = True
-    pulses = [_pulse(20 + x, base[r]) for r, x in zip(rows, x_mm, strict=True)]
-    assert pulses_before_rows(pulses, mask, base, PPM) == (pulses if len(set(x_mm)) == 1 and len(rows) == 2 else [])
+    pulses = [_pulse(20 + x, base[r], wide) for r, x in zip(rows, x_mm, strict=True)]
+    assert pulses_before_rows(pulses, mask, base, PPM) == (pulses if real else [])
 
 
 def test_a_trace_that_goes_on_from_the_pulse_is_not_cut():
@@ -525,19 +527,19 @@ def test_a_page_with_a_pulse_like_wave_is_read_in_time(synth_mv):
     assert dbg.frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
-@pytest.mark.parametrize(("layout", "every", "line_mm"), [("6x2", 1, 16), ("6x2", 3, 16), ("12x1", 3, 12)])
-def test_a_page_with_lines_before_its_pulses_is_read_in_time(synth_mv, layout, every, line_mm):
+@pytest.mark.parametrize(("layout", "every", "line_mm", "ppm"), [("6x2", 1, 16, 10), ("6x2", 3, 16, 10), ("12x1", 3, 12, 8)])
+def test_a_page_with_lines_before_its_pulses_is_read_in_time(synth_mv, layout, every, line_mm, ppm):
     """The whole scan, a line before every row; pulses in every row or in every third one (09472). On 12x1 pages the pulse's
     foot, left among the short pieces, was the start: 3 mm early."""
     lay = get_layout(layout)
     lay = dataclasses.replace(lay, margin_mm=20.0, pulse=dataclasses.replace(lay.pulse, every_n_rows=every))
-    img, gt = render_page(synth_mv, 500.0, lay, RenderSpec(header=False, px_per_mm=PPM))
+    img, gt = render_page(synth_mv, 500.0, lay, RenderSpec(header=False, px_per_mm=float(ppm)))
     for y in {int(round(t.baseline_px)) for t in gt.traces}:
-        img[y - 1:y + 2, int((20 - line_mm) * PPM):int(20 * PPM) + 5] = 25
+        img[y - 1:y + 2, (20 - line_mm) * ppm:20 * ppm + 5] = 25
     dbg = ScanDebug()
     res = scan(cv2.imencode(".png", img)[1].tobytes(), debug=dbg)
     assert len(dbg.pulses) >= len(lay.rows) // every and (res.layout.name, res.layout.confidence) == (layout, 0.9)
-    assert dbg.frame.x0 == pytest.approx(gt.traces[0].x0_px, abs=0.6 * PPM)
+    assert dbg.frame.x0 / PPM == pytest.approx(gt.traces[0].x0_px / ppm, abs=0.6)      # a flattened page has PPM px per mm
 
 
 def test_an_undecided_page_carries_its_own_warning(synth_mv, monkeypatch):
@@ -556,3 +558,10 @@ def test_a_sheet_of_six_limb_leads_is_refused(synth_mv):
     assert res.status == "rejected" and res.reject_reasons == ["LAYOUT_UNKNOWN", "LIMB_LEADS_ONLY"]
     assert "LAYOUT_TWO_WAYS" not in res.warnings
     assert scan(png, hints=ScanHints(layout="6x2")).layout.name == "6x2"
+
+
+def test_a_page_of_twelve_leads_that_cannot_be_framed_is_not_called_six_limb_leads(synth_mv, monkeypatch):
+    """Six rows of a 6x2 page and no frame: an unknown layout, which the other readers may still read."""
+    monkeypatch.setattr("ecgscan.pipeline.frame_page", lambda *a, **k: None)
+    res = scan(_png(synth_mv, "6x2")[0])
+    assert res.status == "rejected" and res.reject_reasons == ["LAYOUT_UNKNOWN"]

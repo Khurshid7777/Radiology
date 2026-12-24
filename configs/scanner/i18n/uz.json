@@ -19,7 +19,7 @@
   "reject.PAGE_INCOMPLETE": "Varaq yoki lenta kadrga to‘liq tushmagan. Uni lenta boshidagi kalibrlash impulsi bilan birga to‘liq suratga oling.",
   "reject.IMAGE_TOO_LARGE": "Surat juda katta (60 megapikseldan ortiq). Kameraning oddiy o‘lchamidagi suratni yuboring.",
   "reject.BOARD_NOT_FOUND": "Qismlarga bo‘lingan suratlar faqat taglikda yig‘iladi: har bir suratda bitta taglikning kamida 3 ta belgisi ko‘rinishi kerak. Chetdagi belgilar kadrga tushadigan qilib qayta suratga oling.",
-  "reject.LIMB_LEADS_ONLY": "Varaqda faqat oltita qo‘l-oyoq ulanishi bor (I, II, III, aVR, aVL, aVF). Xulosa uchun ko‘krak ulanishlari V1–V6 ham kerak: ular bor varaqni suratga oling. Agar shu varaqda 12 ta ulanishning hammasi bo‘lsa, uni tekis va butunlay qayta suratga oling yoki 6×2 joylashuvini qo‘lda tanlang.",
+  "reject.LIMB_LEADS_ONLY": "Varaqda faqat oltita qo‘l-oyoq ulanishi bor (I, II, III, aVR, aVL, aVF). Xulosa uchun ko‘krak ulanishlari V1–V6 ham kerak: ular bor varaqni suratga oling. Agar shu varaqda 12 ta ulanishning hammasi bo‘lsa, uni tekis va butunlay qayta suratga oling (ilovada 6×2 joylashuvini qo‘lda tanlash mumkin).",
   "reject.PROCESSING_ERROR": "Suratni qayta ishlashda xato. Qayta urinib ko‘ring.",
   "warning.SPEED_UNCERTAIN": "Qog‘oz tezligi aniqlanmadi — 25 yoki 50 mm/s ni tasdiqlang.",
   "warning.GAIN_UNCERTAIN": "Kuchaytirish aniqlanmadi — 5, 10 yoki 20 mm/mV ni tasdiqlang.",

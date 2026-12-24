@@ -73,3 +73,41 @@ def test_six_limb_leads_do_not_go_to_readers_that_name_them_v1_to_v6(monkeypatch
     sig = generate_synthetic_ecg(heart_rate_bpm=72)
     monkeypatch.setattr(an, "digitize_auto_to_signal", lambda *a, **k: sig)
     assert an._digitize_photo(tmp_path / "x.png", ask_forms=False) is sig
+
+
+def _limbs(path, asked):
+    refused = _res(status="rejected")
+    refused.reject_reasons = ["LAYOUT_UNKNOWN", "LIMB_LEADS_ONLY"] if str(path) == asked[0] else ["LAYOUT_UNKNOWN"]
+    asked[1].append(str(path))
+    return refused, None
+
+
+def test_a_small_copy_of_the_sheet_does_not_hide_the_six_limb_leads(monkeypatch, tmp_path):
+    """A messenger's copy under 2000 px is enlarged first; the original, too small to tell, went on to the readers."""
+    from contextlib import contextmanager
+
+    import cardiolens.layer1_ingestion.image_prep as prep
+
+    big, seen = str(tmp_path / "big.png"), []
+
+    @contextmanager
+    def prepared(path):
+        yield big
+    monkeypatch.setattr(prep, "prepared", prepared)
+    monkeypatch.setattr(an, "scan_keeping_overlay", lambda scan, path, hints=None: _limbs(path, (big, seen)))
+    monkeypatch.setattr("cardiolens.feedback.quality.scanner_fields", lambda r: {})
+    monkeypatch.setattr(an, "_is_device_screen", lambda p: False)
+    monkeypatch.setattr(an, "digitize_auto_to_signal", lambda *a, **k: pytest.fail("asked the readers"))
+    with pytest.raises(an.ScannerRefusal, match="только шесть отведений от конечностей"):
+        an.digitize_photo(tmp_path / "x.png")
+    assert seen == [big]
+
+
+def test_a_devices_page_of_limb_leads_is_still_read_by_the_screen_readers(monkeypatch, tmp_path):
+    """TeleECG shows I-aVF and V1-V6 on two pages, and two photos make one record (D123)."""
+    sig, path = generate_synthetic_ecg(heart_rate_bpm=72), str(tmp_path / "x.png")
+    monkeypatch.setattr(an, "scan_keeping_overlay", lambda scan, p, hints=None: _limbs(p, (path, [])))
+    monkeypatch.setattr("cardiolens.feedback.quality.scanner_fields", lambda r: {})
+    monkeypatch.setattr(an, "_is_device_screen", lambda p: True)
+    monkeypatch.setattr(an, "digitize_auto_to_signal", lambda *a, **k: sig)
+    assert an._digitize_photo(path, ask_forms=False) is sig

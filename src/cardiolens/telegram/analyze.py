@@ -72,14 +72,18 @@ class ScannerRefusal(ValueError):
     """D275: the ECG scanner refused the picture itself (low resolution, glare, blur, ...): the answer is to retake
     it, not to read it again from another copy of the same pixels."""
 
+    codes: tuple[str, ...] = ()
+
 
 # Scanner refusals about the picture itself (D139): the CardioLens readers would read the
 # same picture worse, so the refusal stands. Refusals about the layout (a screen, a report
 # sheet, part of a strip: GRID_NOT_FOUND, LAYOUT_UNKNOWN, PAGE_INCOMPLETE, SCREEN_PHOTO, ...)
 # go on to the CardioLens readers, which read those formats behind their photo gates. Six limb leads for ten
-# seconds (D423) are final: a reader that takes six rows for a 6x2 page shows aVF as V6.
+# seconds (D423) are final: a reader that takes six rows for a 6x2 page shows aVF as V6. On a device's screen they
+# are a page of the record (D123): the screen readers name its leads and join the chest page.
+LIMB_LEADS_ONLY = "LIMB_LEADS_ONLY"
 SCANNER_FINAL_REFUSALS = frozenset({"LOW_RESOLUTION", "GLARE", "BLUR", "TRACE_BROKEN", "LIMB_LEADS_INCONSISTENT",
-                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", "LIMB_LEADS_ONLY"})
+                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", LIMB_LEADS_ONLY})
 
 
 PHOTO_GATES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
@@ -228,8 +232,9 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
             # 3000 x 4000) is tried once more from a reduced copy, which the scanner's coarse mode can read. The
             # scanner's own refusals (low resolution, glare, blur) stay: retake the photo. The last refusal is
             # the one shown.
+            # D423: six limb leads seen on the enlarged copy are what the sheet has; the small original only hides them.
             last = first
-            if str(p) != str(path):
+            if str(p) != str(path) and LIMB_LEADS_ONLY not in getattr(first, "codes", ()):
                 try:
                     return _digitize_photo(path, **kw, ask_forms=False)
                 except ValueError as again:
@@ -343,10 +348,13 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
                                     else SEGMENTER_FALLBACK_NOTE if fallback else LEADS_INCONSISTENT_NOTE)
         return sig
     final = [r for r in result.reject_reasons if r in SCANNER_FINAL_REFUSALS]
+    if final == [LIMB_LEADS_ONLY] and readers is not None and _is_device_screen(path):
+        final = []
     if final or readers is None:
         text = "; ".join(scanner_text(f"reject.{r}") for r in (final or result.reject_reasons))
         refusal = ScannerRefusal(text) if final else ValueError(text)
         refusal.scan_journal = dict(journal)
+        refusal.codes = tuple(final)
         raise refusal
     try:
         return readers()

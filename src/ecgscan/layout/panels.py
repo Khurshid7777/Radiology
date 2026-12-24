@@ -93,15 +93,16 @@ def fill_gaps(baselines: list[int], pitch_px: float | None, tol: float = 0.15) -
 
 
 def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], px_per_mm: float,
-                       trace_mm: float = 10.0, flat_mm: float = 1.5, same_mm: float = 1.0) -> list:
+                       trace_mm: float = 10.0, flat_mm: float = 1.5, same_mm: float = 1.0, wide_mm: float = 3.5) -> list:
     """D423: the pulses that can mark where the rows start. Calibration pulses stand one above another before
     the rows. A "pulse" with ``trace_mm`` of its row's trace to its left, or to the right of the pulses' column,
     is a wave taken for one (3 mm tall, a flat top): every row then started after it, and a 6x2 page was read
     0.3-2.4 s late, its first column ending in the second.
 
-    Some printers draw a line before the pulse. It is flat (within ``flat_mm`` of the pulse's foot) and another row
-    has the same pulse at the same place; a wave has a curve to its left (437 records: 5 mm or more against 0.4) and no
-    equal in the other rows. Two rows are enough: a pulse may stand in every third or fourth row only."""
+    Some printers draw a line before the pulse. It is flat (within ``flat_mm`` of the pulse's foot) and half of the
+    rows have the same pulse at the same place; a wave has a curve to its left (437 records: 5 mm or more against
+    0.4) and no equal in the other rows. A pulse may stand in every third or fourth row only: two rows are enough when it
+    is ``wide_mm`` wide (0.2 s are 5 mm). Beats after a quiet line, drawn thick, are alike in two rows too: up to 2.9 mm."""
     if len(baselines) == 0 or not pulses:
         return list(pulses)
     rows = np.sort(np.asarray(baselines, float))
@@ -120,7 +121,7 @@ def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], 
         top = max(0, int(rows[row(p)]) - half)
         left = strokes[top:int(rows[row(p)]) + half + 1, :max(0, int(p.x_left - px_per_mm))]
         long = left.any(axis=0).sum() >= trace_mm * px_per_mm
-        if long and in_rows(p) >= 2:
+        if long and in_rows(p) >= (2 if p.width_mm >= wide_mm else max(2, len(rows) / 2)):
             off = np.abs(np.flatnonzero(left.any(axis=1)) + top - p.bottom).max()
             long = off > flat_mm * px_per_mm              # a flat line before the pulse, not a trace
         if not long:
