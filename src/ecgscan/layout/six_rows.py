@@ -59,8 +59,7 @@ def row_curves(ink: np.ndarray, baselines: list[float], x0: float, px_per_mm: fl
         a, b = max(0, first), min(small.shape[1], first + n)
         full = np.full(n, np.nan)
         if b > a:
-            got = trace_panel(small, weight, a, b, int(y - 1.3 * pitch), int(y + 1.3 * pitch), y, stroke_px=2.0, pitch_px=pitch,
-                              other_baselines=[v for v in rows if v != y]).y
+            got = trace_panel(small, weight, a, b, int(y - 1.3 * pitch), int(y + 1.3 * pitch), y, stroke_px=2.0, pitch_px=pitch).y
             full[a - first:a - first + len(got)] = (y - got) * k / px_per_mm
         there = np.isfinite(full)
         curve = np.interp(t, np.arange(n), np.where(there, full, 0.0))
