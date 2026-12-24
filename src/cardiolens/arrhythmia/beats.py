@@ -256,8 +256,6 @@ _PVC_CORR_MAX = 0.90      # shape differs from the dominant beat (mean over lead
 _PVC_LEADS = ("II", "V1", "V5")
 _PVC_HALF_S = 0.10
 _PAGE_MIN_BEATS = 3        # D421: of a page, beats a lead must show for its dominant beat
-_PAGE_MARK_OFF_S = 0.20    # ... an "unlike" beat with the dominant QRS itself this near is a mark put beside the QRS
-_PAGE_MARK_OFF_MIN = 0.95  # ... (the same near-perfect match as _RUN_SHIFTED_RESCUE_MIN)
 # D387: a beat the rule above calls PVC whose QRS is as narrow as the dominant beat's and alike in shape is a premature
 # supraventricular beat (SPH 12-lead, D386: such "PVCs" were 27 of 239 PAC records and 0 of 411 PVC records).
 PVC_NARROW_SKIP = False      # D387 / D388: not accepted (fresh PTB-XL PVC -1.8 p.p.) — off; see DECISIONS
@@ -317,7 +315,6 @@ class _Shapes:
         else:
             self.leads = [n for n in leads or _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
         self.segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in self.leads}
-        self.sig, self.marks, self.half, self.reach = sig, rp[ok], half, int(_PAGE_MARK_OFF_S * fs)
 
     def template(self, pick=None) -> dict[str, np.ndarray]:
         """The dominant beat of every lead: the median of the beats ``pick`` (of all, when None)."""
@@ -345,19 +342,6 @@ class _Shapes:
         """Mean correlation with the dominant beat over those leads; nan when there is none."""
         leads = self.leads_at(k, tmpl)
         return float(np.mean([np.corrcoef(self.segs[n][k], tmpl[n])[0, 1] for n in leads])) if leads else float("nan")
-
-    def mark_off(self, k: int, tmpl: dict) -> bool:
-        """Of a page: the dominant QRS stands beside the mark of beat ``k``, in all its leads at once. The mark is off (on a
-        P or T wave), the beat is not another one; among the few beats a page prints one such mark is enough to mislead."""
-        leads, r = self.leads_at(k, tmpl), int(self.marks[k])
-        if not self.page or not leads:
-            return False
-        for at in range(max(self.half, r - self.reach), min(self.sig.signal.shape[1] - self.half, r + self.reach) + 1):
-            x = [self.sig.lead(n)[at - self.half:at + self.half].astype(float) for n in leads]
-            if (min(float(np.ptp(v)) for v in x) > 0
-                    and np.mean([np.corrcoef(v, tmpl[n])[0, 1] for v, n in zip(x, leads)]) >= _PAGE_MARK_OFF_MIN):
-                return True
-        return False
 
     def widths(self, fs: float) -> np.ndarray:
         """QRS width of every beat; of a page in the leads that judge it, inf where nothing is printed."""
@@ -404,7 +388,7 @@ def detect_pvc_beats(sig, rpeaks, fs: float, qrs_ms: float | None = None) -> lis
             continue
         if rr[i - 1] / ref > _PVC_PRE_MAX or rr[i] / med < _PVC_POST_MIN:
             continue
-        if shapes.alike(k, tmpl) <= _PVC_CORR_MAX and not shapes.mark_off(k, tmpl):
+        if shapes.alike(k, tmpl) <= _PVC_CORR_MAX:
             if narrow_ok and _narrow_and_alike({n: shapes.segs[n] for n in shapes.leads_at(k, tmpl)}, tmpl, k, half, fs):
                 continue                                   # D387: a narrow, alike premature beat is not a PVC
             out.append(i)

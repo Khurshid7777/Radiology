@@ -85,24 +85,12 @@ def test_a_run_is_ventricular_by_its_shape_not_by_blank_leads(page):
     assert [n for _, n, _ in B.detect_ventricular_runs(wide, rp, FS)] == [4]
 
 
-def test_a_mark_beside_the_qrs_is_not_an_extrasystole(monkeypatch):
-    sig, rp = _record([800] * 11, page="6x2+II")
-    rp[8] -= int(0.12 * FS)                                          # the mark ahead of the QRS of a beat that is in time
-    assert B.detect_pvc_beats(sig, rp, FS) == []
-    with monkeypatch.context() as m:
-        m.setattr(B._Shapes, "mark_off", lambda self, k, tmpl: False)
-        assert B.detect_pvc_beats(sig, rp, FS) == [8]                # what the mark alone would have made of it
-    wide, rp = _record(_early(8, 1040), wide={8}, page="6x2+II")
-    rp[8] -= int(0.05 * FS)
-    assert B.detect_pvc_beats(wide, rp, FS) == [8]                   # a ventricular beat has no such QRS beside it
-
-
 def test_a_full_record_is_judged_over_ii_v1_v5_as_before():
     sig, rp = _record(_early(8, 1040), wide={8})
     ok = list(range(len(rp)))
     shapes, half = B._Shapes(sig, rp, ok, FS), int(B._PVC_HALF_S * FS)
     tmpl = shapes.template()
-    assert shapes.leads == ["II", "V1", "V5"] and not shapes.mark_off(5, tmpl)      # mark_off: pages only
+    assert shapes.leads == ["II", "V1", "V5"]
     for k in ok:
         by_hand = np.mean([np.corrcoef(sig.lead(n)[rp[k] - half:rp[k] + half].astype(float),
                                        np.median([sig.lead(n)[r - half:r + half].astype(float) for r in rp], axis=0))[0, 1]
