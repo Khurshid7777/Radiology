@@ -101,7 +101,18 @@ def test_common_ink_is_whole_for_one_lead_whatever_else_is_there(synth_mv):
 
 @pytest.mark.parametrize(("dx", "dy"), [(35, 0), (-35, 0), (0, 40), (0, -40), (30, 30)])
 def test_rows_apart_by_a_few_millimetres_are_still_compared(synth_mv, dx, dy):
-    assert _score(*_bands(synth_mv, "II", "II", dx=dx, dy=dy), 5.0, 4.0) >= D.REPEAT_SAME
+    assert _score(*_bands(synth_mv, "II", "II", dx=dx, dy=dy), 5.0, D.REPEAT_SHIFT_MM) >= D.REPEAT_SAME
+
+
+def test_a_strip_whose_line_is_mistaken_is_still_compared(synth_mv):
+    """06572: the trace steps 3 mm down half-way; a scrap of a neighbour's line makes the strip's line the first half's
+    level and the cell's the second's."""
+    step = {"II": synth_mv["II"] - 0.3 * (np.arange(len(synth_mv["II"])) > 500)}
+    a, b = _bands(step, "II", "II")
+    a[66:69, 200:260] = True
+    lines = [int(np.argmax(m.sum(axis=1))) for m in (a, b)]
+    assert abs(lines[0] - lines[1]) >= 2 * 5, "the two lines must differ for this test to say anything"
+    assert _score(a, b, 5.0, D.REPEAT_SHIFT_MM) >= D.REPEAT_SAME
 
 
 def test_a_wave_down_is_not_a_wave_up_moved_by_its_height():
@@ -229,6 +240,14 @@ def test_rows_that_begin_off_their_line_do_not_start_late(synth_mv):
     assert frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
 
 
+def test_the_same_page_without_pulses(synth_mv):
+    """No pulses found: the short pieces are not asked, the rows' whole height is."""
+    ink, gt = _page(_off_line(synth_mv, ("I", "II", "III", "aVR", "aVL", "aVF"), 7.0), "6x2")
+    ink[:, :int(15.5 * PPM)] = False
+    frame, _ = _frame(ink, gt, [])
+    assert frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
+
+
 def _broken(ink, x0_mm, x1_mm, on=0.8, off=0.35):
     """The mask lost a noisy trace between x0 and x1 but for pieces ``on`` cm long."""
     out = ink.copy()
@@ -274,3 +293,10 @@ def test_a_page_with_a_pulse_like_wave_is_read_in_time(synth_mv):
     assert any(p.x_left > 40 * PPM for p in dbg.pulses), "the wave must be found as a pulse for this test to say anything"
     assert res.layout.name == "6x2"
     assert dbg.frame.x0 == pytest.approx(16 * PPM, abs=0.6 * PPM)
+
+
+def test_an_undecided_page_carries_its_own_warning(synth_mv, monkeypatch):
+    """The whole scan: the site gives no conclusion on LAYOUT_TWO_WAYS (tests/test_layout_open_d423.py)."""
+    monkeypatch.setattr(D, "rhythm_repeats", lambda *a: None)
+    res = scan(_png(synth_mv, "6x2")[0])
+    assert {"LAYOUT_UNCERTAIN", "LAYOUT_TWO_WAYS"} <= set(res.warnings) and res.status == "needs_confirmation"
