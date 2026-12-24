@@ -127,8 +127,7 @@ def test_other_pages_with_six_rows_are_a_question(synth_mv):
     cabrera[:, 500:] = x[:, 500:]
     noise = np.random.default_rng(1).normal(0, 2, (6, 1000))
     for rows in (cabrera, noise, np.zeros((6, 1000)), np.full((6, 1000), np.nan)):
-        got = S.six_rows(rows)
-        assert got.name is None and got.strips is None
+        assert S.six_rows(rows).name is None
 
 
 @pytest.mark.parametrize(("six", "strips", "name"), [
@@ -137,6 +136,16 @@ def test_other_pages_with_six_rows_are_a_question(synth_mv):
 def test_a_page_is_named_when_one_fits_and_the_other_does_not(monkeypatch, six, strips, name):
     monkeypatch.setattr(S, "_miss", lambda parts, e: six if e in S._SIX else strips)
     assert S.six_rows(np.zeros((6, 1000))).name == name
+
+
+@pytest.mark.parametrize("strips", [V1_FIRST, II_FIRST])
+def test_a_page_that_asks_still_says_its_strips(synth_mv, strips):
+    """The doctor says it is a 3x4 page with three strips; which strip is lead II is then not guessed."""
+    rows = _rows(synth_mv, "3x4+3rhythm", strips)
+    rows[:3] += np.random.default_rng(3).normal(0, 1.6, (3, 1000))
+    got = S.six_rows(rows)
+    assert (got.name, got.strips) == (None, strips)
+    assert S.six_rows(np.full((6, 1000), np.nan)).strips is None
 
 
 def test_the_equalities_that_fail_badly_are_counted(monkeypatch):

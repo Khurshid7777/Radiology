@@ -38,7 +38,7 @@ _SIX = [(q, *e) for q in (0, 1) for e in (({3: 1.0}, {0: -0.5, 1: -0.5}), ({4: 1
 @dataclass
 class SixRows:
     name: str | None                          # None: the rows do not say
-    strips: tuple[str, ...] | None            # the leads of the three strips, top to bottom, when they show them
+    strips: tuple[str, ...] | None            # the strips' leads, top to bottom: also for the doctor who then says 3x4
     miss_six: float
     miss_strips: float
 
@@ -125,7 +125,7 @@ def six_rows(curves: np.ndarray) -> SixRows:
     name = None
     if min(miss_six, miss) < FITS and abs(miss_six - miss) >= MARGIN:
         name = SIX_BY_TWO if miss_six < miss else THREE_STRIPS
-    return SixRows(name, order if name == THREE_STRIPS else None, round(miss_six, 3), round(miss, 3))
+    return SixRows(name, order if name != SIX_BY_TWO and miss < 1.0 else None, round(miss_six, 3), round(miss, 3))
 
 
 def which_six(baselines: list[int], strokes: np.ndarray, pieces: np.ndarray, px_per_mm: float, pulse_right: list[int]) -> SixRows:
