@@ -9,9 +9,10 @@ from cardiolens.contracts.signal import SignalRepresentation
 
 PATTERNS = {**{f"run3@{k}": "N" * k + "VVV" + "N" * 12 for k in (4, 6, 8)}, **{f"run5@{k}": "N" * k + "V" * 5 + "N" * 12 for k in range(2, 8)},
             **{f"couplet@{k}": "N" * k + "VV" + "N" * 12 for k in (3, 5, 7)}, **{f"bigeminy@{k}": "N" * k + "VN" * 6 for k in (6, 7, 8)},
-            "trigeminy": "N" + "NNV" * 9, **{f"early@{k}": "N" * k + "n" + "N" * 12 for k in (4, 7)}}
-STEP = {"NN": 0.80, "NV": 0.456, "VV": 0.38, "VN": 1.08, "Nn": 0.52, "nN": 0.904}    # s, 75/min; n is an early beat of the normal shape
-BEFORE = {"N": 0.30, "n": 0.30, "V": 0.12}
+            **{f"run5gap@{k}": "N" * k + "VVVwV" + "N" * 12 for k in (3, 5, 7)}, "trigeminy": "N" + "NNV" * 9, **{f"early@{k}": "N" * k + "n" + "N" * 12 for k in (4, 7)}}
+STEP = {"NN": 0.80, "NV": 0.456, "VV": 0.38, "VN": 1.08, "Nn": 0.52, "nN": 0.904, "Vw": 0.75, "wV": 0.38}
+# s, 75/min; n is an early beat of the normal shape, w a ventricular one after a step twice as long
+BEFORE = {"N": 0.30, "n": 0.30, "V": 0.12, "w": 0.12}
 AFTER = 0.50
 
 
@@ -40,12 +41,12 @@ def strip(rec: SignalRepresentation, beat: dict, pattern: str, seed: int) -> Sig
         at.append((int(t * fs), kind))
     x = rng.normal(0, 8.0, (len(rec.lead_names), int(dur * fs)))
     for k, (r, kind) in enumerate(at):
-        w = beat["V" if kind == "V" else "N"]
+        w = beat["V" if kind in "Vw" else "N"]
         start = r - int(BEFORE[kind] * fs)
         first = max(start, at[k - 1][0] + int(0.16 * fs)) if k else max(start, 0)          # an early P is lost in the T before it
         last = min(start + w.shape[1], x.shape[1])
         if k + 1 < len(at):
-            last = min(last, at[k + 1][0] - int((0.12 if at[k + 1][1] == "V" else 0.02) * fs))
+            last = min(last, at[k + 1][0] - int((0.12 if at[k + 1][1] in "Vw" else 0.02) * fs))
         ramp = np.minimum(1, np.minimum(np.arange(1, last - first + 1), np.arange(last - first, 0, -1)) / (0.03 * fs))
         x[:, first:last] += w[:, first - start:last - start] * ramp
     return SignalRepresentation(signal=x.astype(np.float32), sampling_rate_hz=float(fs), lead_names=list(rec.lead_names),

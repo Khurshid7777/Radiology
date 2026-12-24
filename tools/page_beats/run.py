@@ -28,6 +28,7 @@ ALL = (0.0, 10.0)
 ONE = {n: (2.5 * (i // 3), 2.5 * (i // 3) + 2.5) for i, n in enumerate(LEADS)}
 TWO = {n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}
 PAGES = {"3x4+II": {**ONE, "II": ALL}, "6x2+II": {**TWO, "II": ALL}, "3x4": ONE, "6x2": TWO, "3x4+V1": {**ONE, "V1": ALL},
+         "3x4+V1+II+V5": {**ONE, "V1": ALL, "II": ALL, "V5": ALL},
          "3x4+V5": {**ONE, "V5": ALL}, "12x1": dict.fromkeys(LEADS, ALL)}
 
 

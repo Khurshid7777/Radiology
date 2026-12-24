@@ -14,6 +14,7 @@ FS = 500
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 COLUMNS = {n: (2.5 * (i // 3), 2.5 * (i // 3) + 2.5) for i, n in enumerate(LEADS)}
 PAGES = {"3x4+II": {**COLUMNS, "II": (0.0, 10.0)}, "3x4+V5": {**COLUMNS, "V5": (0.0, 10.0)}, "3x4": COLUMNS,
+         "3x4+V1": {**COLUMNS, "V1": (0.0, 10.0)}, "12x1 cut": dict.fromkeys(LEADS, (0.0, 9.0)),
          "6x2+II": {**{n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "II": (0.0, 10.0)},
          "6x2": {n: (5.0 * (i // 6), 5.0 * (i // 6) + 5.0) for i, n in enumerate(LEADS)}, "12x1": dict.fromkeys(LEADS, (0.0, 10.0))}
 STEP = {"NN": 800, "NV": 450, "VV": 380, "VN": 1100}
@@ -101,12 +102,31 @@ def test_a_run_is_heard_in_the_group_of_leads_that_shows_it():
     assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == [(7, 3)]
 
 
-def test_a_run_has_no_beat_in_time():
-    """Bigeminy whose narrow beat of the chest column is unlike too (AF with a bundle branch block): the mean step is fast."""
-    rr = [800] * 6 + [450, 430, 760, 430, 1000, 800]
-    for page, found in ((None, [(7, 4)]), ("6x2+II", [])):
-        sig, rp = _record(rr[:11], wide={7, 8, 9, 10}, page=page)
-        assert np.mean(rr[7:10]) < B._RUN_MAX_RR_MS and [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == found
+@pytest.mark.parametrize("after", [2, 0])
+def test_a_run_has_no_beats_in_time(after):
+    """Bigeminy whose narrow beats of the chest column are unlike too (AF with a bundle branch block): the mean step is fast."""
+    rr = [800] * 6 + [450, 430, 760, 430, 760] + [900, 800][:after]              # after = 0: the page ends on it
+    for page, found in ((None, [(7, 5)]), ("6x2+II", [])):
+        sig, rp = _record(rr, wide={7, 8, 9, 10, 11}, page=page)
+        assert np.mean(rr[7:11]) < B._RUN_MAX_RR_MS and [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == found
+
+
+@pytest.mark.parametrize("page", ["3x4+II", "6x2+II", "6x2", "12x1", "12x1 cut"])
+@pytest.mark.parametrize("before", [3, 5, 7])
+def test_a_run_with_a_missed_complex_or_one_pause_is_still_a_run(page, before):
+    """One step twice as long is no beat in time: the alarm must not hang on every R mark of the run."""
+    sig, rp, _ = _plan("N" * before + "V" * 5 + "N" * 8, page)
+    assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, np.delete(rp, before + 2), FS)] == [(before, 4)]
+    rr = [800] * (before - 1) + [450, 380, 380, 760, 380, 1100] + [800] * 8
+    keep = sum(np.cumsum([400, *rr])[1:] < 9700)
+    sig, rp = _record(rr[:keep], wide=set(range(before, before + 5)), page=page)
+    assert [(a, n) for a, n, _ in B.detect_ventricular_runs(sig, rp, FS)] == [(before, 5)]
+
+
+def test_steady_forgives_one_double_step_only():
+    assert B._steady(np.array([400, 420, 800])) == 420 and B._steady(np.array([400, 800, 820])) == 820
+    assert B._steady(np.array([400, 420, 600])) == 600 and B._steady(np.array([400, 420, 1300])) == 1300
+    assert B._steady(np.array([400, 800])) == 800                                   # of two steps none is the odd one
 
 
 def test_without_a_strip_one_beat_is_no_measure():
@@ -120,13 +140,71 @@ def test_without_a_strip_one_beat_is_no_measure():
     assert B.detect_ventricular_runs(sig, rp, FS) == []
 
 
-def test_v5_alone_does_not_make_a_run():
-    """Under it no beat in time is printed: V5 is all there is, and it shows the aberrant beats of AF as ventricular ones."""
-    sig, rp, wide = _plan("NNNNNN" + "V" * 7 + "N" * 3, "3x4+V5")
+def test_without_a_strip_a_beat_like_the_one_in_time_makes_it_the_measure():
+    """The pauses of trigeminy raise the usual cycle: of the first column one beat is left in time, and three look like it."""
+    sig, rp, wide = _plan("NNV" * 5, "6x2")
     shapes, tmpl = _judged(sig, rp)
-    assert ["V5"] in [shapes.leads_at(k, tmpl) for k in wide]
+    assert [k for k in sorted(shapes.in_time) if shapes.seen["I"][k]] == [3] and "I" in tmpl
+    assert B.detect_pvc_beats(sig, rp, FS) == [k for k in wide if k < len(rp) - 1]
+
+
+@pytest.mark.parametrize("lead", ["V1", "V5"])
+def test_v1_or_v5_alone_does_not_make_a_run(lead):
+    """Under it no beat in time is printed: the strip is all there is, and it shows the aberrant beats of AF as ventricular."""
+    sig, rp, wide = _plan("NNNNNN" + "V" * 7 + "N" * 3, f"3x4+{lead}")
+    shapes, tmpl = _judged(sig, rp)
+    assert [lead] in [shapes.leads_at(k, tmpl) for k in wide]
     assert B.detect_ventricular_runs(sig, rp, FS) == []
     assert B.detect_pvc_beats(sig, rp, FS) == wide[-1:]
+
+
+def test_in_time_is_told_by_the_upper_quartile():
+    sig, rp = _record([800, 800, 680, 800, 800, 800, 760, 800, 800, 800], page="3x4+II")
+    assert _judged(sig, rp)[0].in_time == {1, 2, 4, 5, 6, 7, 8, 9, 10}              # 0.85 of the cycle is early, 0.95 is not
+    sig, rp, wide = _plan("NV" * 8, "3x4+II")                                       # the median cycle would be the short one
+    assert not _judged(sig, rp)[0].in_time & set(wide)
+
+
+def test_a_strip_may_miss_a_beat_or_two():
+    sig, rp = _record(_early(8, 1040), wide={8}, page="3x4+II")
+    sig.signal[1, int(9.0 * FS):] = 0
+    shapes, _ = _judged(sig, rp)
+    assert not shapes.seen["II"].all() and shapes.strip == ["II"] and B.detect_pvc_beats(sig, rp, FS) == [8]
+
+
+def test_a_beat_somewhat_like_the_strip_does_not_speak_for_its_column():
+    """As the slow rhythm above, but in II its beats are 0.8 alike: near, and not the patient's own."""
+    slow = {9, 10, 11}
+    sig, rp = _record([800] * 11, wide=slow, wide_in=[n for n in LEADS if n != "II"], page="3x4+II", first_ms=550)
+    t = np.arange(10 * FS) / FS
+    for k in slow:
+        sig.signal[1] += (500 * np.exp(-((t - rp[k] / FS - 0.045) / 0.03) ** 2)).astype(np.float32)
+    shapes, tmpl = _judged(sig, rp)
+    assert all(0.72 < B._corr(shapes.segs["II"][k], tmpl["II"]) < 0.88 for k in slow) and "V5" not in tmpl
+
+
+def test_two_leads_are_enough_for_a_supraventricular_beat():
+    sig, rp = _record(_early(10, 900), page="3x4+II")
+    for n in ("V5", "V6"):
+        sig.signal[LEADS.index(n)] = 0
+    shapes, tmpl = _judged(sig, rp)
+    assert shapes.leads_at(10, tmpl) == ["II", "V4"] and B.detect_pac_beats(sig, rp, FS) == [10]
+
+
+def test_a_flat_limb_lead_has_no_say():
+    sig, rp = _record(_early(2, 900), page="3x4+II")
+    sig.signal[0, :int(2.5 * FS)] = np.random.default_rng(1).normal(0, 20.0, int(2.5 * FS))
+    shapes, tmpl = _judged(sig, rp)
+    assert abs(B._corr(shapes.segs["I"][2], tmpl["I"])) < 0.5 and shapes.alike(2, tmpl) > 0.95
+
+
+def test_a_page_with_no_blank_under_a_beat_is_read_as_a_record():
+    """II, V1 and V5 printed all along: nothing to correct. One beat past the end of a trace, and it is a page again."""
+    for page, as_page in (("12x1", False), ("12x1 cut", True), ("3x4+II", True)):
+        sig, rp = _record(_early(8, 1040), wide={8}, page=page)
+        shapes, _ = _judged(sig, rp)
+        assert shapes.page == as_page and (shapes.leads == ["II", "V1", "V5"]) != as_page
+        assert B.detect_pvc_beats(sig, rp, FS) == [8]
 
 
 @pytest.mark.parametrize("page", ["3x4+II", "6x2+II"])
@@ -166,7 +244,7 @@ def test_the_other_limb_leads_are_heard_where_no_chest_lead_is_printed():
     odd = ("I", "III", "aVR", "aVL", "aVF")
     sig, rp = _record(_early(4, 1040), wide={4}, wide_in=odd, page="3x4+II")
     assert B.detect_pvc_beats(sig, rp, FS) == [4]
-    sig, rp = _record(_early(4, 1040), wide={4}, wide_in=odd, page="12x1")       # ... and not beside the whole chest
+    sig, rp = _record(_early(4, 1040), wide={4}, wide_in=odd, page="12x1 cut")   # ... and not beside the whole chest
     assert B.detect_pvc_beats(sig, rp, FS) == []
 
 

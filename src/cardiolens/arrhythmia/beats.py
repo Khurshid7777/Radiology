@@ -302,20 +302,21 @@ class _Shapes:
     a 3x4 page looked ventricular. There a beat is compared in the leads printed around it: the chest leads as one voice, II
     as another, the other limb leads only where fewer than two chest leads stand (the owner's word: V1-V6, the rest as
     needed). A column shows three to seven beats and a ventricular run may be most of them, so its dominant beat is made not
-    of all of them but of those that came in time and look so in the rhythm strip."""
+    of all of them but of those that came in time and look so in the rhythm strip. Without a strip every column stands on
+    its own: two beats alike, at least one of them in time."""
 
     def __init__(self, sig, rp: np.ndarray, ok: list[int], fs: float, leads=None):
         half = int(_PVC_HALF_S * fs)
         windows = getattr(sig.provenance, "lead_windows", None)
         printed = [n for n in sig.lead_names if n in (windows or {})]
-        self.page = bool(printed)
-        self.leads = printed or [n for n in leads or _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
+        usual = [n for n in leads or _PVC_LEADS if n in sig.lead_names] or list(sig.lead_names[:3])
+        self.seen = {n: _seen(sig, n, rp[ok], half, fs) for n in printed}
+        self.page = bool(printed) and not all(n in self.seen and self.seen[n].all() for n in usual)
+        self.leads = printed if self.page else usual             # a page without a blank under any beat is read as a record
+        self.window = {n: tuple(windows[n]) for n in printed}
         self.segs = {n: np.stack([sig.lead(n)[rp[i] - half:rp[i] + half].astype(float) for i in ok]) for n in self.leads}
         if not self.page:
             return
-        from cardiolens.layer3_measure.measure import _lead_mask
-
-        self.seen = {n: _lead_mask(sig, n, rp[ok], fs) & (np.ptp(self.segs[n], axis=1) > 0) for n in self.leads}
         rr = np.diff(rp).astype(float)
         ref = float(np.percentile(rr, _RUN_TEMPLATE_RR_PCT))
         self.in_time = {k for k, i in enumerate(ok) if i and rr[i - 1] >= _RUN_TEMPLATE_PRE_MIN * ref}
@@ -331,11 +332,22 @@ class _Shapes:
         if pick is None:
             pick = sorted(self.in_time) if len(self.in_time) >= 3 else every
         tmpl = self._medians(self.strip, pick)
-        if tmpl:
-            own = [k for k in every if (k in self.in_time or k in pick) and all(self.seen[n][k] for n in tmpl)
-                   and np.mean([_corr(self.segs[n][k], t) for n, t in tmpl.items()]) > _PVC_CORR_MAX]
-            pick = own if len(own) >= 2 else pick
-        return self._medians(self.leads, pick, 1 if tmpl else 2)       # one beat is enough only when the strip vouches for it
+        if tmpl:                                                 # one beat of a column is enough: the strip vouches for it
+            own = [k for k in self._like(tmpl, every) if k in self.in_time or k in pick]
+            return self._medians(self.leads, own if len(own) >= 2 else pick)
+        out = {}
+        for column in dict.fromkeys(self.window.values()):       # the pause after an ectopic beat may leave one beat in time
+            leads = [n for n in self.leads if self.window[n] == column]
+            here = [k for k in pick if all(self.seen[n][k] for n in leads)]
+            if len(here) == 1:
+                here = self._like(self._medians(leads, here), every)
+            out |= self._medians(leads, here, 2)
+        return out
+
+    def _like(self, tmpl: dict, beats) -> list[int]:
+        """Those of ``beats`` that look like ``tmpl`` in all its leads together."""
+        return [k for k in beats if all(self.seen[n][k] for n in tmpl)
+                and np.mean([_corr(self.segs[n][k], t) for n, t in tmpl.items()]) > _PVC_CORR_MAX]
 
     def _medians(self, leads: list[str], pick, least: int = 1) -> dict[str, np.ndarray]:
         own = {n: [k for k in pick if self.seen[n][k]] for n in leads}
@@ -366,6 +378,13 @@ class _Shapes:
         if not self.strip:
             return np.full(len(self.segs[self.leads[0]]), np.inf)
         return np.where(np.all([self.seen[n] for n in self.strip], axis=0), _beat_widths(self.segs, self.strip, fs), np.inf)
+
+
+def _seen(sig, lead: str, rp: np.ndarray, half: int, fs: float) -> np.ndarray:
+    """Which beats of a digitised page are printed in ``lead``."""
+    from cardiolens.layer3_measure.measure import _lead_mask
+
+    return _lead_mask(sig, lead, rp, fs) & np.array([np.ptp(sig.lead(lead)[r - half:r + half]) > 0 for r in rp], dtype=bool)
 
 
 def _corr(a: np.ndarray, b: np.ndarray) -> float:
@@ -630,7 +649,8 @@ def _best_corr(x: np.ndarray, tmpl: np.ndarray, shift: int) -> float:
     n = tmpl.size
     best = -1.0
     for s in range(2 * shift + 1):
-        c = np.corrcoef(x[s:s + n], tmpl)[0, 1]
+        with np.errstate(invalid="ignore"):                    # a trace that ends inside the beat
+            c = np.corrcoef(x[s:s + n], tmpl)[0, 1]
         if np.isfinite(c) and c > best:
             best = float(c)
     return best
@@ -645,6 +665,12 @@ def _beat_widths(segs: dict, leads, fs: float) -> np.ndarray:
         above = np.flatnonzero(e >= 0.3 * e.max())
         out[k] = (above[-1] - above[0]) / fs * 1000.0 if above.size >= 2 else 0.0
     return out
+
+
+def _steady(rr: np.ndarray) -> float:
+    """The longest step of a run, but for one twice as long as the others: a complex the detector missed, or one pause."""
+    rr = np.sort(rr)
+    return float(rr[-2] if len(rr) >= 3 and 1.6 <= rr[-1] / np.median(rr[:-1]) <= 2.4 else rr[-1])
 
 
 def detect_ventricular_runs(sig, rpeaks, fs: float, recovered=None) -> list[tuple[int, int, float]]:
@@ -703,7 +729,7 @@ def detect_ventricular_runs(sig, rpeaks, fs: float, recovered=None) -> list[tupl
             if r in rec or shifted >= _RUN_SHIFTED_RESCUE_MIN:
                 corr[i] = max(corr[i], shifted)
     abnormal = corr <= _RUN_CORR_MAX
-    step = np.max if shapes.page else np.mean       # D421: of a page every step of a run is fast: one beat in time, and it is none
+    step = _steady if shapes.page else np.mean      # D421: of a page every step of a run is fast: one beat in time, and it is none
     out = []
     j = 0
     while j < len(rp):
