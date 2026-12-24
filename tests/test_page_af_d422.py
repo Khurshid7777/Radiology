@@ -207,3 +207,59 @@ def test_five_beats_do_not_tell_two_rhythms_apart(monkeypatch):
     assert measure_module.measure(_ecg(slow)[0]).av_dissociation is True
     assert measure_module.measure(_ecg(slow, "6x2+II")[0]).av_dissociation is True
     assert measure_module.measure(_ecg(slow, "6x2")[0]).av_dissociation is False
+
+
+# --- the reviewer's breaks that the tests above let through --------------------------------------------------
+
+def test_the_part_must_be_five_seconds_long():
+    """The reader gives 3.9-4.8 s on some screens: those are read as before."""
+    sig, _ = _ecg(UNEVEN, "6x2")
+    for end, cut in ((5.0, True), (4.99, False), (4.0, False)):
+        sig.provenance.lead_windows = {**SIX, "II": (0.0, end)}
+        assert bool(cut_windows(sig)) is cut, end
+
+
+def test_a_record_is_scored_on_its_own_beats():
+    """The first beat has no room for its P wave: the score is that of the others, not corrected for one beat fewer."""
+    sig, rp = _ecg(UNEVEN, p_wave=False)
+    early = [int(0.1 * FS), *rp.tolist()]
+    assert pc.p_window_consistency(sig, early) == pc.p_window_consistency(sig, rp.tolist())
+
+
+SLOW_FIRST = [1050, 1080, 1010, 1060, 640, 600, 620, 590, 610, 600, 620]       # five beats in the first half, seven or more after
+
+
+def test_pr_of_a_cut_lead_comes_from_the_beats_it_shows():
+    sig, rp = _ecg(SLOW_FIRST, "6x2")
+    shown = int(beats_shown(sig, "II", rp).sum())
+    assert 2 * shown < len(rp)
+    m = measure_module.measure(sig)
+    assert m.pr_beats == shown and not any("PR from dwt" in n for n in m.notes)      # 5 of 5 found: no reason to fall back
+
+
+def test_the_rough_pr_is_asked_of_the_same_beats(monkeypatch):
+    sig, rp = _ecg(SLOW_FIRST, "6x2")
+    monkeypatch.setattr(measure_module, "refine_p_onsets", lambda *a, **k: np.full(len(rp), np.nan))
+    m = measure_module.measure(sig)
+    assert any("PR from dwt" in n for n in m.notes)
+    assert 0 < m.pr_beats <= int(beats_shown(sig, "II", rp).sum())
+
+
+def test_the_width_of_p_comes_from_the_beats_the_lead_shows():
+    """Behind 5 s the ink of "lead II" has P waves twice as wide."""
+    sig, rp = _ecg(SLOW_FIRST)
+    want = measure_module.measure(_ecg(SLOW_FIRST, "6x2")[0]).p_wave_duration_ms
+    tt = np.arange(10 * FS) / FS
+    for r in rp[rp > 5.2 * FS]:
+        sig.signal[1] += (190 * np.exp(-((tt - r / FS + 0.18) / 0.05) ** 2)).astype(np.float32)
+    sig.provenance.lead_windows = SIX
+    assert measure_module.measure(sig).p_wave_duration_ms == pytest.approx(want, abs=12)
+
+
+def test_another_rhythm_lead_is_asked_of_its_own_part(monkeypatch):
+    sig, rp = _ecg(SLOW_FIRST, "6x2")
+    monkeypatch.setattr(measure_module, "_pick_rhythm_lead", lambda s: LEADS.index("V5"))
+    m = measure_module.measure(sig)
+    assert m.p_onset_ratio >= 0.8 and m.p_wave_ratio >= 0.8
+    assert m.pr_beats > int(beats_shown(sig, "II", rp).sum())
+
