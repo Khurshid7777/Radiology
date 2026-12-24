@@ -20,6 +20,7 @@ from cardiolens.feedback import Feedback, FindingFeedback
 from cardiolens.layer1_ingestion.digitize import estimate_grid_pitch
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
+    LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
@@ -173,6 +174,12 @@ def leads_inconsistent(result) -> bool:
             and ("RHYTHM_INCONSISTENT" in warnings or {"LIMB_LEADS_INCONSISTENT", "TRACE_GAPS"} <= warnings))
 
 
+def layout_open(result) -> bool:
+    """D423: a page of six rows the scanner could not settle between 6x2 and 3x4 with three rhythm strips. Read by the
+    wrong one of the two, the curves stand under other leads' names: no conclusion is given on it."""
+    return result.status == "needs_confirmation" and "LAYOUT_TWO_WAYS" in set(result.warnings or [])
+
+
 def grid_in_trace(result) -> bool:
     """The scanner found no layout until it stripped black grid lines out of the trace
     (SD-099); pieces of the trace go with them. A b/w ecgdig scan so read gave a rate of 69
@@ -312,6 +319,11 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
         unknown = scale_unknown(result)
         grid = grid_in_trace(result)
         fallback = segmenter_fallback(result)
+        if layout_open(result):         # the readers below would take one of the two layouts without asking
+            sig.provenance.notes.append(LAYOUT_OPEN_NOTE)
+            if unknown:
+                sig.provenance.notes.append(SCALE_CONFLICT_NOTE)
+            return sig
         if not unknown and not grid and not fallback and not leads_inconsistent(result):
             return sig
         # D144: read, but with no time or gain scale it trusts and its own rhythm row at

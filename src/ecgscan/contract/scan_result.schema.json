@@ -1019,7 +1019,8 @@
         "ECG_NOISE",
         "ECG_MAINS",
         "ECG_STEP",
-        "REREAD_VARIANT"
+        "REREAD_VARIANT",
+        "LAYOUT_TWO_WAYS"
       ]
     },
     "capture": {

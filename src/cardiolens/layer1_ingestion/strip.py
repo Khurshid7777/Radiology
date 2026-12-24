@@ -85,6 +85,7 @@ STRIP_SCALE_CONFLICT_TOL = 0.05  # pulses implying none of them within this: sca
 SCALE_CONFLICT_NOTE = "scale conflict: the grid pitch and the calibration pulses disagree"
 LEADS_INCONSISTENT_NOTE = "leads inconsistent: the scanner's rhythm or limb-lead checks disagree (D181)"
 GRID_IN_TRACE_NOTE = "grid in trace: the scanner had to strip black grid lines out of the trace (D188)"
+LAYOUT_OPEN_NOTE = "layout open: six rows, 6x2 or 3x4 with three rhythm strips, the curves do not tell which (D423)"
 SEGMENTER_FALLBACK_NOTE = "segmenter fallback: the scanner read the page only with its photo segmenter (D231)"
 STRIP_LABEL_GLYPH_MM = 5.0      # a lead label's letter: a component at most this wide and high (D125)
 STRIP_ROW_PITCH_MM = 18.0     # renderer default

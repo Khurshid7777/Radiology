@@ -12,7 +12,8 @@ unknown. Lead labels (OCR) join in M3.
 
 Two layouts with the same number of rows (6x2 and 3x4+3rhythm, S2) are told apart by a
 third cue: rhythm strips repeat their panel cells — the same lead over the same seconds,
-so the same curve at the same x — and a 6x2 page repeats nothing. Undecided: the more
+so the same curve at the same x (D423: compared by the ink the two have in common) — and a
+6x2 page repeats nothing. Undecided: the more
 likely layout with ``LAYOUT_UNCERTAIN`` (the doctor confirms; TZ 18.5: ask, not guess).
 """
 
@@ -25,12 +26,17 @@ import numpy as np
 from ecgscan.layout.registry import LayoutSpec, available_layouts
 from ecgscan.layout.rows import long_stroke_mask, row_baselines
 
-REPEAT_SAME = 0.8       # a rhythm strip's quarter this close to its panel cell is that cell repeated ...
-REPEAT_MARGIN = 0.08    # ... and closer by this than the strip's other quarters are to that row
-REPEAT_NONE = 0.7       # below this, or a margin below REPEAT_NO_MARGIN: no rhythm strips (6x2 photos <= -0.56)
-REPEAT_NO_MARGIN = 0.03
-REPEAT_SHIFT_MM = 1.5   # rows straightened from a photo can be this far apart in x
-REPEAT_SMOOTH_MM = 0.3
+REPEAT_SAME = 0.90      # D423: the worst strip has this much in common with its panel cell: rhythm strips (71 of 73 seen pages)
+REPEAT_NONE = 0.87      # less: none (101 of 102 seen 6x2 pages <= 0.86); between the two the doctor says
+REPEAT_THERE = 0.97     # ... and also when the curve is all there and only its strokes are not alike
+REPEAT_SHIFT_MM = 4.0   # rows straightened from a photo can be this far apart in x ...
+REPEAT_DY_MM = 4.0      # ... and their lines this far from where they were found
+REPEAT_TOL_MM = 0.4     # ink this near is common
+REPEAT_THIN_MM = 1.0    # strokes run together for half the taller one's height, less this much / 2
+REPEAT_OFF_MM = 1.0     # a column with ink this far from the line shows a wave
+REPEAT_FLAT = 0.8       # of the flat columns must lie on each other at the shift
+REPEAT_MIN_COLUMNS = 0.05   # of a cell's columns must show one
+REPEAT_PER_MM = 4       # the bands are compared at this many cells per mm
 
 
 @dataclass
@@ -97,59 +103,103 @@ def merge_baselines(projection: list[int], pulse_bottoms: list[int], px_per_mm: 
 
 
 
-def _row_curves(strokes: np.ndarray, baselines: list[int], half: int) -> np.ndarray:
-    """Per row, the mean ink height above its baseline in every column (NaN: no ink)."""
+def _band(strokes: np.ndarray, base: int, half: int, x0: int, width: int, k: int) -> np.ndarray:
+    """The strokes within ``half`` px of a baseline, ``width`` px from ``x0``, ``k`` x ``k`` px to a cell (blank outside the page)."""
     h, w = strokes.shape
-    out = np.full((len(baselines), w), np.nan)
-    for i, b in enumerate(baselines):
-        y0, y1 = max(0, b - half), min(h, b + half)
-        band = strokes[y0:y1]
-        n = band.sum(axis=0)
-        ys = np.arange(y0, y1, dtype=np.float64)[:, None]
-        with np.errstate(invalid="ignore", divide="ignore"):
-            out[i] = np.where(n > 0, b - (band * ys).sum(axis=0) / n, np.nan)
-    return out
+    out = np.zeros((2 * half + 1, width), dtype=bool)
+    y0, y1, a, b = max(0, base - half), min(h, base + half + 1), max(0, x0), min(w, x0 + width)
+    if y1 > y0 and b > a:
+        out[y0 - (base - half):y1 - (base - half), a - x0:b - x0] = strokes[y0:y1, a:b]
+    hh, ww = out.shape[0] // k * k, width // k * k
+    return out[:hh, :ww].reshape(hh // k, k, ww // k, k).any(axis=(1, 3))
 
 
-def _filled(c: np.ndarray) -> np.ndarray:
-    ok = np.isfinite(c)
-    if ok.sum() < 2 or ok.all():
-        return c
-    out = c.copy()
-    out[~ok] = np.interp(np.flatnonzero(~ok), np.flatnonzero(ok), c[ok])
-    return out
+def _runs(m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per cell with ink, how far the unbroken stroke it belongs to goes up and down in its column, the cell counted
+    in both (0: no ink)."""
+    up = np.zeros(m.shape, np.int16)
+    down = np.zeros(m.shape, np.int16)
+    h = m.shape[0]
+    for y in range(h):
+        up[y] = (up[y - 1] + 1 if y else 1) * m[y]
+        down[h - 1 - y] = (down[h - y] + 1 if y else 1) * m[h - 1 - y]
+    return up, down
 
 
-def _alike_near(a: np.ndarray, b: np.ndarray, shift: int, sigma: float) -> float:
-    """``_alike`` at the best x shift up to ``shift`` px, both smoothed by ``sigma`` px."""
-    from scipy.ndimage import gaussian_filter1d
+def _shared_ink(a: np.ndarray, b: np.ndarray, per_mm: float, shift_mm: float) -> tuple[float, float] | None:
+    """How much of the curve two bands have in common, at the best shift: two shares (0..1) of the columns off
+    the line (in either band) - where both have ink at one height, and where the two strokes this ink belongs to
+    also run together for half their height or more (a tall R crosses every small wave of another lead, and a
+    wave up meets a wave down at the line). Both near 1 for one lead whatever else is in the bands: a neighbour
+    row's deep wave adds ink, it does not take the common curve away. The flat stretches do not count (any two
+    leads share them), but the shift must lay them on each other too: moved by its own height, a wave down lies
+    on a wave up. None: too few columns off the line."""
+    import cv2
 
-    if len(a) <= 2 * shift + 20:
-        return _alike(a, b)
-    a, b = _filled(a), _filled(b)
-    if sigma > 0:
-        a, b = gaussian_filter1d(a, sigma), gaussian_filter1d(b, sigma)
-    core = a[shift:len(a) - shift]
-    return max(_alike(core, b[shift + d:len(b) - shift + d]) for d in range(-shift, shift + 1))
+    tol, dx_max = int(round(REPEAT_TOL_MM * per_mm)), int(round(shift_mm * per_mm))
+    dy_max, off = int(round(REPEAT_DY_MM * per_mm)), int(round(REPEAT_OFF_MM * per_mm))
+    h, w = a.shape
+    if w <= 4 * dx_max or h <= 3 * dy_max:
+        return None
+    up_a, down_a = _runs(a)
+    up_b, down_b = (cv2.dilate(x, np.ones((2 * tol + 1, 2 * tol + 1), np.uint8)) for x in _runs(b))    # also the ink near a cell
+    thin = int(round(REPEAT_THIN_MM * per_mm))
+    smooth = np.ones(max(1, int(round(0.8 * per_mm))))
+
+    def line(m: np.ndarray) -> int:
+        return int(np.argmax(np.convolve(m.sum(axis=1), smooth, "same")))
+
+    def off_line(m: np.ndarray, y: int) -> np.ndarray:
+        m = m.copy()
+        m[max(0, y - off):y + off + 1] = False
+        return m.any(axis=0)
+
+    ya, yb = line(a), line(b)
+    ink_a, ink_b, off_a, off_b = a.any(axis=0), b.any(axis=0), off_line(a, ya), off_line(b, yb)
+    core = slice(dx_max, w - dx_max)
+    least = REPEAT_MIN_COLUMNS * (core.stop - core.start)
+    if max(off_a[core].sum(), off_b[core].sum()) < least:
+        return None
+
+    def at(dy: int, dx: int) -> tuple[float, float]:
+        there = slice(core.start + dx, core.stop + dx)
+        seen = ink_a[core] & ink_b[there] & (off_a[core] | off_b[there])
+        if not seen.any():
+            return 0.0, 0.0
+        dy += yb - ya
+        y0, y1 = max(0, -dy), min(h, h - dy)
+        ua, da = up_a[y0:y1, core][:, seen], down_a[y0:y1, core][:, seen]
+        ub, db = up_b[y0 + dy:y1 + dy, there][:, seen], down_b[y0 + dy:y1 + dy, there][:, seen]
+        both = (ua > 0) & (ub > 0)
+        alike = both & (2 * (np.minimum(ua, ub) + np.minimum(da, db)) + thin >= np.maximum(ua + da, ub + db))
+        return float(both.any(axis=0).mean()), float(alike.any(axis=0).mean())
+
+    def flat(dy: int, dx: int) -> bool:
+        there = slice(core.start + dx, core.stop + dx)
+        seen = ink_a[core] & ink_b[there] & ~off_a[core] & ~off_b[there]
+        dy += yb - ya
+        y0, y1 = max(0, -dy), min(h, h - dy)
+        both = (up_a[y0:y1, core][:, seen] > 0) & (up_b[y0 + dy:y1 + dy, there][:, seen] > 0)
+        return seen.sum() < least or float(both.any(axis=0).mean()) >= REPEAT_FLAT
+
+    # every second shift, then the ones around the best: a cell is a quarter of a millimetre
+    tried = {(dy, dx): at(dy, dx) for dy in range(-dy_max, dy_max + 1, 2) for dx in range(-dx_max, dx_max + 1, 2)}
+    order = sorted(tried, key=lambda k: -sum(tried[k]))
+    dy0, dx0 = next((k for k in order if flat(*k)), order[-1])
+    near = {(dy0 + i, dx0 + j) for i in (-1, 0, 1) for j in (-1, 0, 1) if abs(dx0 + j) <= dx_max}
+    return max((at(*k) for k in near if k == (dy0, dx0) or flat(*k)), key=sum)
 
 
-def _alike(a: np.ndarray, b: np.ndarray) -> float:
-    """1 - rms(a - b) / rms(a) over the columns both have, each less its median: 1 for the
-    same curve, ~0 or below for another lead (shape and amplitude must both agree)."""
-    ok = np.isfinite(a) & np.isfinite(b)
-    if ok.sum() < 20:
-        return 0.0
-    a, b = a[ok] - np.median(a[ok]), b[ok] - np.median(b[ok])
-    ra = float(np.sqrt(np.mean(a ** 2)))
-    return 0.0 if ra == 0 else 1.0 - float(np.sqrt(np.mean((a - b) ** 2))) / ra
+def rhythm_repeats(strokes: np.ndarray, baselines: list[int], px_per_mm: float, spec: LayoutSpec) -> bool | None:
+    """Do the layout's rhythm strips repeat their panel cells? A strip of lead L shows, over the seconds of L's
+    panel cell, the same curve as that cell (``_shared_ink``). True: every strip does. False: one does not.
+    None: the doctor says - no strip has its lead in the panels, the rows do not fit the layout, there is too
+    little to compare, or a strip is in between (its curve is there, but a tall wave of the neighbour row
+    drawn through its small QRS leaves little of the strokes).
 
-
-def rhythm_repeats(strokes: np.ndarray, baselines: list[int], px_per_mm: float,
-                   spec: LayoutSpec) -> tuple[float, float] | None:
-    """How well the layout's rhythm strips repeat their panel cells. A strip of lead L shows,
-    over the seconds of L's panel cell, the same curve as that cell: (worst such match, worst
-    margin over the strip's other quarters against the same panel row). None: no strip has
-    its lead in the panels, or the rows do not fit the layout."""
+    D423: the curves used to be compared by the mean height of all the ink in a row's band; a deep wave of the
+    neighbour row in the band made the same lead look like another one, and 27 of 33 drawn 3x4 + 3 strips
+    pages were read as 6x2, the leads mixed up."""
     n_panel, n_cols = len(spec.rows), spec.n_columns
     if not spec.rhythm or len(baselines) != n_panel + len(spec.rhythm):
         return None
@@ -157,34 +207,26 @@ def rhythm_repeats(strokes: np.ndarray, baselines: list[int], px_per_mm: float,
              for p, row in enumerate(spec.rows) if lead in row]
     if not cells:
         return None
-    pitch = float(np.median(np.diff(baselines)))
-    raw = _row_curves(strokes, baselines, max(2, int(0.5 * pitch)))
-    inked = np.isfinite(raw)
-    if not inked.any(axis=1).all():
+    half = max(2, int(0.5 * float(np.median(np.diff(baselines)))))
+    spans = []
+    for b in baselines:
+        cols = np.flatnonzero(strokes[max(0, b - half):b + half].any(axis=0))
+        if cols.size:
+            spans.append((cols[0], cols[-1]))
+    if len(spans) < len(baselines):
         return None
-    # Each row on its own time axis, start to end: a page straightened from a photo can be
-    # sheared, its rows starting a few mm apart (27 px over six rows on a synthetic photo).
-    spans = [(np.flatnonzero(r)[0], np.flatnonzero(r)[-1]) for r in inked]
-    width = int(np.median([b - a for a, b in spans]))
-    if width < 10 * px_per_mm * n_cols:
+    x0, x1 = (float(np.median([s[i] for s in spans])) for i in (0, 1))
+    seg = (x1 - x0) / n_cols
+    if seg < 10 * px_per_mm:
         return None
-    curves = np.full((len(baselines), width), np.nan)
-    for i, (a, b) in enumerate(spans):
-        src = np.linspace(a, b, width)
-        row = _filled(raw[i, a:b + 1])
-        curves[i] = np.interp(src, np.arange(a, b + 1), row)
-        curves[i][~np.interp(src, np.arange(a, b + 1), np.isfinite(raw[i, a:b + 1]).astype(float)).astype(bool)] = np.nan
-    x0, seg = 0.0, width / n_cols
-
-    shift, sigma = int(round(REPEAT_SHIFT_MM * px_per_mm)), REPEAT_SMOOTH_MM * px_per_mm
-
-    def alike(r: int, p: int, c: int) -> float:
-        a0, a1 = int(x0 + c * seg), int(x0 + (c + 1) * seg)
-        return _alike_near(curves[r, a0:a1], curves[p, a0:a1], shift, sigma)
-
-    same = [alike(r, p, c) for r, p, c in cells]
-    margin = [alike(r, p, c) - max(alike(r, p, o) for o in range(n_cols) if o != c) for r, p, c in cells]
-    return min(same), min(margin)
+    k = max(1, int(round(px_per_mm / REPEAT_PER_MM)))
+    out = []
+    for r, p, c in cells:
+        a, b = (_band(strokes, baselines[i], half, int(x0 + c * seg), int(seg), k) for i in (r, p))
+        out.append(_shared_ink(a, b, px_per_mm / k, REPEAT_SHIFT_MM))
+    if any(v is not None and 0.5 * sum(v) < REPEAT_NONE and v[0] < REPEAT_THERE for v in out):
+        return False
+    return True if all(v is not None and 0.5 * sum(v) >= REPEAT_SAME for v in out) else None
 
 
 def _by_repeats(names: list[str], ink: np.ndarray, base: list[int], px_per_mm: float, stroke_min_height_mm: float,
@@ -198,14 +240,11 @@ def _by_repeats(names: list[str], ink: np.ndarray, base: list[int], px_per_mm: f
     strokes = long_stroke_mask(ink, px_per_mm, min_height_mm=stroke_min_height_mm, bridge_mm=stroke_bridge_mm,
                                exclude_boxes=exclude_boxes)
     rep = rhythm_repeats(strokes, base, px_per_mm, specs[with_rhythm[0]])
-    if rep is None:
-        return (without[0] if without else None), False
-    same, margin = rep
-    if same >= REPEAT_SAME and margin >= REPEAT_MARGIN:
+    if rep:
         return with_rhythm[0], True
-    if (same < REPEAT_NONE or margin < REPEAT_NO_MARGIN) and without:
-        return without[0], True
-    return (with_rhythm[0] if not without or same >= 0.5 * (REPEAT_SAME + REPEAT_NONE) else without[0]), False
+    if without:
+        return without[0], rep is False
+    return (with_rhythm[0] if rep is not False else None), False
 
 
 def detect_layout(ink: np.ndarray, px_per_mm: float, *, pitch_tol: float = 0.1,

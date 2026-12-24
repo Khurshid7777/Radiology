@@ -58,7 +58,7 @@ from ecgscan.io import ImageRefused, _mime, flat_field, load_image, paper_level
 from ecgscan.layout import get_layout
 from ecgscan.layout.detect import detect_layout
 from ecgscan.layout.devices import device_profile
-from ecgscan.layout.panels import frame_page, panels
+from ecgscan.layout.panels import frame_page, panels, pulses_before_rows
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
 from ecgscan.segmentation import TraceMask, make_segmenter
@@ -854,13 +854,17 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                 warnings.append("LAYOUT_UNCERTAIN")
         elif guess.uncertain and guess.name:
             warnings.append("LAYOUT_UNCERTAIN")
+            if guess.repeats_open:      # D423: the other layout with as many rows names the leads otherwise
+                warnings.append("LAYOUT_TWO_WAYS")
     mine = {"confirmed_by_user": bool(hints.layout), "device_profile_id": profile_id}
     frame = None
     if layout_name is not None:
         spec = get_layout(layout_name)
-        frame = frame_page(spec, guess.baselines, long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge,
-                                                            exclude_boxes=pulse_boxes), ppm,
-                           [p.x_right for p in pulses])
+        strokes = long_stroke_mask(ink, ppm, min_height_mm=stroke_h, bridge_mm=bridge, exclude_boxes=pulse_boxes)
+        # D423: a wave taken for a pulse does not say where the rows start; a noisy trace is in short pieces.
+        before = pulses_before_rows(pulses, strokes, guess.baselines, ppm)
+        frame = frame_page(spec, guess.baselines, strokes, ppm, [p.x_right for p in before],
+                           long_stroke_mask(ink, ppm, 4.0, 0.0, bridge_mm=1.0, min_piece_mm=1.0, exclude_boxes=pulse_boxes))
     dbg.frame = frame
     if (frame is not None and not hints.layout and "LAYOUT_UNCERTAIN" in warnings and not guess.repeats_open and not guess.drift
             and profile_id is None and abs(frame.pitch_px / ppm - spec.row_pitch_mm) <= cfg["layout"]["pitch_tolerance"] * spec.row_pitch_mm):

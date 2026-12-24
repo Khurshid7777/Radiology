@@ -55,6 +55,7 @@ from cardiolens.layer1_ingestion.known_page import (
 from cardiolens.layer1_ingestion.known_page import NOTE as KNOWN_PAGE_NOTE
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
+    LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
@@ -440,6 +441,8 @@ def run_pipeline(
     # The scanner's own lead checks disagree and the CardioLens readers could not read it
     # better (D181: ECG-Image-Kit pages read with a known scale, rate 124 as 89, no gate).
     leads_inconsistent = sig.provenance.digitized and LEADS_INCONSISTENT_NOTE in sig.provenance.notes
+    # Six rows, two layouts possible: whose curve is whose is not known (D423).
+    layout_open = sig.provenance.digitized and LAYOUT_OPEN_NOTE in sig.provenance.notes
     # Grid lines stripped out of the trace before a layout was found (D188).
     grid_in_trace = sig.provenance.digitized and GRID_IN_TRACE_NOTE in sig.provenance.notes
     # Read only by the scanner's photo segmenter after the main one refused it (D231, scanner R5).
@@ -470,8 +473,8 @@ def run_pipeline(
         limbs_or_lag = page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
                                        cfg.quality.photo_min_einthoven_r)
     bad_photo = not no_ecg and not bad_units and (
-        scale_conflict or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible or readers_disagree
-        or unseen or other_strip or unnamed or rows_overlap or coarse_photo or limbs_or_lag)
+        scale_conflict or layout_open or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible
+        or readers_disagree or unseen or other_strip or unnamed or rows_overlap or coarse_photo or limbs_or_lag)
     if bad_photo:
         lag = photo["panel_lag_ms"] if photo else None
         ein = (photo_aligned or photo)["einthoven_r"] if photo else None
@@ -479,6 +482,9 @@ def run_pipeline(
                               or coarse_photo, lag, cfg.quality.photo_max_panel_lag_ms)
         why_ru, why_uz = (("масштаб не определён: сетка и калибровочный импульс расходятся",
                            "masshtab aniqlanmadi: to'r va kalibrlash impulsi mos emas") if scale_conflict else
+                          ("шесть рядов: не ясно, это 6×2 или 3×4 с тремя полосами ритма, от этого зависят имена отведений",
+                           "olti qator: 6×2 mi yoki uchta ritm tasmali 3×4 mi — aniq emas, tarmoqlar nomi shunga bog'liq")
+                          if layout_open else
                           ("отведения на снимке не согласуются между собой",
                            "suratdagi tarmoqlar o'zaro mos emas") if leads_inconsistent else
                           ("линии сетки пришлось убирать из кривой",
@@ -507,7 +513,7 @@ def run_pipeline(
         on_screen = any(n.startswith("device screen photo") for n in sig.provenance.notes)
         what_ru, what_uz = ("экран", "ekran") if on_screen else ("лист", "varaq")
         # D192: the retake advice follows the reason, not one line for all.
-        tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "flat" if leads_inconsistent else
+        tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "file" if layout_open else "flat" if leads_inconsistent else
                                      "grid" if grid_in_trace else
                                      "whole" if unseen else "names" if other_strip else "rows" if rows_overlap else
                                      "names" if unnamed else
@@ -841,6 +847,8 @@ RETAKE_TIPS = {
               "uni yuboring")),
     "rows": ("переснимать не нужно: пришлите файл или PDF с аппарата либо запишите ЭКГ с усилением 5 мм/мВ",
              "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring yoki EKGni 5 mm/mV kuchaytirishda yozing"),
+    "file": ("переснимать не нужно: пришлите файл или PDF с аппарата",
+             "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring"),
     "names": ("сверьте подписи отведений на листе: читаются только 12 стандартных",
               "varaqdagi tarmoq yozuvlarini tekshiring: faqat 12 ta standart tarmoq o'qiladi"),
     "whole": ("снимите весь лист так, чтобы ничто не закрывало кривую",

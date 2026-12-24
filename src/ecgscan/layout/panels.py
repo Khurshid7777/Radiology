@@ -92,25 +92,71 @@ def fill_gaps(baselines: list[int], pitch_px: float | None, tol: float = 0.15) -
     return out
 
 
+def pulses_before_rows(pulses: list, strokes: np.ndarray, baselines: list[int], px_per_mm: float,
+                       trace_mm: float = 10.0) -> list:
+    """D423: the pulses that can mark where the rows start. Calibration pulses stand one above another before
+    the rows. A "pulse" with ``trace_mm`` of its row's trace to its left, or to the right of the pulses' column,
+    is a wave taken for one (3 mm tall, a flat top): every row then started after it, and a 6x2 page was read
+    0.3-2.4 s late, its first column ending in the second."""
+    if len(baselines) == 0 or not pulses:
+        return list(pulses)
+    rows = np.sort(np.asarray(baselines, float))
+    half = int(0.45 * float(np.median(np.diff(rows)))) if len(rows) > 1 else int(12 * px_per_mm)
+    before = []
+    for p in sorted(pulses, key=lambda q: q.x_left):
+        yb = int(rows[int(np.argmin(np.abs(rows - p.bottom)))])
+        left = strokes[max(0, yb - half):yb + half + 1, :max(0, int(p.x_left - px_per_mm))]
+        if left.size == 0 or left.any(axis=0).sum() < trace_mm * px_per_mm:
+            before.append(p)
+    columns: list[list] = []
+    for p in before:
+        if columns and p.x_left < columns[-1][0].x_right:
+            columns[-1].append(p)
+        else:
+            columns.append([p])
+    if not columns:
+        return []
+    most = max(len(c) for c in columns)
+    k = next(i for i, c in enumerate(columns) if 2 * len(c) >= most)
+    return [p for c in columns[:k + 1] for p in c]
+
+
 def trace_start(strokes: np.ndarray, baselines: list[float], px_per_mm: float, pulse_right: list[int],
                 band_mm: float = 2.5, agree_mm: float = 1.5) -> tuple[float, float | None]:
     """(x0, ink right end): first/last long-stroke ink within ``band_mm`` of each baseline
-    (after any calibration pulse); the start that rows agree on, the median end."""
+    (after any calibration pulse); the start that rows agree on, the median end.
+
+    D423: a trace that begins off its baseline enters the band late, and two such rows confirm each other (or
+    all of them begin with the next column). The start is looked for over the rows' whole height too; an
+    earlier one is taken."""
+    tol = agree_mm * px_per_mm
+    starts, ends = _row_ends(strokes, baselines, int(round(band_mm * px_per_mm)), px_per_mm, pulse_right)
+    if not starts:
+        return 0.0, None
+    x0 = _common_start(starts, tol)
+    if len(baselines) > 1:
+        half = int(0.45 * float(np.median(np.diff(np.sort(np.asarray(baselines, float))))))
+        whole = _common_start(_row_ends(strokes, baselines, half, px_per_mm, pulse_right)[0], tol)
+        if x0 - whole > tol:
+            x0 = whole
+    return x0, float(np.median(ends))
+
+
+def _row_ends(strokes: np.ndarray, baselines: list[float], band: int, px_per_mm: float,
+              pulse_right: list[int]) -> tuple[list[int], list[int]]:
+    """Per row, the first and the last column with ink within ``band`` px of its baseline, after the pulse."""
     h, w = strokes.shape
     starts, ends = [], []
-    band = int(round(band_mm * px_per_mm))
+    after = [p for p in pulse_right if p < w * 0.3]
     for yb in baselines:
         y0, y1 = max(0, int(yb) - band), min(h, int(yb) + band + 1)
         cols = np.flatnonzero(strokes[y0:y1].any(axis=0))
-        after = [p for p in pulse_right if p < w * 0.3]
         if after:
             cols = cols[cols > max(after) + int(0.5 * px_per_mm)]
         if cols.size:
             starts.append(cols[0])
             ends.append(cols[-1])
-    if not starts:
-        return 0.0, None
-    return _common_start(starts, agree_mm * px_per_mm), float(np.median(ends)) if ends else None
+    return starts, ends
 
 
 def _common_start(starts: list[int], tol_px: float) -> float:
@@ -125,12 +171,33 @@ def _common_start(starts: list[int], tol_px: float) -> float:
     return float(np.median(s))
 
 
+def earlier_start(x0: float, pieces: np.ndarray, rows: list[int], px_per_mm: float, pulse_right: list[int],
+                  agree_mm: float = 1.5) -> float:
+    """D423: the rows' start read from short pieces of trace, when it is earlier than ``x0`` and a third of the rows
+    (at least two) agree on it. The mask breaks a noisy trace into pieces shorter than a "long stroke": the first column of a
+    6x2 page was not seen at all and the page began with its second (19841: 125 mm late). Only with the pulses'
+    column found: without it a piece at the left edge could be anything."""
+    if len(pulse_right) < 2 or len(rows) < 2:
+        return x0
+    tol = agree_mm * px_per_mm
+    half = int(0.45 * float(np.median(np.diff(rows))))
+    starts = sorted(_row_ends(pieces, rows, half, px_per_mm, pulse_right)[0])
+    for i, x in enumerate(starts):
+        same = [y for y in starts[i:] if y - x <= tol]
+        if len(same) >= max(2, len(rows) / 3):
+            start = float(np.median(same))
+            return start if x0 - start > tol else x0
+    return x0
+
+
 def frame_page(layout: LayoutSpec, baselines: list[int], strokes: np.ndarray, px_per_mm: float,
-               pulse_right: list[int]) -> PageFrame | None:
+               pulse_right: list[int], pieces: np.ndarray | None = None) -> PageFrame | None:
     rows = pick_rows(baselines, layout.n_trace_rows, layout.row_pitch_mm * px_per_mm)
     if rows is None:
         return None
     x0, x_end = trace_start(strokes, rows, px_per_mm, pulse_right)
+    if pieces is not None and x_end is not None:
+        x0 = earlier_start(x0, pieces, rows, px_per_mm, pulse_right)
     implied = None
     pitch = float(np.median(np.diff(rows))) if len(rows) > 1 else layout.row_pitch_mm * px_per_mm
     if layout.panel_gap_mm > 0:

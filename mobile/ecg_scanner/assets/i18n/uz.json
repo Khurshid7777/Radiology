@@ -35,6 +35,7 @@
   "warning.NARROW_FILTER": "Lentada yozuv chastotasini toraytiruvchi filtr yoqilgan (sarlavhaga ko‘ra): tishchalar amplitudasi va ST segmenti buzilgan bo‘lishi mumkin.",
   "warning.MIXED_GAIN": "V1–V6 ko‘krak tarmoqlari boshqa masshtabda bosilgan (aralash kuchaytirish) — ularning amplitudalari qayta hisoblandi.",
   "warning.LAYOUT_UNCERTAIN": "Ulanishlar joylashuvi ishonchsiz aniqlandi — yozuvlarni tekshiring.",
+  "warning.LAYOUT_TWO_WAYS": "Varaqda olti qator bor, egri chiziqlardan bu 6×2 mi yoki uchta ritm tasmali 3×4 mi — aniq emas. Tarmoqlar nomi shunga bog‘liq — joylashuvni o‘zingiz tanlang.",
   "warning.LABEL_ORDER_CONFLICT": "Ulanishlar yozuvlari kutilgan joylashuvga mos emas.",
   "warning.LIMB_LEADS_INCONSISTENT": "Qo‘l-oyoq ulanishlari bir-biriga mos kelmaydi — chiziqlar ustma-ustligini tekshiring.",
   "warning.TRACE_GAPS": "Ba’zi chiziqlarda bo‘shliqlar bor — ular to‘ldirilmagan.",
