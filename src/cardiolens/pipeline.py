@@ -273,6 +273,10 @@ def run_pipeline(
     r_times = [r / sig.sampling_rate_hz for r in (m.r_peaks_samples or [])]
     coupling = pacing_spike_coupling(spike_times, r_times)
     ml_coupling = pacing_spike_coupling(ml_spike_times, r_times)
+    # D424: a page with six leads side by side (6x2, 12x1) shows a narrow QRS's upstroke in six leads at once, like a spike:
+    # healthy people were named paced. Read off a photo, pacing needs the wide QRS it makes.
+    if sig.provenance.digitized and (m.intervals.qrs_ms or 0) < SAID_PACED_QRS_MIN_MS:
+        ml_coupling = 0.0
     single = pacing_ratio >= cfg.pacing.spike_ratio_min and coupling >= cfg.pacing.coupling_min
     # Atrial pacing (D98): the spike precedes its QRS by the AV delay, beyond the coupling
     # window; beats whose detection was moved off such a spike are the paced ones.
@@ -1589,7 +1593,7 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
                    label_uz=f"Ritm pauzasi {m.max_rr_ms:.0f} ms (RR ×{m.pause_ratio})",
                    evidence=ev, confidence=0.8, critical=m.max_rr_ms >= pc.critical_ms)
 
-SAID_PACED_QRS_MIN_MS = 120.0   # D406: a ventricular-paced QRS is wide; narrower — the patient's own beats
+SAID_PACED_QRS_MIN_MS = 120.0   # D406, D424: a ventricular-paced QRS is wide; narrower — the patient's own beats
 _PACED_EXCLUDES = ("lbbb", "rbbb", "wide_qrs_nonspecific", "lvh", "lvh_probable",
                    "first_degree_av_block", "sinus_rhythm", "left_axis_deviation", "st_depression",
                    "t_inversion", "secondary_st_t_change", "pathological_q_waves", "brugada_pattern",
