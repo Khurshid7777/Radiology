@@ -16,6 +16,7 @@ from typing import Any
 from cardiolens.contracts.features import Measurements
 from cardiolens.contracts.findings import Evidence, Finding, FindingSet
 from cardiolens.contracts.signal import SignalRepresentation
+from cardiolens.layer3_measure.measure import PR_STD_DISSOCIATION_MS, cut_windows
 from cardiolens.layer4_findings.hypertrophy import hypertrophy_findings
 from cardiolens.layer4_findings.p_consistency import p_window_consistency
 
@@ -466,6 +467,9 @@ def _near_150(hr) -> bool:
     return hr is not None and SVT_FLUTTER_BAND_BPM[0] <= hr <= SVT_FLUTTER_BAND_BPM[1]
 
 
+PR_MIN_BEATS_CUT = 3
+
+
 def pr_findings(sig: SignalRepresentation, m: Measurements, norms: dict[str, Any], fs: FindingSet) -> None:
     """The PR rule (AV block I / borderline PR). Also run again after an AF is withdrawn (D371)."""
     is_pediatric = norms.get("age_group") == "pediatric"
@@ -476,6 +480,10 @@ def pr_findings(sig: SignalRepresentation, m: Measurements, norms: dict[str, Any
     p_present = (m.p_wave_ratio is None or m.p_wave_ratio >= 0.5
                  or (m.p_onset_ratio or 0.0) >= 0.5)
     in_af = "atrial_fibrillation" in fs.codes()
+    # D422: a page with lead II cut short leaves two to six beats to take the PR from, and the median of three that differ by
+    # 60-100 ms is no PR: it is named only when they agree.
+    if cut_windows(sig) and ((m.pr_beats or 0) < PR_MIN_BEATS_CUT or (m.pr_std_ms or 0.0) >= PR_STD_DISSOCIATION_MS):
+        return
     if (iv.pr_ms is not None and pr_hi and iv.pr_ms > pr_hi and p_present
             and not in_af and m.av_dissociation is not True):
         # Two levels in adults (D150): a PR within the measurement's own spread above the

@@ -978,11 +978,12 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
     if m.atrial_rate_bpm is not None or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX):
         return False               # D359: flutter waves or f-waves are seen — the "P" may be an F wave
     from cardiolens.layer3_measure.atrial_map import LEADS, conducted_p
+    from cardiolens.layer3_measure.measure import cut_windows
 
     cache = {} if cache is None else cache
     if "f" not in cache:
         cache["f"] = conducted_p({ln: sig.lead(ln) for ln in LEADS if ln in sig.lead_names},
-                                 m.r_peaks_samples or [], sig.sampling_rate_hz)
+                                 m.r_peaks_samples or [], sig.sampling_rate_hz, cut_windows(sig))
     f = cache["f"]
     if (f is None or f["share"] < AF_SAME_P_SHARE or f["pr_iqr_s"] is None or f["pr_iqr_s"] > AF_SAME_P_PR_IQR_S
             or f["shape_ii"] is None or f["shape_ii"] < AF_SAME_P_SHAPE_II
