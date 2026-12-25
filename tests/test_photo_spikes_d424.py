@@ -56,6 +56,14 @@ def test_a_digital_record_keeps_its_spikes_at_any_width(monkeypatch, qrs_ms):
     assert told[0]                                        # the measurement still hears of the spikes
 
 
+@pytest.mark.parametrize("qrs_ms", [None, 80.0])
+def test_a_digital_record_is_paced_by_the_many_lead_path_alone(monkeypatch, qrs_ms):
+    """18247, 15234: digital paced records named by this path only, with the QRS measured under 120 ms."""
+    _with_qrs(monkeypatch, qrs_ms)
+    monkeypatch.setattr(pipeline, "pacing_spike_ratio", lambda sig: 0.0)
+    assert "paced_rhythm" in run_pipeline(_record(90, False), mode="A").findings.codes()
+
+
 def test_the_measurement_of_a_page_still_hears_of_spikes(monkeypatch):
     """Without them a paced QRS of 244 ms was measured as 91 ms (21578, 12x1) and the pacing was lost."""
     told = _with_qrs(monkeypatch, 80.0)
