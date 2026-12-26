@@ -17,6 +17,7 @@ SILENT = {"supraventricular_tachycardia", "atrial_fibrillation", "possible_atria
           "wide_qrs_tachycardia"}
 FLUTTER = "164890007"
 GEORGIA_OTHERS = 9013
+RUN = 4088                 # records of the acceptance list, the copies included
 
 
 def possible(r: dict) -> bool:
@@ -63,4 +64,6 @@ def score(rows: list[dict]) -> dict:
 
 if __name__ == "__main__":
     records = [json.loads(line) for name in sys.argv[1:] for line in Path(name).read_text(encoding="utf-8").splitlines()]
+    if len(records) != RUN or len({r["name"] for r in records}) != RUN:
+        sys.exit(f"an incomplete or doubled run: {len(records)} records, {RUN} expected - no result")
     print(json.dumps(score(records), ensure_ascii=False, indent=1))
