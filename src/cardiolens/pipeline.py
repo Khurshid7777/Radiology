@@ -385,6 +385,7 @@ def run_pipeline(
     _withhold_rhythm_without_strip(sig, findings, audit)
     _irregular_wording(findings, audit)          # D390: after every rhythm rule and withdrawal
     _possible_wpw(sig, m, norms, findings, audit)          # D429: a line of its own, nothing reads it
+    _possible_svt(sig, m, norms, findings, audit)          # D431: likewise
     # Signal-organization gate (§5) — after all finding emission. If the QRS complexes
     # are not self-consistent, R-peaks (hence HR, intervals, rhythm) are unreliable:
     # withhold the findings and report poor quality; mode B escalates.
@@ -690,7 +691,7 @@ def run_pipeline(
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
-        findings.findings = [f for f in findings.findings if f.code != POSSIBLE_WPW]
+        findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT)]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
     # a mis-read digit in the header must not withhold our numbers, so it never gates.
     dev = sig.provenance.device_measurements
@@ -1570,6 +1571,34 @@ def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin" + ("ni" if no_pr else " va PR intervalini") + " tekshiring",
         evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
+
+
+SVT_NET = False                 # D431: not accepted yet
+POSSIBLE_SVT = "possible_svt"
+SVT_NET_MIN_P = 0.5             # D431: set by the tuning
+SVT_MIN_HR = 100.0
+_SVT_SILENT = frozenset({"supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
+                         "atrial_flutter", "paced_rhythm", "ventricular_fibrillation"})
+
+
+def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D431: "possible atrial or other supraventricular tachycardia, check the P" at 100/min and more, when no rule named a
+    tachycardia of its own. As the possible WPW: a separate code that no rule, alert or ST context reads."""
+    from cardiolens.ml.svt_check import svt_probability
+
+    hr = m.heart_rate_bpm
+    if (not SVT_NET or hr is None or not hr >= SVT_MIN_HR or norms.get("age_group") == "pediatric"
+            or findings.codes() & (_SVT_SILENT | _VT_FAMILY)):
+        return
+    p = svt_probability(sig)
+    if p is None or not p >= SVT_NET_MIN_P:
+        return
+    findings.findings.append(Finding(
+        code=POSSIBLE_SVT, group="rhythm",
+        label_ru="Возможна предсердная или другая наджелудочковая тахикардия — проверьте зубцы P",
+        label_uz="Bo'lmacha yoki boshqa supraventrikulyar taxikardiya ehtimoli bor — P tishchalarini tekshiring",
+        evidence=[Evidence(feature="svt_net_p", value=f"{p:.2f}")], confidence=0.5))
+    audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
