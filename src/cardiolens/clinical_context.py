@@ -109,11 +109,12 @@ def advise(symptoms: list[str], onset: str | None, codes: set[str], labels: dict
                 "kerak.", True))
 
     if "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable and "possible_svt" in codes:   # D431
+        wpw = "possible_wpw" in codes
         out.append(Advice(
-            "Сердцебиение, а на ЭКГ возможна наджелудочковая тахикардия: ЭКГ снята во время частого ритма, покажите её "
-            "кардиологу.",
-            "Yurak urishi, EKGda esa supraventrikulyar taxikardiya ehtimoli bor: EKG tez ritm paytida olingan, uni "
-            "kardiologga ko'rsating.", False))
+            "Сердцебиение, а на ЭКГ возможна наджелудочковая тахикардия" + (" и преэкзитация (WPW)" if wpw else "")
+            + ": ЭКГ снята во время частого ритма, покажите её кардиологу.",
+            "Yurak urishi, EKGda esa supraventrikulyar taxikardiya" + (" va preeksitatsiya (WPW)" if wpw else "")
+            + " ehtimoli bor: EKG tez ritm paytida olingan, uni kardiologga ko'rsating.", False))
     elif "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable and "possible_wpw" in codes:   # D429
         out.append(Advice(
             "Сердцебиение, а на ЭКГ возможна преэкзитация (WPW): покажите ЭКГ кардиологу. Нужна и запись во время "

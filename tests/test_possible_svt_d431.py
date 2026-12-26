@@ -60,7 +60,7 @@ def test_silent_below_the_threshold_without_a_model_and_on_nan(monkeypatch, p):
 
 
 @pytest.mark.parametrize("code", ["supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
-                                  "atrial_flutter", "paced_rhythm", "wide_qrs_tachycardia", "ventricular_tachycardia"])
+                                  "atrial_flutter", "paced_rhythm", "pacemaker_said", "wide_qrs_tachycardia", "ventricular_tachycardia"])
 def test_silent_beside_another_named_tachycardia(monkeypatch, code):
     assert _run(monkeypatch, 0.99, (code,))[0].codes() == {code}
 
@@ -92,6 +92,8 @@ def test_on_a_whole_record_only_the_line_and_the_confidence_change(monkeypatch, 
         out[on] = P.run_pipeline(_record(st_uv=st_uv), mode="B")
     off, on = out[False], out[True]
     assert "possible_svt" in on.findings.codes()
+    assert bool(off.safety.alerts) == bool(st_uv)                            # there is an alert to lose
+    assert on.report.mode != "B"                                             # a doctor reads it
     assert [f.model_dump() for f in on.findings.findings if f.code != "possible_svt"] == [
         f.model_dump() for f in off.findings.findings]
     assert on.safety.alerts == off.safety.alerts and on.causal_graph.critical_flags == off.causal_graph.critical_flags
@@ -106,6 +108,21 @@ def test_the_advice_does_not_contradict_the_line():
     assert len(beats) == 1 and "аритмии нет" not in beats[0].ru and "наджелудочковая" in beats[0].ru
     faint = advise(["syncope"], None, {"possible_svt"}, lab)
     assert len(faint) == 1 and faint[0].urgent and lab["possible_svt"] in faint[0].ru
+
+
+def test_the_advice_names_both_hints():
+    from cardiolens.clinical_context import advise
+
+    a = advise(["palpitations"], None, {"possible_svt", "possible_wpw"}, {})
+    assert len(a) == 1 and "наджелудочковая" in a[0].ru and "WPW" in a[0].ru and "WPW" in a[0].uz
+
+
+def test_a_ventricular_fibrillation_found_later_takes_the_line_away(monkeypatch):
+    monkeypatch.setattr(S, "svt_probability", lambda sig: 0.99)
+    monkeypatch.setattr(P, "detect_vf", lambda *a, **k: (True, []))
+    monkeypatch.setattr(P, "vf_is_harmonic", lambda *a, **k: False)
+    codes = P.run_pipeline(_record(), mode="A").findings.codes()
+    assert "ventricular_fibrillation" in codes and "possible_svt" not in codes
 
 
 def test_a_broken_or_missing_model_changes_nothing(monkeypatch, tmp_path):
@@ -137,3 +154,26 @@ def test_a_page_with_neither_lead_ii_nor_v1_gives_no_answer():
     assert S.svt_probability(sig) is None
     sig.provenance.lead_windows = {**{n: (0.0, 2.5) for n in LEADS}, "II": (0.0, 10.0)}
     assert S.svt_probability(sig) is not None
+
+
+def test_the_acceptance_is_scored_by_the_written_rules():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("svt_score", SRC.parents[1] / "tools" / "svt_check" / "score.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.SILENT == P._SVT_SILENT | P._VT_FAMILY
+
+    def rec(name, db, c, new=False, hr=120.0, **more):
+        return {"name": name, "db": db, "c": c, "at": False, "dx": [], "codes": [], "hr": hr, "new": new, "diff": [],
+                "long": False, **more}
+    good = ([rec(f"c{i}", "chap", "svt", i < 5) for i in range(10)] + [rec(f"g{i}", "geo", "svt", i < 4) for i in range(12)]
+            + [rec(f"t{i}", "geo", "st", i < 8) for i in range(500)] + [rec(f"s{i}", "sph", "st") for i in range(50)])
+    out = m.score(good)
+    assert out["accepted"] and out["chap"]["svt"] == (5, 10) and out["geo"]["st"] == (8, 500)
+    worse = [*good, rec("x", "geo", "oth", True)]                                          # 4 right of 13 in Georgia
+    assert not m.score(worse)["conditions"]["e: a third right in Georgia"] and not m.score(worse)["accepted"]
+    more = [*good, rec("JS09908", "chap", "svt", True), rec("w", "chap", "svt", codes=["wide_qrs_tachycardia"]),
+            rec("slow", "chap", "svt", hr=99.0), rec("e", "chap", "svt", hr=None, error="x")]
+    assert m.score(more)["chap"]["svt"] == (5, 11)          # the copy, the silenced and the slow are out; the error is a miss
+    assert not m.score([*good, rec("d", "geo", "st", diff=["alerts"])])["accepted"]
