@@ -121,3 +121,19 @@ def test_a_broken_or_missing_model_changes_nothing(monkeypatch, tmp_path):
         assert S.svt_probability(_record()) is None
     finally:
         S._session.cache_clear()
+
+
+def test_the_model_in_the_repository_calls_a_drawn_sinus_tachycardia_nothing():
+    pytest.importorskip("onnxruntime")
+    assert S.MODEL.exists() and S.MODEL.stat().st_size <= 2_000_000
+    p = S.svt_probability(_record(rate=115))
+    assert p is not None and 0.0 <= p < P.SVT_NET_MIN_P
+
+
+def test_a_page_with_neither_lead_ii_nor_v1_gives_no_answer():
+    pytest.importorskip("onnxruntime")
+    sig = _record()
+    sig.provenance.lead_windows = {n: (0.0, 2.5) for n in LEADS}
+    assert S.svt_probability(sig) is None
+    sig.provenance.lead_windows = {**{n: (0.0, 2.5) for n in LEADS}, "II": (0.0, 10.0)}
+    assert S.svt_probability(sig) is not None

@@ -1575,7 +1575,7 @@ def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
 
 SVT_NET = False                 # D431: not accepted yet
 POSSIBLE_SVT = "possible_svt"
-SVT_NET_MIN_P = 0.5             # D431: set by the tuning
+SVT_NET_MIN_P = 0.35            # D431: held-out folds, 100/min and more: 57 % of the unnamed SVT for 0.5 % of sinus tachycardias
 SVT_MIN_HR = 100.0
 _SVT_SILENT = frozenset({"supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
                          "atrial_flutter", "paced_rhythm", "ventricular_fibrillation"})

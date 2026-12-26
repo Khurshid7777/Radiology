@@ -1,4 +1,4 @@
-"""D426: train one network of the AF check, or join several into the site's file.
+"""D426: train one network of the AF check, or join several into the site's file (``export`` serves tools/svt_check too).
 
     python tools/af_check/train.py train --data <dir> --seed 13 --epochs 14 --out <dir>/w13.pt
     python tools/af_check/train.py export <dir>/w13.pt <dir>/w14.pt --out models/af_check/af_check_d426.onnx
