@@ -373,6 +373,7 @@ def run_pipeline(
     _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
     _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
+    _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -1491,6 +1492,35 @@ def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[
                                          confidence=0.6))
     _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     audit.append(f"[L4] AF withdrawn: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g}; dropped {dropped} (D426)")
+
+
+AF_NET_DOUBT = True             # D427
+_AF_SURE_RU = "Фибрилляция предсердий (нерегулярный ритм, отсутствие P)"
+_AF_SURE_UZ = "Bo'lmachalar fibrillyatsiyasi (notekis ritm, P yo'q)"
+_AF_DOUBT_RU = ("Возможна фибрилляция предсердий (ритм нерегулярен, но автоматически ФП не подтверждена): проверьте зубцы P — "
+                "если они есть, вероятнее экстрасистолы, предсердная тахикардия или АВ-блокада II степени")
+_AF_DOUBT_UZ = ("Bo'lmachalar fibrillyatsiyasi bo'lishi mumkin (ritm notekis, lekin BF avtomatik tasdiqlanmadi): P tishchalarini "
+                "tekshiring — ular bo'lsa, ekstrasistolalar, bo'lmacha taxikardiyasi yoki II darajali AV blokada ehtimoli ko'proq")
+
+
+def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D427: a confident AF is worded as a possible one when the network over the 12 leads sees neither AF nor flutter.
+    Only the wording and the confidence change. The code stays, so no alert, no other rule and no comparison with a
+    former ECG changes: a true AF the network does not recognise (1-2 % of them, D426) is still named."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    af = findings.by_code("atrial_fibrillation")
+    if (not AF_NET_DOUBT or af is None or not af.label_ru.startswith(_AF_SURE_RU)
+            or norms.get("age_group") == "pediatric" or findings.codes() & ({"paced_rhythm", "atrial_flutter"} | _VT_FAMILY)):
+        return
+    p = af_net_probability(sig)
+    if p is None or not p < AF_NET_MIN_P:          # NaN keeps the AF as it is
+        return
+    af.label_ru = af.label_ru.replace(_AF_SURE_RU, _AF_DOUBT_RU, 1)
+    af.label_uz = af.label_uz.replace(_AF_SURE_UZ, _AF_DOUBT_UZ, 1)
+    af.confidence = min(af.confidence, 0.5)
+    af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
+    audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
