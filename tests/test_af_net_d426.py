@@ -14,6 +14,22 @@ FS = 500
 LEADS = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 
 
+@pytest.fixture(autouse=True)
+def _rule_on(monkeypatch):
+    """The rule was not accepted and is off by default; its behaviour is still tested."""
+    monkeypatch.setattr(P, "AF_NET_WITHDRAW", True)
+
+
+def test_the_site_runs_without_the_rule():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(P.__file__).read_text(encoding="utf-8"))
+    got = [n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "AF_NET_WITHDRAW"]
+    assert got == [False]
+
+
+
 def _run(monkeypatch, codes, p, hr=80.0, age_group="adult"):
     monkeypatch.setattr(A, "af_net_probability", lambda sig: p)
     monkeypatch.setattr(P, "_pr_after_af_withdrawn", lambda *a, **k: None)

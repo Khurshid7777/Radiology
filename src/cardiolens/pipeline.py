@@ -1448,7 +1448,7 @@ def _af_withdrawn_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[st
                                                            for ln, (s_, i_) in got.items()) + f"; dropped {dropped} (D393)")
 
 
-AF_NET_WITHDRAW = True          # D426
+AF_NET_WITHDRAW = False         # D426: not accepted (true AF lost: Georgia 1.4 %, PTB-XL 2.4 %; the limit was 1 %)
 AF_NET_EVIDENCE = "af_net_p"
 AF_NET_MIN_P = 0.08             # D426: below it the AF is withdrawn; chosen on Chapman / PTB-XL records kept for tuning
 
