@@ -384,6 +384,7 @@ def run_pipeline(
         audit.append(f"[L4] pause ({pause.code}): max_rr={m.max_rr_ms} ms ratio={m.pause_ratio}")
     _withhold_rhythm_without_strip(sig, findings, audit)
     _irregular_wording(findings, audit)          # D390: after every rhythm rule and withdrawal
+    _possible_wpw(sig, m, norms, findings, audit)          # D429: a line of its own, nothing reads it
     # Signal-organization gate (§5) — after all finding emission. If the QRS complexes
     # are not self-consistent, R-peaks (hence HR, intervals, rhythm) are unreliable:
     # withhold the findings and report poor quality; mode B escalates.
@@ -1538,6 +1539,31 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     af.confidence = min(af.confidence, 0.5)
     af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
+
+
+WPW_NET = True                  # D429
+WPW_NET_MIN_P = 0.7             # D429: cross-validation by patient: 110 of 149 with the rule (66), new false 8 of 7370
+
+
+def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D429: "possible pre-excitation, check" when the network over the median beat sees it and the delta rule does not.
+    A code of its own that no rule, alert or ST context reads: a wrong call must not turn an ST elevation into a
+    secondary one, nor take a bundle-branch block away. Not for children, under a pacemaker or in a ventricular
+    tachycardia: a paced or ventricular QRS is slurred from its start too."""
+    from cardiolens.ml.wpw_check import wpw_probability
+
+    if (not WPW_NET or norms.get("age_group") == "pediatric"
+            or findings.codes() & ({"wpw_preexcitation", "paced_rhythm"} | _VT_FAMILY)):
+        return
+    p = wpw_probability(sig, m.r_peaks_samples)
+    if p is None or not p >= WPW_NET_MIN_P:
+        return
+    findings.findings.append(Finding(
+        code="possible_wpw", group="interval",
+        label_ru="Возможна преэкзитация (WPW) — проверьте дельта-волну и интервал PR",
+        label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin va PR intervalini tekshiring",
+        evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
+    audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
