@@ -134,7 +134,10 @@ def test_the_advice_on_a_faint_and_palpitations_does_not_contradict_the_line():
     from cardiolens.clinical_context import advise
 
     lab = {"possible_wpw": "Возможна преэкзитация (WPW)"}
-    assert not advise(["palpitations"], None, {"possible_wpw"}, lab)
+    beats = advise(["palpitations"], None, {"possible_wpw"}, lab)
+    assert len(beats) == 1 and "WPW" in beats[0].ru and "WPW" in beats[0].uz and "аритмии нет" not in beats[0].ru
+    assert "холтер" in beats[0].ru and "xolter" in beats[0].uz                    # the advice to record an attack stays
+    assert not advise(["palpitations"], None, {"possible_wpw", "atrial_fibrillation"}, lab)
     faint = advise(["syncope"], None, {"possible_wpw"}, lab)
     assert len(faint) == 1 and faint[0].urgent and lab["possible_wpw"] in faint[0].ru
 
