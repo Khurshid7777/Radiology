@@ -44,8 +44,8 @@ def test_the_rate_stays_beside_the_af_and_the_block_is_named_once(more, note):
                                P._AF_SURE_UZ + more[1] + (_AF_SLOW_UZ if note else ""))
     assert ru.startswith("Возможна фибрилляция предсердий" + more[0] + ":")
     assert uz.startswith("Bo'lmachalar fibrillyatsiyasi" + more[1] + " bo'lishi mumkin:")
-    assert ru.endswith("АВ-блокада II–III степени" if note else "АВ-блокада II степени")
-    assert ("II–III darajali AV blokada" if note else "yoki II darajali AV blokada") in uz
+    assert ru.endswith("; исключите АВ-блокаду II–III степени" if note else "или АВ-блокада II степени")
+    assert ("; II–III darajali AV blokadani istisno qiling" if note else "yoki II darajali AV blokada") in uz
     assert ru.count("блокад") == 1 and uz.count("blokada") == 1 and ru.count("зубцы P") == 1
     assert "отсутствие P" not in ru and "P yo'q" not in uz
 

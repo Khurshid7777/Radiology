@@ -1501,18 +1501,23 @@ _AF_SURE_UZ = "Bo'lmachalar fibrillyatsiyasi (notekis ritm, P yo'q)"
 
 def _af_doubt_label(ru: str, uz: str) -> tuple[str, str]:
     """The AF's label as a possible AF. What the site had added to it is kept in its place: the rate right after the
-    name (not after the AV block at the end), the slow-AF note as "II–III" instead of naming the block twice."""
+    name (not after the AV block at the end), the slow-AF note at the end, with the block named once."""
     from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
 
     slow = _AF_SLOW_RU in ru
     more_ru = ru[len(_AF_SURE_RU):].replace(_AF_SLOW_RU, "")
     more_uz = (uz[len(_AF_SURE_UZ):] if uz.startswith(_AF_SURE_UZ) else "").replace(_AF_SLOW_UZ, "")
-    degree = "II–III" if slow else "II"
+    if slow:
+        why_ru = "экстрасистолы или предсердная тахикардия; исключите АВ-блокаду II–III степени"
+        why_uz = ("ekstrasistolalar yoki bo'lmacha taxikardiyasi ehtimoli ko'proq; II–III darajali AV blokadani istisno "
+                  "qiling")
+    else:
+        why_ru = "экстрасистолы, предсердная тахикардия или АВ-блокада II степени"
+        why_uz = "ekstrasistolalar, bo'lmacha taxikardiyasi yoki II darajali AV blokada ehtimoli ko'proq"
     label_ru = (f"Возможна фибрилляция предсердий{more_ru}: ритм нерегулярен, но автоматически ФП не подтверждена; проверьте "
-                f"зубцы P — если они есть, вероятнее экстрасистолы, предсердная тахикардия или АВ-блокада {degree} степени")
+                f"зубцы P — если они есть, вероятнее {why_ru}")
     label_uz = (f"Bo'lmachalar fibrillyatsiyasi{more_uz} bo'lishi mumkin: ritm notekis, lekin BF avtomatik tasdiqlanmadi; P "
-                f"tishchalarini tekshiring — ular bo'lsa, ekstrasistolalar, bo'lmacha taxikardiyasi yoki {degree} darajali AV "
-                f"blokada ehtimoli ko'proq")
+                f"tishchalarini tekshiring — ular bo'lsa, {why_uz}")
     return label_ru, label_uz
 
 
