@@ -67,7 +67,50 @@ def test_a_demo_case_is_not_an_example(site):
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).json() == {"status": "not_recorded", "reason": "demo"}
 
 
-def test_a_mistaken_answer_is_taken_back(site):
+def test_a_mistaken_answer_is_deleted_and_the_others_stay(site, tmp_path, monkeypatch):
+    a, f = site["key-a"], tmp_path / "fb" / "wpw.jsonl"
+    other = _analyse(a, case="stemi")
+    a.post(f"/api/analysis/{other}/wpw", json={"answer": "no"})
+    before = f.read_bytes()
+    aid = _analyse(a)
+    a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"})
+    monkeypatch.setattr(learning, "MAX_BYTES", 10)                       # a full file still lets an answer go
+    assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "undo"}).json() == {"status": "recorded"}
+    assert f.read_bytes() == before and learning.counts() == {"yes": 0, "no": 1, "unreadable": 0}
+
+
+def test_answers_from_many_threads_are_all_kept(site):
+    from concurrent.futures import ThreadPoolExecutor
+    a = site["key-a"]
+    ids = [_analyse(a, case=c) for c in ("normal", "stemi")]
+    results = [service.get_analysis(i) for i in ids]
+    learning.record(results[1], "yes")
+    with ThreadPoolExecutor(6) as ex:
+        list(ex.map(lambda k: learning.record(results[0], ("yes", "undo")[k % 2]), range(30)))
+    assert learning.record(results[0], "no") == ""
+    assert learning.counts() == {"yes": 1, "no": 1, "unreadable": 0}
+
+
+def test_an_uploaded_file_is_an_example(site):
+    t = np.arange(5000) / 500
+    beat = sum(1000 * np.exp(-((t - c) / 0.012) ** 2) + 150 * np.exp(-((t - c - 0.25) / 0.04) ** 2) for c in np.arange(0.5, 10, 0.8))
+    names = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
+    csv = ",".join(names) + "\n" + "\n".join(",".join(f"{v * (0.5 + k / 12):.1f}" for k in range(12)) for v in beat)
+    a = site["key-a"]
+    r = a.post("/api/analyze", data={"sampling_rate_hz": "500", "unit": "uv", "mode": "A", "age_years": "50"},
+               files={"files": ("x.csv", csv.encode(), "text/csv")}).json()
+    assert a.post(f"/api/analysis/{r['analysis_id']}/wpw", json={"answer": "no"}).json() == {"status": "recorded"}
+
+
+def test_the_site_starts_without_the_encryption_package():
+    import subprocess
+    import sys
+    code = "import sys; sys.modules['cryptography'] = None; from cardiolens.feedback import learning; print(learning.read())"
+    out = subprocess.run([sys.executable, "-W", "ignore", "-c", code], check=False, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0 and out.stdout.strip() == "([], 0)", out.stderr
+
+
+def test_taking_back_the_only_answer(site):
     a = site["key-a"]
     aid = _analyse(a)
     for ans in ("yes", "undo"):
@@ -152,7 +195,7 @@ def test_a_changed_key_and_an_unreadable_file_do_not_break_the_summary(site, tmp
     assert a.get("/api/quality/summary").json()["wpw_examples"] == {"yes": 0, "no": 0, "unreadable": 1}
     monkeypatch.setenv("CARDIOLENS_LEARNING_PATH", str(tmp_path))         # a directory
     r = a.get("/api/quality/summary")
-    assert r.status_code == 200 and r.json()["wpw_examples"] == {"yes": 0, "no": 0, "unreadable": 0}
+    assert r.status_code == 200 and r.json()["wpw_examples"] == {"yes": 0, "no": 0, "unreadable": -1}
 
 
 def test_the_answer_changes_nothing_in_the_conclusion(site):

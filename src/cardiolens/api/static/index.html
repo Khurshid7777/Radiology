@@ -1626,22 +1626,22 @@ function renderWpw(d, unreliable, redraw) {
   drawWpw();
 }
 function drawWpw() {
-  const { named, said, why, busy, failed } = wpw, kept = said === 'yes' || said === 'no';
+  const { named, said, why, busy, failed, undoing } = wpw, not = undoing ? L('Не отменено', 'Bekor qilinmadi') : L('Не записано', 'Yozilmadi'), kept = said === 'yes' || said === 'no';
   $('wpwq').textContent = named ? L('WPW на этой ЭКГ:', 'Bu EKGda WPW:') : L('Не названо, а вы видите:', "Aytilmagan, siz esa ko'ryapsiz:");
   $('wpwyes').textContent = named ? L('Подтверждаю', 'Tasdiqlayman') : L('Здесь есть WPW', 'Bu yerda WPW bor');
   $('wpwno').textContent = L('WPW нет', "WPW yo'q");
   $('wpwundo').textContent = L('Отменить ответ', 'Javobni bekor qilish');
-  $('wpwnote').textContent = L('Для обучения сохраняется усреднённый комплекс ЭКГ с вашим ответом, без срока удаления. Снимок и ФИО не сохраняются.',
-    "O'rgatish uchun o'rtacha EKG kompleksi javobingiz bilan muddatsiz saqlanadi. Surat va F.I.Sh. saqlanmaydi.");
+  $('wpwnote').textContent = L('Если вы ответите, для обучения сохранится усреднённый комплекс ЭКГ с ответом, без срока удаления. Снимок и ФИО не сохраняются.',
+    "Javob bersangiz, o'rgatish uchun o'rtacha EKG kompleksi javob bilan muddatsiz saqlanadi. Surat va F.I.Sh. saqlanmaydi.");
   $('wpwno').classList.toggle('hidden', !named);
   $('wpwundo').classList.toggle('hidden', !kept);
   for (const b of ['wpwyes', 'wpwno', 'wpwundo']) $(b).disabled = !!busy;
-  $('wpwout').textContent = busy ? '…' : failed ? L('Не записано, попробуйте ещё раз', "Yozilmadi, yana urinib ko'ring")
-    : why ? L('Не записано', 'Yozilmadi') + (WPW_WHY[why] ? ': ' + L(...WPW_WHY[why]) : '') : said ? L(...WPW_SAID[said]) : '';
+  $('wpwout').textContent = busy ? '…' : failed ? not + L(', попробуйте ещё раз', ", yana urinib ko'ring")
+    : why ? not + (WPW_WHY[why] ? ': ' + L(...WPW_WHY[why]) : '') : said ? L(...WPW_SAID[said]) : '';
 }
 async function sendWpw(answer) {
   const st = wpw; if (!st.id || st.busy) return;
-  st.busy = true; st.why = ''; st.failed = false; drawWpw();
+  st.busy = true; st.why = ''; st.failed = false; st.undoing = answer === 'undo'; drawWpw();
   try {
     const r = await authed(`/api/analysis/${st.id}/wpw`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ answer }) });

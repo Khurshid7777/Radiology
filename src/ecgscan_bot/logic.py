@@ -306,6 +306,8 @@ def wpw_buttons(aid: str, body: dict | None, lang: str) -> list[tuple[str, str]]
 
 def wpw_reply(answer: str, why: str) -> str:
     """The text key of the bot's reply to an answer on WPW."""
+    if why and answer == "undo":
+        return "wpw_not_undone"
     if why:
         return {"child": "wpw_child", "gone": "wpw_gone", "unreadable": "wpw_unfit", "beats": "wpw_unfit",
                 "demo": "wpw_unfit"}.get(why, "wpw_failed")
