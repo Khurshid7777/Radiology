@@ -52,6 +52,7 @@ slow_wide_escape_rhythm:    {aha: av_conduction, snomed: [], scp: [], code15: []
 complete_av_block:          {aha: av_conduction, snomed: ["27885002"], scp: [3AVB], code15: []}
 second_degree_av_block_mobitz1: {aha: av_conduction, snomed: ["54016002"], scp: [], code15: []}   # D394
 wpw_preexcitation:          {aha: av_conduction, snomed: ["74390002"], scp: [WPW], code15: []}
+possible_wpw:               {aha: av_conduction, snomed: ["74390002", "195060002"], scp: [WPW], code15: []}   # D429: a hint, the delta rule stays silent
 lbbb:                       {aha: intraventricular_conduction, snomed: ["164909002", "733534002"], scp: [CLBBB], code15: ["LBBB"]}
 rbbb:                       {aha: intraventricular_conduction, snomed: ["59118001", "713427006"], scp: [CRBBB], code15: ["RBBB"]}
 wide_qrs_nonspecific:       {aha: intraventricular_conduction, snomed: ["698252002"], scp: [IVCD], code15: []}

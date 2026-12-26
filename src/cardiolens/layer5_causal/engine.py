@@ -144,6 +144,7 @@ def _standalone_codes() -> set[str]:
         "irregular_rhythm_p_before_qrs",   # D393
         "second_degree_av_block_mobitz1",  # D394
         "pacemaker_said",                  # D406: the doctor's word, not an artefact
+        "possible_wpw",                    # D429: a hint of the network, not an artefact
         "paced_rhythm",                    # D414: likewise; mode B has its own gate for it (policy.decide_mode)
     }
 
