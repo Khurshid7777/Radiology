@@ -70,6 +70,7 @@ from ecgscan_bot.logic import (
     toggle_symptom,
     watched_group,
     wpw_buttons,
+    wpw_reply,
 )
 from ecgscan_bot.texts import tr
 from ecgscan_service.agent import issue_agent_key, new_agent_id
@@ -1031,7 +1032,10 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
             return
         why = await asyncio.to_thread(api.wpw, *parsed)
         log.info("wpw answer: %s (%s)", parsed[1], why or "recorded")
-        await msg.answer(tr("wpw_not_kept" if why else "wpw_kept", user_lang(user)))
+        lang = user_lang(user)
+        undo = None if why or parsed[1] == "undo" else InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=tr("btn_wpw_undo", lang), callback_data=f"wp:undo:{parsed[0]}")]])
+        await msg.answer(tr(wpw_reply(parsed[1], why), lang), reply_markup=undo)
 
     @dp.callback_query(F.data.startswith("q:"))
     async def question_button(query: CallbackQuery) -> None:

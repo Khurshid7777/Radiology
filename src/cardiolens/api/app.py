@@ -662,7 +662,7 @@ def submit_feedback(analysis_id: str, fb: Feedback, who: str = Depends(site_acto
 
 
 class WpwAnswer(BaseModel):
-    answer: Literal["yes", "no"]
+    answer: Literal["yes", "no", "undo"]
 
 
 @app.post("/api/analysis/{analysis_id}/wpw")
@@ -676,10 +676,10 @@ def wpw_answer(analysis_id: str, body: WpwAnswer, who: str = Depends(site_actor)
 
 @app.get("/api/learning/wpw")
 def wpw_examples(who: str = Depends(actor)) -> Response:
-    """D430: the kept examples, one JSON per line — the clinic's key only (never an agent's or a Telegram sign-in)."""
-    if who.startswith(AGENT_KEY_PREFIX):
-        raise HTTPException(status_code=403, detail="not for agent keys")
-    text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in learning.examples())
+    """D430: the kept examples, one JSON per line — the owner's key only (never another clinic's, an agent's or a Telegram sign-in)."""
+    if who.startswith(AGENT_KEY_PREFIX) or not learning.may_export(who):
+        raise HTTPException(status_code=403, detail="only the owner's key takes the examples")
+    text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in learning.read()[0])
     return Response(text, media_type="application/x-ndjson",
                     headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="wpw_examples.jsonl"'})
 

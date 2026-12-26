@@ -478,8 +478,9 @@
       </div>
       <pre id="concl_ru"></pre>
       <div id="wpwbox" class="hidden" style="margin:4px 0 12px"><span id="wpwq" class="muted"></span>
-        <button type="button" id="wpwyes"></button> <button type="button" id="wpwno"></button>
-        <span id="wpwout" class="muted" aria-live="polite"></span></div>
+        <button type="button" id="wpwyes"></button> <button type="button" id="wpwno"></button> <button type="button" id="wpwundo" class="hidden"></button>
+        <span id="wpwout" class="muted" aria-live="polite"></span>
+        <div class="muted" id="wpwnote" style="font-size:.85em"></div></div>
       <a class="btn" id="pdf" download><button class="primary" tabindex="-1">Скачать PDF</button></a>
       <button type="button" id="sharebtn" style="margin-top:8px">🔗 Ссылка для коллеги</button>
       <div class="muted" id="shareout" style="word-break:break-all;margin-top:4px"></div>
@@ -1609,35 +1610,50 @@ fillPrior();
 let lastId = null;
 // D430: "is there a WPW?" — the answer goes with the median beat (no photo, no name) into the learning file.
 const WPW_WHY = {
-  child: ['для детей не сохраняется', 'bolalar uchun saqlanmaydi'],
+  child: ['для детей не сохраняется', 'bolalar uchun saqlanmaydi'], demo: ['это учебный пример', "bu o'quv namunasi"],
   unreadable: ['снимок не прочитан', "surat o'qilmadi"], beats: ['мало комплексов', 'komplekslar kam'],
+  gone: ['анализ больше не хранится на сервере', 'tahlil serverda saqlanmayapti'],
 };
+const WPW_SAID = {
+  yes: ['Записано: WPW есть', 'Yozildi: WPW bor'], no: ['Записано: WPW нет', "Yozildi: WPW yo'q"], undo: ['Ответ отменён', 'Javob bekor qilindi'],
+};
+let wpw = {};                               // {id, busy, said: the recorded answer, why: a reason, failed}
 function renderWpw(d, unreliable, redraw) {
-  const codes = (d.findings || []).map(f => f.code), named = codes.includes('wpw_preexcitation') || codes.includes('possible_wpw');
+  const codes = (d.findings || []).map(f => f.code);
+  if (!redraw) wpw = { id: d.analysis_id };
+  wpw.named = codes.includes('wpw_preexcitation') || codes.includes('possible_wpw');
   $('wpwbox').classList.toggle('hidden', !d.analysis_id || unreliable || codes.includes('poor_quality_signal'));
+  drawWpw();
+}
+function drawWpw() {
+  const { named, said, why, busy, failed } = wpw, kept = said === 'yes' || said === 'no';
   $('wpwq').textContent = named ? L('WPW на этой ЭКГ:', 'Bu EKGda WPW:') : L('Не названо, а вы видите:', "Aytilmagan, siz esa ko'ryapsiz:");
   $('wpwyes').textContent = named ? L('Подтверждаю', 'Tasdiqlayman') : L('Здесь есть WPW', 'Bu yerda WPW bor');
   $('wpwno').textContent = L('WPW нет', "WPW yo'q");
+  $('wpwundo').textContent = L('Отменить ответ', 'Javobni bekor qilish');
+  $('wpwnote').textContent = L('Для обучения сохраняется усреднённый комплекс ЭКГ с вашим ответом, без срока удаления. Снимок и ФИО не сохраняются.',
+    "O'rgatish uchun o'rtacha EKG kompleksi javobingiz bilan muddatsiz saqlanadi. Surat va F.I.Sh. saqlanmaydi.");
   $('wpwno').classList.toggle('hidden', !named);
-  $('wpwyes').title = $('wpwno').title = L('Сохранится усреднённый комплекс ЭКГ с вашим ответом — без снимка и данных пациента',
-    "O'rtacha EKG kompleksi javobingiz bilan saqlanadi — surat va bemor ma'lumotlarisiz");
-  if (!redraw) $('wpwout').textContent = '';
+  $('wpwundo').classList.toggle('hidden', !kept);
+  for (const b of ['wpwyes', 'wpwno', 'wpwundo']) $(b).disabled = !!busy;
+  $('wpwout').textContent = busy ? '…' : failed ? L('Не записано, попробуйте ещё раз', "Yozilmadi, yana urinib ko'ring")
+    : why ? L('Не записано', 'Yozilmadi') + (WPW_WHY[why] ? ': ' + L(...WPW_WHY[why]) : '') : said ? L(...WPW_SAID[said]) : '';
 }
 async function sendWpw(answer) {
-  const id = lastId; if (!id) return;
-  const out = $('wpwout'); out.textContent = '…';
-  let text = L('Не записано, попробуйте ещё раз', "Yozilmadi, yana urinib ko'ring");
+  const st = wpw; if (!st.id || st.busy) return;
+  st.busy = true; st.why = ''; st.failed = false; drawWpw();
   try {
-    const r = await authed(`/api/analysis/${id}/wpw`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const r = await authed(`/api/analysis/${st.id}/wpw`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ answer }) });
-    const j = r.ok ? await r.json() : {};
-    if (j.status === 'recorded') text = L('Записано, спасибо', 'Yozildi, rahmat');
-    else if (j.reason) text = L('Не записано', 'Yozilmadi') + (WPW_WHY[j.reason] ? ': ' + L(...WPW_WHY[j.reason]) : '');
-  } catch (e) { /* the text above */ }
-  if (id === lastId) out.textContent = text;
+    const j = r.ok ? await r.json() : r.status === 404 ? { reason: 'gone' } : {};
+    if (j.status === 'recorded') st.said = answer; else if (j.reason) st.why = j.reason; else st.failed = true;
+  } catch (e) { st.failed = true; }
+  st.busy = false;
+  if (st === wpw) drawWpw();                  // another analysis may be on the screen by now
 }
 $('wpwyes').addEventListener('click', () => sendWpw('yes'));
 $('wpwno').addEventListener('click', () => sendWpw('no'));
+$('wpwundo').addEventListener('click', () => sendWpw('undo'));
 async function shareLink(id, out) {
   out.textContent = t('Делаю ссылку…');
   try {

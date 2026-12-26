@@ -97,3 +97,5 @@ data/sddb/
 data/avb_d395/
 data/bpac_d397/
 configs/pages/*.check.jpg
+# D430: patients' beats, never in git
+wpw_examples*.jsonl

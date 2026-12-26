@@ -304,10 +304,18 @@ def wpw_buttons(aid: str, body: dict | None, lang: str) -> list[tuple[str, str]]
     return [(tr("btn_wpw_missed", lang), f"wp:yes:{aid}")]
 
 
+def wpw_reply(answer: str, why: str) -> str:
+    """The text key of the bot's reply to an answer on WPW."""
+    if why:
+        return {"child": "wpw_child", "gone": "wpw_gone", "unreadable": "wpw_unfit", "beats": "wpw_unfit",
+                "demo": "wpw_unfit"}.get(why, "wpw_failed")
+    return {"yes": "wpw_kept_yes", "no": "wpw_kept_no"}.get(answer, "wpw_undone")
+
+
 def parse_wpw(data: str | None) -> tuple[str, str] | None:
-    """``wp:<yes|no>:<analysis id>`` -> (analysis id, answer); None for anything else."""
+    """``wp:<yes|no|undo>:<analysis id>`` -> (analysis id, answer); None for anything else."""
     parts = (data or "").split(":")
-    if len(parts) != 3 or parts[0] != "wp" or parts[1] not in ("yes", "no") or not parts[2].isalnum():
+    if len(parts) != 3 or parts[0] != "wp" or parts[1] not in ("yes", "no", "undo") or not parts[2].isalnum():
         return None
     return parts[2], parts[1]
 
@@ -661,15 +669,15 @@ class AnalyzeApi:
         return r.status_code == 200
 
     def wpw(self, analysis_id: str, answer: str) -> str:
-        """D430: the doctor's answer on WPW; "" when kept, else why not ("gone": no analysis or no server)."""
+        """D430: the doctor's answer on WPW; "" when kept, else why not ("gone": no analysis, "server": no answer from the server)."""
         try:
             r = self.http.post(f"/api/analysis/{analysis_id}/wpw", json={"answer": answer}, headers=self.headers)
+            if r.status_code != 200:
+                return "gone" if r.status_code == 404 else "server"
+            d = r.json()
         except Exception:
-            return "gone"
-        if r.status_code != 200:
-            return "gone"
-        d = r.json()
-        return "" if d.get("status") == "recorded" else str(d.get("reason") or "gone")
+            return "server"
+        return "" if d.get("status") == "recorded" else str(d.get("reason") or "server")
 
     def quality(self, days: int = 7) -> dict | None:
         """SD-109: the server's real-use summary for the last ``days`` (counts only, no patient data)."""

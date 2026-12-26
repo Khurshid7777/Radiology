@@ -17,7 +17,7 @@ from cardiolens.feedback import learning
 from ecgscan_bot import logic
 from ecgscan_bot.texts import tr
 
-FIELDS = {"v", "beat", "leads", "answer", "p", "named", "shown", "photo", "month"}
+FIELDS = {"v", "beat", "leads", "answer", "p", "named", "shown", "photo", "age_known", "month"}
 
 
 @pytest.fixture
@@ -33,7 +33,9 @@ def site(tmp_path, monkeypatch):
 
 def _analyse(client, **more):
     data = {"case": "normal", "mode": "A", "age_years": "61", "sex": "male", **more}
-    return client.post("/api/analyze", data=data).json()["analysis_id"]
+    aid = client.post("/api/analyze", data=data).json()["analysis_id"]
+    service.get_analysis(aid).signal.source = "csv"          # the demo cases themselves are refused
+    return aid
 
 
 def test_only_the_beat_and_the_answer_are_kept(site, tmp_path):
@@ -49,7 +51,41 @@ def test_only_the_beat_and_the_answer_are_kept(site, tmp_path):
     assert aid not in r.text and "clinic" not in r.text and "61" not in str({k: v for k, v in rows[0].items() if k != "beat" and k != "p"})
     beat = np.frombuffer(base64.b64decode(rows[0]["beat"]), "<i2").reshape(12, 190)
     assert np.ptp(beat[1]) > 100 and rows[0]["answer"] == "yes" and rows[0]["photo"] is False
-    assert len(rows[0]["month"]) == 7
+    assert len(rows[0]["month"]) == 7 and rows[0]["age_known"] is True
+
+
+def test_the_line_shows_no_time_without_the_key(site, tmp_path):
+    a = site["key-a"]
+    a.post(f"/api/analysis/{_analyse(a)}/wpw", json={"answer": "yes"})
+    token = base64.urlsafe_b64decode((tmp_path / "fb" / "wpw.jsonl").read_bytes().strip())
+    assert int.from_bytes(token[1:9], "big") == 0                        # Fernet writes its time in clear text
+
+
+def test_a_demo_case_is_not_an_example(site):
+    a = site["key-a"]
+    aid = a.post("/api/analyze", data={"case": "normal", "mode": "A"}).json()["analysis_id"]
+    assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).json() == {"status": "not_recorded", "reason": "demo"}
+
+
+def test_a_mistaken_answer_is_taken_back(site):
+    a = site["key-a"]
+    aid = _analyse(a)
+    for ans in ("yes", "undo"):
+        assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": ans}).json() == {"status": "recorded"}
+    assert learning.read() == ([], 0) and a.get("/api/learning/wpw").text == ""
+
+
+def test_the_example_is_what_the_network_read(site):
+    from cardiolens.ml.wpw_check import median_beats, wpw_probability
+    a = site["key-a"]
+    aid = _analyse(a)
+    a.post(f"/api/analysis/{aid}/wpw", json={"answer": "no"})
+    result, row = service.get_analysis(aid), learning.read()[0][0]
+    peaks = result.measurements.r_peaks_samples
+    beat = np.frombuffer(base64.b64decode(row["beat"]), "<i2").reshape(12, 190)
+    assert np.abs(beat - median_beats(result.signal, peaks)[0]).max() <= 0.51
+    p = wpw_probability(result.signal, peaks)
+    assert row["p"] == (None if p is None else round(p, 3))
 
 
 def test_the_last_answer_on_the_same_ecg_wins(site):
@@ -57,7 +93,7 @@ def test_the_last_answer_on_the_same_ecg_wins(site):
     aid = _analyse(a)
     for ans in ("yes", "no"):
         a.post(f"/api/analysis/{aid}/wpw", json={"answer": ans})
-    assert [r["answer"] for r in learning.examples()] == ["no"] and learning.counts() == {"yes": 0, "no": 1}
+    assert [r["answer"] for r in learning.read()[0]] == ["no"] and learning.counts() == {"yes": 0, "no": 1, "unreadable": 0}
 
 
 def test_agents_get_numbers_only_and_nobody_answers_on_another_clinics_ecg(site):
@@ -67,7 +103,9 @@ def test_agents_get_numbers_only_and_nobody_answers_on_another_clinics_ecg(site)
     assert agent.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).status_code == 403
     assert agent.get("/api/learning/wpw").status_code == 403
     a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"})
-    assert agent.get("/api/quality/summary").json()["wpw_examples"] == {"yes": 1, "no": 0}
+    assert agent.get("/api/quality/summary").json()["wpw_examples"] == {"yes": 1, "no": 0, "unreadable": 0}
+    assert site["key-b"].get("/api/learning/wpw").status_code == 403      # the second clinic's key
+    assert TestClient(app, headers={"X-Telegram-Init-Data": "user=1&hash=0"}).get("/api/learning/wpw").status_code == 401
     assert TestClient(app).get("/api/learning/wpw").status_code == 401
 
 
@@ -76,7 +114,7 @@ def test_without_the_servers_key_nothing_is_written(site, tmp_path, monkeypatch)
     aid = _analyse(a)
     monkeypatch.delenv("ECGSCAN_STORAGE_KEY")
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).json() == {"status": "not_recorded", "reason": "no_key"}
-    assert not (tmp_path / "fb" / "wpw.jsonl").exists() and learning.examples() == []
+    assert not (tmp_path / "fb" / "wpw.jsonl").exists() and learning.read() == ([], 0)
 
 
 @pytest.mark.parametrize(("spoil", "why"), [
@@ -90,7 +128,7 @@ def test_what_is_not_kept_is_said(site, spoil, why):
     result = service.get_analysis(aid)
     spoil(result)
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).json() == {"status": "not_recorded", "reason": why}
-    assert learning.examples() == []
+    assert learning.read() == ([], 0)
 
 
 def test_a_wrong_answer_a_torn_line_and_a_full_file(site, tmp_path, monkeypatch):
@@ -99,10 +137,22 @@ def test_a_wrong_answer_a_torn_line_and_a_full_file(site, tmp_path, monkeypatch)
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "maybe"}).status_code == 422
     a.post(f"/api/analysis/{aid}/wpw", json={"answer": "no"})
     with (tmp_path / "fb" / "wpw.jsonl").open("ab") as fh:
-        fh.write(b"torn line\n")
-    assert len(learning.examples()) == 1
+        fh.write(b"torn line")                                           # no end of line: the next answer is not glued to it
+    second = _analyse(a, case="stemi")
+    assert a.post(f"/api/analysis/{second}/wpw", json={"answer": "yes"}).json() == {"status": "recorded"}
+    assert learning.counts() == {"yes": 1, "no": 1, "unreadable": 1}
     monkeypatch.setattr(learning, "MAX_BYTES", 10)
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "no"}).json()["reason"] == "full"
+
+
+def test_a_changed_key_and_an_unreadable_file_do_not_break_the_summary(site, tmp_path, monkeypatch):
+    a = site["key-a"]
+    a.post(f"/api/analysis/{_analyse(a)}/wpw", json={"answer": "yes"})
+    monkeypatch.setenv("ECGSCAN_STORAGE_KEY", Fernet.generate_key().decode())
+    assert a.get("/api/quality/summary").json()["wpw_examples"] == {"yes": 0, "no": 0, "unreadable": 1}
+    monkeypatch.setenv("CARDIOLENS_LEARNING_PATH", str(tmp_path))         # a directory
+    r = a.get("/api/quality/summary")
+    assert r.status_code == 200 and r.json()["wpw_examples"] == {"yes": 0, "no": 0, "unreadable": 0}
 
 
 def test_the_answer_changes_nothing_in_the_conclusion(site):
@@ -123,8 +173,11 @@ def test_the_bots_buttons_and_answers():
     assert logic.parse_wpw("wp:no:ab12") == ("ab12", "no")
     for bad in (None, "", "wp:yes", "wp:maybe:ab12", "wp:yes:../x", "fb:ok:ab12", "wp:yes:ab12:g"):
         assert logic.parse_wpw(bad) is None
-    for key in ("btn_wpw_yes", "btn_wpw_no", "btn_wpw_missed", "wpw_kept", "wpw_not_kept"):
-        assert tr(key, "ru") and tr(key, "uz") and tr(key, "ru") != tr(key, "uz")
+    assert logic.parse_wpw("wp:undo:ab12") == ("ab12", "undo")
+    for ans, why in (("yes", ""), ("no", ""), ("undo", ""), ("yes", "child"), ("yes", "gone"), ("yes", "beats"), ("yes", "disk")):
+        key = logic.wpw_reply(ans, why)
+        assert tr(key, "ru") != tr(key, "uz")
+    assert logic.wpw_reply("yes", "child") == "wpw_child" and logic.wpw_reply("yes", "no_key") == "wpw_failed"
 
 
 def test_the_deploy_keeps_the_file_on_the_servers_volume():
