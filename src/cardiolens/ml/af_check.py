@@ -16,8 +16,10 @@ MODEL = Path(__file__).resolve().parents[3] / "models" / "af_check" / "af_check_
 LEADS = ("I", "II", "III", "AVR", "AVL", "AVF", "V1", "V2", "V3", "V4", "V5", "V6")
 FS = 100
 N = 1000                 # 10 s
-MIN_S = 5.0              # the longest printed lead must show at least this
+RHYTHM_LEADS = ("II", "V1")
+MIN_S = 5.0              # one of them must show at least this: on other leads alone the network loses true AF (III: 9 %)
 MIN_FS = 50              # Hz; below it there is no P wave to see
+FLAT_UV = 20.0           # peak to peak below this: a lead that is off
 SCALE_UV, CLIP = 250.0, 8.0
 
 
@@ -42,7 +44,7 @@ def available() -> bool:
 
 
 def network_input(sig) -> np.ndarray | None:
-    """(windows, 24, 1000) float32: scaled leads and masks, one window per 10 s; None when no lead shows ``MIN_S``."""
+    """(windows, 24, 1000) float32: scaled leads and masks, one window per 10 s; None when neither II nor V1 shows ``MIN_S``."""
     from scipy.signal import butter, resample_poly, sosfiltfilt
 
     fs = int(round(float(sig.sampling_rate_hz)))
@@ -59,14 +61,14 @@ def network_input(sig) -> np.ndarray | None:
         v = np.nan_to_num(np.asarray(sig.lead(names[up]), float))
         a, b = printed.get(names[up], (0.0, sig.duration_s))
         i0, i1 = max(0, int(a * fs)), min(v.size, int(b * fs))
-        if i1 - i0 < fs or not np.any(v[i0:i1]):
+        if i1 - i0 < fs or np.ptp(v[i0:i1]) < FLAT_UV:
             continue
         part = sosfiltfilt(sos, v[i0:i1] - np.median(v[i0:i1]))
         part = resample_poly(part, FS, fs)
         s = int(round(i0 * FS / fs))
         part = part[: x.shape[1] - s]
         x[i, s:s + part.size], mask[i, s:s + part.size] = part, 1.0
-    if mask.sum(1).max() < MIN_S * FS:
+    if max(mask[LEADS.index(ln)].sum() for ln in RHYTHM_LEADS) < MIN_S * FS:
         return None
     x = np.clip(x / SCALE_UV, -CLIP, CLIP)
     last = x.shape[1] - N
@@ -80,5 +82,8 @@ def af_net_probability(sig) -> float | None:
     x = network_input(sig) if ses is not None else None
     if x is None:
         return None
-    z = np.asarray(ses.run(None, {"x": x})[0], float).ravel()
+    try:
+        z = np.asarray(ses.run(None, {"x": x})[0], float).ravel()
+    except Exception:    # a model that does not suit this onnxruntime: the AF stays, the analysis goes on
+        return None
     return float(np.max(1.0 / (1.0 + np.exp(-z))))

@@ -76,7 +76,11 @@ from cardiolens.layer3_measure.pacing import (
 )
 from cardiolens.layer4_findings import detect_findings
 from cardiolens.layer4_findings.ml import apply_ml_evidence
-from cardiolens.layer4_findings.rules import paced_primary_elevation, pr_findings
+from cardiolens.layer4_findings.rules import (
+    av_dissociation_findings,
+    paced_primary_elevation,
+    pr_findings,
+)
 from cardiolens.layer5_causal import analyze
 from cardiolens.layer6_interpret import InterpretationInput, default_provider, interpret
 from cardiolens.layer6_interpret.provider import LLMProvider
@@ -371,7 +375,9 @@ def run_pipeline(
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
-    pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
+    irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
+    uneven = irr is not None and any(e.feature == AF_NET_EVIDENCE for e in irr.evidence)
+    pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx), uneven=uneven)
     if pause is not None:
         findings.findings.append(pause)
         audit.append(f"[L4] pause ({pause.code}): max_rr={m.max_rr_ms} ms ratio={m.pause_ratio}")
@@ -1443,6 +1449,7 @@ def _af_withdrawn_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[st
 
 
 AF_NET_WITHDRAW = True          # D426
+AF_NET_EVIDENCE = "af_net_p"
 AF_NET_MIN_P = 0.08             # D426: below it the AF is withdrawn; chosen on Chapman / PTB-XL records kept for tuning
 
 
@@ -1458,20 +1465,21 @@ def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[
             or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY):
         return
     p = af_net_probability(sig)
-    if p is None or p >= AF_NET_MIN_P:
+    if p is None or not p < AF_NET_MIN_P:          # NaN keeps the AF too
         return
     dropped = sorted(codes & set(_AF_CODES))
     findings.findings = [x for x in findings.findings if x.code not in _AF_CODES]
     if "atrial_fibrillation" in dropped:
         _qt_after_af_withdrawn(findings, audit)
-    slow = m.heart_rate_bpm is not None and m.heart_rate_bpm < 60
-    ru = ("Нерегулярный ритм; фибрилляция предсердий не подтверждается — проверьте зубцы P: возможны экстрасистолы, "
-          "предсердная тахикардия, синусовая аритмия"
-          + (", выскальзывающие комплексы; исключите АВ-блокаду II степени" if slow else ""))
-    uz = ("Notekis ritm; bo'lmachalar fibrillyatsiyasi tasdiqlanmaydi — P tishchalarini tekshiring: ekstrasistolalar, "
-          "bo'lmacha taxikardiyasi, sinus aritmiyasi bo'lishi mumkin"
-          + (", qutqaruvchi komplekslar; II darajali AV blokadani istisno qiling" if slow else ""))
-    ev = Evidence(feature="af_net_p", value=f"{p:.3f}")
+        if not findings.codes() & {"complete_av_block", "slow_wide_escape_rhythm"}:      # both silent while AF was named
+            av_dissociation_findings(m, norms, findings, is_pediatric=False)
+    ru = ("Нерегулярный ритм: автоматически фибрилляция предсердий не подтверждена — проверьте зубцы P. Если их нет, это "
+          "ФП или трепетание; если есть — экстрасистолы, предсердная тахикардия, выскальзывающие комплексы; исключите "
+          "АВ-блокаду II–III степени")
+    uz = ("Notekis ritm: bo'lmachalar fibrillyatsiyasi avtomatik tasdiqlanmadi — P tishchalarini tekshiring. Ular bo'lmasa, "
+          "bu BF yoki bo'lmachalar titrashi; bo'lsa — ekstrasistolalar, bo'lmacha taxikardiyasi, qutqaruvchi "
+          "komplekslar; II–III darajali AV blokadani istisno qiling")
+    ev = Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")
     irr = findings.by_code("irregular_rhythm")
     if irr is not None:
         irr.label_ru, irr.label_uz = ru, uz
@@ -1643,7 +1651,7 @@ def _before_hint(label: str, note: str, hint: str) -> str:
     return label[: -len(hint)] + note + hint if hint and label.endswith(hint) else label + note
 
 
-def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
+def _pause_finding(m, pc, codes: set[str], ectopic: set[int], uneven: bool = False):
     """The pause finding (D258). AF / flutter: a long RR is a pause of the ventricular response, not a sinus pause
     (named from finding_ms). Sinus: a long RR right after a premature beat is its compensatory pause (not named
     below critical_ms); the ratio trigger (RR < finding_ms) not where sinus arrhythmia is named. The >= 3 s alert
@@ -1669,7 +1677,8 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
     # The ratio trigger (RR < finding_ms): not where sinus arrhythmia explains the long cycle (PTB-XL NORM SARRH
     # at 1.82-1.87); the compensatory pause is excluded above.
     # D394: nor where Mobitz I is named — its pause is the dropped beat.
-    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio
+    # D426: nor in an uneven rhythm whose AF was withdrawn.
+    if m.max_rr_ms < pc.finding_ms and (uneven or (m.pause_ratio or 0) < pc.ratio
                                         or codes & {"sinus_arrhythmia", "second_degree_av_block_mobitz1"}):
         return None
     return Finding(code="sinus_pause", group="rhythm",

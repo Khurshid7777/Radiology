@@ -124,6 +124,46 @@ WCT_FROM_BBB_PATTERN = True   # D265
 _BBB_PATTERN_CODES = frozenset({"lbbb", "rbbb", "wide_qrs_nonspecific"})
 
 
+def av_dissociation_findings(m, norms: dict, fs: FindingSet, is_pediatric: bool) -> None:
+    """Complete AV block and the slow wide escape rhythm; silent while AF is named, so run again once a false AF is
+    withdrawn (D426)."""
+    hr = m.heart_rate_bpm
+    # Complete (third-degree) AV block: atrioventricular dissociation (§7.1, §10). Not
+    # with an AF finding (D89): a block needs organised atrial activity, and AF with a
+    # true block has a regular escape rhythm the AF rule never fires on; together they
+    # were false on PTB-XL (5878, 10044; none of the 7 found 3AVB had an AF finding).
+    if m.av_dissociation is True and "atrial_fibrillation" not in fs.codes():
+        fs.findings.append(Finding(
+            code="complete_av_block", group="rhythm",
+            label_ru="Полная АВ-блокада (АВ-диссоциация)",
+            label_uz="To'liq AV blokada (AV dissotsiatsiya)",
+            evidence=_ev(av_dissociation=True, atrial_rate_bpm=m.atrial_rate_bpm,
+                         ventricular_rate_bpm=hr), confidence=0.8,
+        ))
+
+    # A slow wide-QRS rhythm (D206): the escape rhythm of complete AV block, whose small dissociated P
+    # waves the P-train search often cannot find (Chapman: 11 of 75 complete blocks found). Below
+    # escape_wide_hr_max with QRS >= escape_wide_qrs_min, a block is said to be excluded — a warning,
+    # not the block itself (Chapman odd half 14 of 37 complete blocks, sinus bradycardia 0 of 155;
+    # PTB-XL sinus bradycardia 8 of 256).
+    esc = norms.get("rhythm", {}).get("escape_wide")
+    # Wide QRS, or no conducted P measured at all (no PR spread: no P found before the beats) — the
+    # variant chosen on the even Chapman half.
+    wide_esc = (m.intervals.qrs_ms or 0) >= float(esc["qrs_min"]) if esc else False
+    no_conducted_p = m.pr_std_ms is None
+    if (esc and not is_pediatric and hr is not None and hr < float(esc["hr_max"])
+            and (wide_esc or no_conducted_p)
+            and not fs.codes() & {"complete_av_block", "atrial_fibrillation"}):
+        fs.findings.append(Finding(
+            code="slow_wide_escape_rhythm", group="rhythm",
+            label_ru=(f"Медленный ритм с широкими QRS ({hr}/мин, QRS {m.intervals.qrs_ms} мс)" if wide_esc else
+                      f"Медленный ритм без проведённых зубцов P ({hr}/мин)")
+                     + ": исключите полную АВ-блокаду — ищите зубцы P, не связанные с QRS",
+            label_uz=f"Keng QRS li sekin ritm ({hr}/daq): to'liq AV blokadani istisno qiling",
+            evidence=_ev(heart_rate_bpm=hr, qrs_ms=m.intervals.qrs_ms), confidence=0.6,
+        ))
+
+
 def detect_findings(
     sig: SignalRepresentation,
     m: Measurements,
@@ -280,40 +320,7 @@ def detect_findings(
     _fascicular_findings(m, norms, fs, sig.patient)
     _qt_findings(iv, norms, is_pediatric, sig, fs)
 
-    # Complete (third-degree) AV block: atrioventricular dissociation (§7.1, §10). Not
-    # with an AF finding (D89): a block needs organised atrial activity, and AF with a
-    # true block has a regular escape rhythm the AF rule never fires on; together they
-    # were false on PTB-XL (5878, 10044; none of the 7 found 3AVB had an AF finding).
-    if m.av_dissociation is True and "atrial_fibrillation" not in fs.codes():
-        fs.findings.append(Finding(
-            code="complete_av_block", group="rhythm",
-            label_ru="Полная АВ-блокада (АВ-диссоциация)",
-            label_uz="To'liq AV blokada (AV dissotsiatsiya)",
-            evidence=_ev(av_dissociation=True, atrial_rate_bpm=m.atrial_rate_bpm,
-                         ventricular_rate_bpm=hr), confidence=0.8,
-        ))
-
-    # A slow wide-QRS rhythm (D206): the escape rhythm of complete AV block, whose small dissociated P
-    # waves the P-train search often cannot find (Chapman: 11 of 75 complete blocks found). Below
-    # escape_wide_hr_max with QRS >= escape_wide_qrs_min, a block is said to be excluded — a warning,
-    # not the block itself (Chapman odd half 14 of 37 complete blocks, sinus bradycardia 0 of 155;
-    # PTB-XL sinus bradycardia 8 of 256).
-    esc = norms.get("rhythm", {}).get("escape_wide")
-    # Wide QRS, or no conducted P measured at all (no PR spread: no P found before the beats) — the
-    # variant chosen on the even Chapman half.
-    wide_esc = (m.intervals.qrs_ms or 0) >= float(esc["qrs_min"]) if esc else False
-    no_conducted_p = m.pr_std_ms is None
-    if (esc and not is_pediatric and hr is not None and hr < float(esc["hr_max"])
-            and (wide_esc or no_conducted_p)
-            and not fs.codes() & {"complete_av_block", "atrial_fibrillation"}):
-        fs.findings.append(Finding(
-            code="slow_wide_escape_rhythm", group="rhythm",
-            label_ru=(f"Медленный ритм с широкими QRS ({hr}/мин, QRS {m.intervals.qrs_ms} мс)" if wide_esc else
-                      f"Медленный ритм без проведённых зубцов P ({hr}/мин)")
-                     + ": исключите полную АВ-блокаду — ищите зубцы P, не связанные с QRS",
-            label_uz=f"Keng QRS li sekin ritm ({hr}/daq): to'liq AV blokadani istisno qiling",
-            evidence=_ev(heart_rate_bpm=hr, qrs_ms=m.intervals.qrs_ms), confidence=0.6,
-        ))
+    av_dissociation_findings(m, norms, fs, is_pediatric)
     # Atrial flutter: regular atrial rate ~250-350/min (sawtooth) (§7.1).
     fl_lo, fl_hi = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])
     if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi
