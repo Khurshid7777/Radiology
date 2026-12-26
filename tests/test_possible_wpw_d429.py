@@ -14,9 +14,19 @@ from cardiolens.contracts.findings import Finding, FindingSet
 from cardiolens.contracts.signal import SignalRepresentation
 
 SRC = Path(P.__file__).parent
+SHIPPED = P.WPW_NET
 LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 FS = 500.0
 PEAKS = [400 + 400 * i for i in range(11)]
+
+
+@pytest.fixture(autouse=True)
+def _switched_on(monkeypatch):
+    monkeypatch.setattr(P, "WPW_NET", True)
+
+
+def test_the_line_is_off_as_long_as_it_is_not_accepted():
+    assert SHIPPED is False
 
 
 # Amplitudes lead by lead, uV: P, delta, R, S, T of a drawn normal beat and of a drawn beat with a delta wave (R tall in V1).

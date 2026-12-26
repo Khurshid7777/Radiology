@@ -1543,7 +1543,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
 
 
-WPW_NET = True                  # D429
+WPW_NET = False                 # D429: not accepted (new records: 15 of 27 named with the rule, 60 % were needed); off
 POSSIBLE_WPW = "possible_wpw"
 _NO_PR = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"})
 WPW_NET_MIN_P = 0.7             # D429: cross-validation by patient: 109 of 149 with the rule (66), new false 15 of 7370
