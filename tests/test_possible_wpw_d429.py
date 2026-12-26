@@ -103,7 +103,8 @@ def test_no_finding_or_alert_rule_reads_the_code():
     users = {f.relative_to(SRC).as_posix() for f in SRC.rglob("*.py")
              if re.search(r"possible_wpw\b|POSSIBLE_WPW\b", f.read_text(encoding="utf-8").replace("def _possible_wpw", "")
                           .replace("_possible_wpw(", ""))}
-    assert users == {"pipeline.py", "layer5_causal/engine.py", "clinical_context.py"}
+    # feedback/learning.py (D430) only notes beside a doctor's answer that the line was shown; it decides nothing.
+    assert users == {"pipeline.py", "layer5_causal/engine.py", "clinical_context.py", "feedback/learning.py"}
 
 
 @pytest.mark.parametrize(("st_uv", "alert"), [(350.0, "st_elevation"), (0.0, None)])
