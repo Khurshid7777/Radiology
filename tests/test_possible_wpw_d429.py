@@ -25,8 +25,8 @@ def _switched_on(monkeypatch):
     monkeypatch.setattr(P, "WPW_NET", True)
 
 
-def test_the_line_is_off_as_long_as_it_is_not_accepted():
-    assert SHIPPED is False
+def test_the_line_is_on_by_the_owners_decision():
+    assert SHIPPED is True
 
 
 # Amplitudes lead by lead, uV: P, delta, R, S, T of a drawn normal beat and of a drawn beat with a delta wave (R tall in V1).
