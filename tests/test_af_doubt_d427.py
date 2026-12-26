@@ -23,11 +23,44 @@ def _run(monkeypatch, p, extra=(), ru=SURE + ", частый ответ желу
 
 def test_the_wording_changes_and_the_code_stays(monkeypatch):
     f, audit = _run(monkeypatch, 0.03)
-    assert f.label_ru.startswith("Возможна фибрилляция предсердий") and f.label_ru.endswith(", частый ответ желудочков")
-    assert "проверьте зубцы P" in f.label_ru and "отсутствие P" not in f.label_ru
-    assert f.label_uz.startswith("Bo'lmachalar fibrillyatsiyasi bo'lishi mumkin") and "P yo'q" not in f.label_uz
     assert f.confidence == 0.5 and [(e.feature, e.value) for e in f.evidence] == [("af_net_p", "0.030")]
     assert "D427" in audit[0]
+    monkeypatch.setattr(P, "AF_NET_MIN_P", 0.08)
+    fs = FindingSet(findings=[Finding(code="atrial_fibrillation", group="rhythm", label_ru=SURE, label_uz="x", confidence=0.4)])
+    P._af_doubted_by_net(None, {}, fs, [])
+    assert fs.findings[0].confidence == 0.4                                # never raised
+
+
+FAST = (" с быстрым желудочковым ответом (ЧСС 117/мин)", " tez qorincha javobi bilan (YUT 117/daq)")
+SLOW = (" с медленным желудочковым ответом (ЧСС 47/мин)", " sekin qorincha javobi bilan (YUT 47/daq)")
+
+
+@pytest.mark.parametrize(("more", "note"), [(("", ""), False), (FAST, False), (SLOW, False), (SLOW, True), (("", ""), True)])
+def test_the_rate_stays_beside_the_af_and_the_block_is_named_once(more, note):
+    """Review D427: "… or AV block II with a rapid ventricular response (117/min)"."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
+
+    ru, uz = P._af_doubt_label(P._AF_SURE_RU + more[0] + (_AF_SLOW_RU if note else ""),
+                               P._AF_SURE_UZ + more[1] + (_AF_SLOW_UZ if note else ""))
+    assert ru.startswith("Возможна фибрилляция предсердий" + more[0] + ":")
+    assert uz.startswith("Bo'lmachalar fibrillyatsiyasi" + more[1] + " bo'lishi mumkin:")
+    assert ru.endswith("АВ-блокада II–III степени" if note else "АВ-блокада II степени")
+    assert ("II–III darajali AV blokada" if note else "yoki II darajali AV blokada") in uz
+    assert ru.count("блокад") == 1 and uz.count("blokada") == 1 and ru.count("зубцы P") == 1
+    assert "отсутствие P" not in ru and "P yo'q" not in uz
+
+
+def test_the_comparison_with_a_former_ecg_says_possible_too():
+    from cardiolens.contracts.features import Measurements
+    from cardiolens.contracts.findings import Evidence
+    from cardiolens.serial.compare import compare
+
+    for ev, ru in (([], "Новая фибрилляция предсердий"),
+                   ([Evidence(feature="af_net_p", value="0.01")], "Новая возможная фибрилляция предсердий")):
+        now = FindingSet(findings=[Finding(code="atrial_fibrillation", group="rhythm", label_ru="-", label_uz="-", confidence=0.5,
+                                           evidence=ev)])
+        d = compare(now, Measurements(), FindingSet(), Measurements()).deltas
+        assert [(x.label_ru, x.critical) for x in d] == [(ru, False)]
 
 
 @pytest.mark.parametrize("p", [None, 0.08, 0.99, float("nan")])

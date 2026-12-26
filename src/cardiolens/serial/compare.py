@@ -103,6 +103,9 @@ def compare(
     for code in sorted(cur - pri):
         if code in _SIGNIFICANT_NEW:
             ru, uz, crit = _SIGNIFICANT_NEW[code]
+            f = current_findings.by_code(code)
+            if code == "atrial_fibrillation" and any(e.feature == "af_net_p" for e in f.evidence):    # D427
+                ru, uz = "Новая возможная фибрилляция предсердий", "Yangi ehtimoliy bo'lmachalar fibrillyatsiyasi"
             result.deltas.append(SerialDelta(code, "new", ru, uz, critical=crit))
     for code in sorted(pri - cur):
         if code in _SIGNIFICANT_NEW:

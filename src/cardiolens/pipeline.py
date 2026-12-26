@@ -1497,16 +1497,29 @@ def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[
 AF_NET_DOUBT = True             # D427
 _AF_SURE_RU = "Фибрилляция предсердий (нерегулярный ритм, отсутствие P)"
 _AF_SURE_UZ = "Bo'lmachalar fibrillyatsiyasi (notekis ritm, P yo'q)"
-_AF_DOUBT_RU = ("Возможна фибрилляция предсердий (ритм нерегулярен, но автоматически ФП не подтверждена): проверьте зубцы P — "
-                "если они есть, вероятнее экстрасистолы, предсердная тахикардия или АВ-блокада II степени")
-_AF_DOUBT_UZ = ("Bo'lmachalar fibrillyatsiyasi bo'lishi mumkin (ritm notekis, lekin BF avtomatik tasdiqlanmadi): P tishchalarini "
-                "tekshiring — ular bo'lsa, ekstrasistolalar, bo'lmacha taxikardiyasi yoki II darajali AV blokada ehtimoli ko'proq")
+
+
+def _af_doubt_label(ru: str, uz: str) -> tuple[str, str]:
+    """The AF's label as a possible AF. What the site had added to it is kept in its place: the rate right after the
+    name (not after the AV block at the end), the slow-AF note as "II–III" instead of naming the block twice."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
+
+    slow = _AF_SLOW_RU in ru
+    more_ru = ru[len(_AF_SURE_RU):].replace(_AF_SLOW_RU, "")
+    more_uz = (uz[len(_AF_SURE_UZ):] if uz.startswith(_AF_SURE_UZ) else "").replace(_AF_SLOW_UZ, "")
+    degree = "II–III" if slow else "II"
+    label_ru = (f"Возможна фибрилляция предсердий{more_ru}: ритм нерегулярен, но автоматически ФП не подтверждена; проверьте "
+                f"зубцы P — если они есть, вероятнее экстрасистолы, предсердная тахикардия или АВ-блокада {degree} степени")
+    label_uz = (f"Bo'lmachalar fibrillyatsiyasi{more_uz} bo'lishi mumkin: ritm notekis, lekin BF avtomatik tasdiqlanmadi; P "
+                f"tishchalarini tekshiring — ular bo'lsa, ekstrasistolalar, bo'lmacha taxikardiyasi yoki {degree} darajali AV "
+                f"blokada ehtimoli ko'proq")
+    return label_ru, label_uz
 
 
 def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D427: a confident AF is worded as a possible one when the network over the 12 leads sees neither AF nor flutter.
-    Only the wording and the confidence change. The code stays, so no alert, no other rule and no comparison with a
-    former ECG changes: a true AF the network does not recognise (1-2 % of them, D426) is still named."""
+    Its wording and confidence change (and with them the overall confidence and its place in the differential). The code
+    stays, so no alert and no other rule changes: a true AF the network does not recognise (1-2 % of them, D426) is still named."""
     from cardiolens.ml.af_check import af_net_probability
 
     af = findings.by_code("atrial_fibrillation")
@@ -1516,8 +1529,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     p = af_net_probability(sig)
     if p is None or not p < AF_NET_MIN_P:          # NaN keeps the AF as it is
         return
-    af.label_ru = af.label_ru.replace(_AF_SURE_RU, _AF_DOUBT_RU, 1)
-    af.label_uz = af.label_uz.replace(_AF_SURE_UZ, _AF_DOUBT_UZ, 1)
+    af.label_ru, af.label_uz = _af_doubt_label(af.label_ru, af.label_uz)
     af.confidence = min(af.confidence, 0.5)
     af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
