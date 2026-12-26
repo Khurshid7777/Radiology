@@ -1473,12 +1473,14 @@ def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[
         _qt_after_af_withdrawn(findings, audit)
         if not findings.codes() & {"complete_av_block", "slow_wide_escape_rhythm"}:      # both silent while AF was named
             av_dissociation_findings(m, norms, findings, is_pediatric=False)
-    ru = ("Нерегулярный ритм: автоматически фибрилляция предсердий не подтверждена — проверьте зубцы P. Если их нет, это "
-          "ФП или трепетание; если есть — экстрасистолы, предсердная тахикардия, выскальзывающие комплексы; исключите "
+    ru = ("Нерегулярный ритм: автоматически фибрилляция предсердий не подтверждена — проверьте зубцы P. Если их нет, "
+          "вероятны ФП или трепетание, реже выскальзывающий ритм; если есть — экстрасистолы, предсердная тахикардия, выскальзывающие комплексы; исключите "
           "АВ-блокаду II–III степени")
     uz = ("Notekis ritm: bo'lmachalar fibrillyatsiyasi avtomatik tasdiqlanmadi — P tishchalarini tekshiring. Ular bo'lmasa, "
-          "bu BF yoki bo'lmachalar titrashi; bo'lsa — ekstrasistolalar, bo'lmacha taxikardiyasi, qutqaruvchi "
+          "BF yoki bo'lmachalar titrashi, kamroq qutqaruvchi ritm ehtimoli bor; bo'lsa — ekstrasistolalar, bo'lmacha taxikardiyasi, qutqaruvchi "
           "komplekslar; II–III darajali AV blokadani istisno qiling")
+    if "complete_av_block" in findings.codes():      # named with its alert: nothing left to search for
+        ru, uz = "Нерегулярный ритм", "Notekis ritm"
     ev = Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")
     irr = findings.by_code("irregular_rhythm")
     if irr is not None:

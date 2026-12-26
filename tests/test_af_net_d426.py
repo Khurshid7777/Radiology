@@ -29,7 +29,7 @@ def test_a_named_af_the_network_does_not_see_is_withdrawn(monkeypatch, name):
     assert fs.codes() == {"irregular_rhythm", "rbbb"}
     f = fs.by_code("irregular_rhythm")
     assert "не подтверждена" in f.label_ru and "tasdiqlanmadi" in f.label_uz
-    assert "ФП или трепетание" in f.label_ru and "BF yoki" in f.label_uz       # a wrong withdrawal still names them
+    assert "вероятны ФП или трепетание" in f.label_ru and "BF yoki" in f.label_uz       # a wrong withdrawal still names them
     assert "исключите АВ-блокаду II–III степени" in f.label_ru and "II–III darajali AV blokadani" in f.label_uz
     assert [e.feature for e in f.evidence] == [P.AF_NET_EVIDENCE]
     assert "D426" in audit[-1]
@@ -67,7 +67,10 @@ def _after(monkeypatch, m, codes=("atrial_fibrillation",)):
 def test_a_dissociation_kept_back_by_the_af_is_named_once_it_is_gone(monkeypatch):
     """JS12500: a labelled complete block, named AF, with P waves at 122 and QRS at 60/min."""
     m = Measurements(heart_rate_bpm=60.0, av_dissociation=True, atrial_rate_bpm=122.0)
-    assert "complete_av_block" in _after(monkeypatch, m).codes()
+    got = _after(monkeypatch, m)
+    assert "complete_av_block" in got.codes()
+    assert got.by_code("irregular_rhythm").label_ru == "Нерегулярный ритм"      # no "exclude a block" beside the block
+    assert [e.feature for e in got.by_code("irregular_rhythm").evidence] == [P.AF_NET_EVIDENCE]
     assert "complete_av_block" not in _after(monkeypatch, Measurements(heart_rate_bpm=60.0)).codes()
     twice = _after(monkeypatch, m, ("atrial_fibrillation", "complete_av_block"))
     assert [f.code for f in twice.findings].count("complete_av_block") == 1
@@ -264,3 +267,21 @@ def test_the_ratio_alone_makes_no_pause_in_an_uneven_rhythm():
     assert P._pause_finding(m, pc, {"irregular_rhythm"}, set(), uneven=True) is None
     m.max_rr_ms = 3200.0
     assert P._pause_finding(m, pc, {"irregular_rhythm"}, set(), uneven=True).critical
+
+
+def test_the_pipeline_tells_the_pause_rule_of_the_withdrawal(monkeypatch):
+    seen = {}
+    rule = P._pause_finding
+    monkeypatch.setattr(P, "_pause_finding", lambda *a, uneven=False: (seen.update(uneven=uneven), rule(*a, uneven=uneven))[1])
+    for p, uneven in ((0.99, False), (0.0, True)):
+        monkeypatch.setattr(A, "af_net_probability", lambda sig, p=p: p)
+        P.run_pipeline(_uneven_record(RR), mode="A")
+        assert seen["uneven"] is uneven
+
+
+def test_a_flat_lead_with_a_trace_of_noise_is_no_lead():
+    sig = _record()
+    t = np.arange(5000) / FS
+    sig.lead = lambda ln: 6.0 * np.sin(2 * np.pi * 7 * t) if ln == "V6" else 300.0 * np.sin(2 * np.pi * 7 * t)
+    x = A.network_input(sig)[0]
+    assert not np.any(x[11]) and not np.any(x[23]) and np.all(x[12 + 1] == 1)
