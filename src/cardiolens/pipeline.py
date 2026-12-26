@@ -368,6 +368,7 @@ def run_pipeline(
     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
     _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
     _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
+    _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
@@ -1439,6 +1440,47 @@ def _af_withdrawn_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[st
     _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
     audit.append("[L4] AF withdrawn: P before " + ", ".join(f"{ln} {s_:.2f} (PR IQR {i_:.0f} ms)"
                                                            for ln, (s_, i_) in got.items()) + f"; dropped {dropped} (D393)")
+
+
+AF_NET_WITHDRAW = True          # D426
+AF_NET_MIN_P = 0.08             # D426: below it the AF is withdrawn; chosen on Chapman / PTB-XL records kept for tuning
+
+
+def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D426: AF / possible AF is withdrawn when the network over the 12 leads sees neither AF nor flutter — escape beats,
+    AV block II, a sinus arrest or an atrial tachycardia made the rhythm irregular. It names nothing in its place: the
+    rhythm stays "irregular, check the P waves". Not for children, under a pacemaker, with flutter, or beside a wide-QRS
+    tachycardia (its urgent text speaks of the AF)."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    codes = findings.codes()
+    if (not AF_NET_WITHDRAW or not codes & set(_AF_CODES) or norms.get("age_group") == "pediatric"
+            or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY):
+        return
+    p = af_net_probability(sig)
+    if p is None or p >= AF_NET_MIN_P:
+        return
+    dropped = sorted(codes & set(_AF_CODES))
+    findings.findings = [x for x in findings.findings if x.code not in _AF_CODES]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    slow = m.heart_rate_bpm is not None and m.heart_rate_bpm < 60
+    ru = ("Нерегулярный ритм; фибрилляция предсердий не подтверждается — проверьте зубцы P: возможны экстрасистолы, "
+          "предсердная тахикардия, синусовая аритмия"
+          + (", выскальзывающие комплексы; исключите АВ-блокаду II степени" if slow else ""))
+    uz = ("Notekis ritm; bo'lmachalar fibrillyatsiyasi tasdiqlanmaydi — P tishchalarini tekshiring: ekstrasistolalar, "
+          "bo'lmacha taxikardiyasi, sinus aritmiyasi bo'lishi mumkin"
+          + (", qutqaruvchi komplekslar; II darajali AV blokadani istisno qiling" if slow else ""))
+    ev = Evidence(feature="af_net_p", value=f"{p:.3f}")
+    irr = findings.by_code("irregular_rhythm")
+    if irr is not None:
+        irr.label_ru, irr.label_uz = ru, uz
+        irr.evidence.append(ev)
+    else:
+        findings.findings.append(Finding(code="irregular_rhythm", group="rhythm", label_ru=ru, label_uz=uz, evidence=[ev],
+                                         confidence=0.6))
+    _pr_after_af_withdrawn(sig, m, findings, audit, norms)
+    audit.append(f"[L4] AF withdrawn: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g}; dropped {dropped} (D426)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
