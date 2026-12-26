@@ -477,6 +477,10 @@
         <button type="button" id="cl_ru" aria-pressed="true">RU</button><button type="button" id="cl_uz" aria-pressed="false">UZ</button>
       </div>
       <pre id="concl_ru"></pre>
+      <div id="wpwbox" class="hidden" style="margin:4px 0 12px"><span id="wpwq" class="muted"></span>
+        <button type="button" id="wpwyes"></button> <button type="button" id="wpwno"></button> <button type="button" id="wpwundo" class="hidden"></button>
+        <span id="wpwout" class="muted" aria-live="polite"></span>
+        <div class="muted" id="wpwnote" style="font-size:.85em"></div></div>
       <a class="btn" id="pdf" download><button class="primary" tabindex="-1">Скачать PDF</button></a>
       <button type="button" id="sharebtn" style="margin-top:8px">🔗 Ссылка для коллеги</button>
       <div class="muted" id="shareout" style="word-break:break-all;margin-top:4px"></div>
@@ -1287,6 +1291,8 @@ function render(d, redraw = false) {
   $('findings').innerHTML = (d.findings || [])
     .map(f => `<span class="chip ${f.critical ? 'crit' : ''}">${esc(L(f.label_ru, f.label_uz) + leadSuffix(f))}</span>`).join('') || '<span class="muted">—</span>';
 
+  renderWpw(d, unreliable, redraw);
+
   if (!redraw) { $('wave').removeAttribute('src'); $('graph').removeAttribute('src'); }
   // D343: a PHOTO under a reliability gate gets no drawn trace (it is not the patient's ECG); an empty graph is not shown.
   const noTrace = unreliable && d.digitized_from_image;
@@ -1600,6 +1606,52 @@ fillPrior();
 
 // D197: the history list, the PDF again, and a signed link for a colleague (PDF without the photo).
 let lastId = null;
+// D430: "is there a WPW?" — the answer goes with the median beat (no photo, no name) into the learning file.
+const WPW_WHY = {
+  child: ['для детей не сохраняется', 'bolalar uchun saqlanmaydi'], demo: ['это учебный пример', "bu o'quv namunasi"],
+  unreadable: ['снимок не прочитан', "surat o'qilmadi"], beats: ['мало комплексов', 'komplekslar kam'],
+  gone: ['анализ больше не хранится на сервере', 'tahlil serverda saqlanmayapti'],
+};
+const WPW_SAID = {
+  yes: ['Записано: WPW есть', 'Yozildi: WPW bor'], no: ['Записано: WPW нет', "Yozildi: WPW yo'q"], undo: ['Ответ отменён', 'Javob bekor qilindi'],
+};
+let wpw = {};                               // {id, busy, said: the recorded answer, why: a reason, failed}
+function renderWpw(d, unreliable, redraw) {
+  const codes = (d.findings || []).map(f => f.code);
+  if (!redraw) wpw = { id: d.analysis_id };
+  wpw.named = codes.includes('wpw_preexcitation') || codes.includes('possible_wpw');
+  $('wpwbox').classList.toggle('hidden', !d.analysis_id || unreliable || codes.includes('poor_quality_signal'));
+  drawWpw();
+}
+function drawWpw() {
+  const { named, said, why, busy, failed, undoing } = wpw, not = undoing ? L('Не отменено', 'Bekor qilinmadi') : L('Не записано', 'Yozilmadi'), kept = said === 'yes' || said === 'no';
+  $('wpwq').textContent = named ? L('WPW на этой ЭКГ:', 'Bu EKGda WPW:') : L('Не названо, а вы видите:', "Aytilmagan, siz esa ko'ryapsiz:");
+  $('wpwyes').textContent = named ? L('Подтверждаю', 'Tasdiqlayman') : L('Здесь есть WPW', 'Bu yerda WPW bor');
+  $('wpwno').textContent = L('WPW нет', "WPW yo'q");
+  $('wpwundo').textContent = L('Отменить ответ', 'Javobni bekor qilish');
+  $('wpwnote').textContent = L('Если вы ответите, для обучения сохранится усреднённый комплекс ЭКГ с ответом, без срока удаления. Снимок и ФИО не сохраняются.',
+    "Javob bersangiz, o'rgatish uchun o'rtacha EKG kompleksi javob bilan muddatsiz saqlanadi. Surat va F.I.Sh. saqlanmaydi.");
+  $('wpwno').classList.toggle('hidden', !named);
+  $('wpwundo').classList.toggle('hidden', !kept);
+  for (const b of ['wpwyes', 'wpwno', 'wpwundo']) $(b).disabled = !!busy;
+  $('wpwout').textContent = busy ? '…' : failed ? not + L(', попробуйте ещё раз', ", yana urinib ko'ring")
+    : why ? not + (WPW_WHY[why] ? ': ' + L(...WPW_WHY[why]) : '') : said ? L(...WPW_SAID[said]) : '';
+}
+async function sendWpw(answer) {
+  const st = wpw; if (!st.id || st.busy) return;
+  st.busy = true; st.why = ''; st.failed = false; st.undoing = answer === 'undo'; drawWpw();
+  try {
+    const r = await authed(`/api/analysis/${st.id}/wpw`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }) });
+    const j = r.ok ? await r.json() : r.status === 404 ? { reason: 'gone' } : {};
+    if (j.status === 'recorded') st.said = answer; else if (j.reason) st.why = j.reason; else st.failed = true;
+  } catch (e) { st.failed = true; }
+  st.busy = false;
+  if (st === wpw) drawWpw();                  // another analysis may be on the screen by now
+}
+$('wpwyes').addEventListener('click', () => sendWpw('yes'));
+$('wpwno').addEventListener('click', () => sendWpw('no'));
+$('wpwundo').addEventListener('click', () => sendWpw('undo'));
 async function shareLink(id, out) {
   out.textContent = t('Делаю ссылку…');
   try {

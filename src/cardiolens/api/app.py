@@ -27,6 +27,7 @@ import asyncio
 import functools
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -35,10 +36,12 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from cardiolens.api import service
@@ -50,6 +53,7 @@ from cardiolens.feedback import (
     DEFAULT_QUALITY_PATH,
     Feedback,
     FeedbackStore,
+    learning,
     quality,
     summarize_feedback,
 )
@@ -656,6 +660,29 @@ def submit_feedback(analysis_id: str, fb: Feedback, who: str = Depends(site_acto
             "n_findings": len(fb.findings)}
 
 
+class WpwAnswer(BaseModel):
+    answer: Literal["yes", "no", "undo"]
+
+
+@app.post("/api/analysis/{analysis_id}/wpw")
+def wpw_answer(analysis_id: str, body: WpwAnswer, who: str = Depends(site_actor)) -> dict:
+    """D430: the doctor's "WPW / no WPW" with the median beat, for a future network; no patient field, no analysis id."""
+    if who.startswith(AGENT_KEY_PREFIX):
+        raise HTTPException(status_code=403, detail="not for agent keys")
+    why = learning.record(_require(analysis_id, who), body.answer)
+    return {"status": "not_recorded", "reason": why} if why else {"status": "recorded"}
+
+
+@app.get("/api/learning/wpw")
+def wpw_examples(who: str = Depends(actor)) -> Response:
+    """D430: the kept examples, one JSON per line — the owner's key only (never another clinic's, an agent's or a Telegram sign-in)."""
+    if who.startswith(AGENT_KEY_PREFIX) or not learning.may_export(who):
+        raise HTTPException(status_code=403, detail="only the owner's key takes the examples")
+    text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in learning.read()[0])
+    return Response(text, media_type="application/x-ndjson",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="wpw_examples.jsonl"'})
+
+
 @app.get("/api/quality/summary")
 def quality_summary(days: int = 30, who: str = Depends(actor)) -> dict:
     """D190: aggregates of the real-use quality log (counts and errors only)."""
@@ -672,6 +699,7 @@ def quality_summary(days: int = 30, who: str = Depends(actor)) -> dict:
             d["comment"] = None
         fb["comments_withheld"] = True
     out["feedback"] = fb
+    out["wpw_examples"] = learning.counts()      # D430: how many answers wait for the next network
     return out
 
 

@@ -159,3 +159,25 @@ def test_the_weekly_time():
     assert next_weekly(thu, 0, 9) == dt.datetime(2026, 11, 16, 9, 0, tzinfo=tz)
     mon_early, mon_late = dt.datetime(2026, 11, 16, 8, 0, tzinfo=tz), dt.datetime(2026, 11, 16, 9, 0, tzinfo=tz)
     assert next_weekly(mon_early, 0, 9) == mon_late and next_weekly(mon_late, 0, 9) == mon_late + dt.timedelta(days=7)
+
+
+def test_an_answer_on_wpw_is_sent_and_can_be_taken_back(tmp_path):
+    """D430: the reply says what was recorded, offers to take it back, and names the reason when nothing was kept."""
+    class Wpw(Api):
+        def __init__(self, why=""):
+            super().__init__()
+            self.why, self.said = why, []
+
+        def wpw(self, aid, answer):
+            self.said.append((aid, answer))
+            return self.why
+
+    api, store = Wpw(), AccessStore(tmp_path / "a.json")
+    run(cfg(), api, store, press(999, "wp:yes:a1"))                   # not allowed
+    assert api.said == []
+    sent = run(cfg(), api, store, press(111, "wp:yes:a1"))
+    assert api.said == [("a1", "yes")] and "WPW есть" in sent[-1].text and buttons(sent) == ["wp:undo:a1"]
+    sent = run(cfg(), api, store, press(111, "wp:undo:a1"))
+    assert "отменён" in sent[-1].text and buttons(sent) == []
+    sent = run(cfg(), Wpw("child"), store, press(111, "wp:yes:a1"))
+    assert "детских" in sent[-1].text and buttons(sent) == []

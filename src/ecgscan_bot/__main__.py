@@ -54,6 +54,7 @@ from ecgscan_bot.logic import (
     parse_feedback,
     parse_scale,
     parse_symptoms,
+    parse_wpw,
     patient_answer,
     photo_name,
     recalc_of,
@@ -67,6 +68,8 @@ from ecgscan_bot.logic import (
     symptom_buttons,
     toggle_symptom,
     watched_group,
+    wpw_buttons,
+    wpw_reply,
 )
 from ecgscan_bot.texts import tr
 from ecgscan_service.agent import issue_agent_key, new_agent_id
@@ -165,6 +168,9 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if rec.get("aid") and cfg.mode == "analyze":
             rows.append([InlineKeyboardButton(text=label, callback_data=data)
                          for label, data in feedback_buttons(rec["aid"], lang, bool(rec.get("group")))])
+            wpw = wpw_buttons(rec["aid"], rec.get("body"), lang)             # D430
+            if wpw:
+                rows.append([InlineKeyboardButton(text=label, callback_data=data) for label, data in wpw])
         rows += [[InlineKeyboardButton(text=label, callback_data=f"re:{token}:{choice}") for label, choice in row]
                  for row in scale_buttons(rec["scale"], lang)]
         rows.append([InlineKeyboardButton(text=tr("btn_symptoms", lang), callback_data=f"sy:{token}"),
@@ -1001,6 +1007,23 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         else:
             wrong[msg.chat.id] = {"aid": aid, "source": source, "at": asyncio.get_running_loop().time()}
             await msg.answer(tr("fb_no", lang))
+
+    @dp.callback_query(F.data.startswith("wp:"))
+    async def wpw_button(query: CallbackQuery) -> None:
+        """D430: the doctor's answer on WPW, kept by the server with the median beat only."""
+        await query.answer()
+        user, msg = query.from_user, query.message
+        if msg is None or not allowed(cfg, user.id, msg.chat.type, store):
+            return
+        parsed = parse_wpw(query.data)
+        if parsed is None or cfg.mode != "analyze":
+            return
+        why = await asyncio.to_thread(api.wpw, *parsed)
+        log.info("wpw answer: %s (%s)", parsed[1], why or "recorded")
+        lang = user_lang(user)
+        undo = None if why or parsed[1] == "undo" else InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=tr("btn_wpw_undo", lang), callback_data=f"wp:undo:{parsed[0]}")]])
+        await msg.answer(tr(wpw_reply(parsed[1], why), lang), reply_markup=undo)
 
     @dp.callback_query(F.data.startswith("q:"))
     async def question_button(query: CallbackQuery) -> None:
