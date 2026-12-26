@@ -111,6 +111,13 @@ _T = {
                "Bot administratorlari (Telegram id): {ids}\nGuruh tahlillarini oladi: {group_ids}"),
     "btn_fb_ok": ("✅ Заключение верно", "✅ Xulosa to'g'ri"),
     "btn_fb_no": ("❌ Неверно", "❌ Noto'g'ri"),
+    "btn_wpw_yes": ("WPW подтверждаю", "WPW tasdiqlayman"),
+    "btn_wpw_no": ("WPW нет", "WPW yo'q"),
+    "btn_wpw_missed": ("Здесь есть WPW", "Bu yerda WPW bor"),
+    "wpw_kept": ("Записано. Сохранён усреднённый комплекс ЭКГ с вашим ответом — без снимка и данных пациента.",
+                 "Yozildi. O'rtacha EKG kompleksi javobingiz bilan saqlandi — surat va bemor ma'lumotlarisiz."),
+    "wpw_not_kept": ("Ответ про WPW не записан: анализ уже удалён или для этой ЭКГ ответы не сохраняются.",
+                     "WPW haqidagi javob yozilmadi: tahlil o'chirilgan yoki bu EKG uchun javob saqlanmaydi."),
     "fb_ok": ("Записано: заключение верно. Спасибо!", "Yozildi: xulosa to'g'ri. Rahmat!"),
     "fb_no": (("Записано: заключение неверно. Что на самом деле? Напишите одним сообщением — диагноз "
                "или что не так (без ФИО пациента). Можно не отвечать."),

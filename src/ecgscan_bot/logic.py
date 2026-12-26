@@ -291,6 +291,27 @@ def parse_feedback(data: str | None) -> tuple[str, bool, str] | None:
     return parts[2], parts[1] == "ok", "bot-group" if len(parts) == 4 else "bot"
 
 
+def wpw_buttons(aid: str, body: dict | None, lang: str) -> list[tuple[str, str]]:
+    """D430: "WPW: yes / no" under a reply that names or suspects it, "there is a WPW here" under any other; none under an
+    unread photo. The callback carries the analysis id, as the verdict buttons do."""
+    from ecgscan_bot.texts import tr
+
+    codes = {f.get("code") for f in (body or {}).get("findings") or []}
+    if not aid or not body or codes & {"photo_unreliable", "poor_quality_signal", "no_ecg_signal", "amplitude_implausible"}:
+        return []
+    if codes & {"wpw_preexcitation", "possible_wpw"}:
+        return [(tr("btn_wpw_yes", lang), f"wp:yes:{aid}"), (tr("btn_wpw_no", lang), f"wp:no:{aid}")]
+    return [(tr("btn_wpw_missed", lang), f"wp:yes:{aid}")]
+
+
+def parse_wpw(data: str | None) -> tuple[str, str] | None:
+    """``wp:<yes|no>:<analysis id>`` -> (analysis id, answer); None for anything else."""
+    parts = (data or "").split(":")
+    if len(parts) != 3 or parts[0] != "wp" or parts[1] not in ("yes", "no") or not parts[2].isalnum():
+        return None
+    return parts[2], parts[1]
+
+
 def report_text(summary: dict, days: int, lang: str) -> str:
     """SD-109: the weekly report an administrator reads in the bot — how many ECGs came, how many were
     read, gated or refused and why, where the recorder's printed values disagree with ours, and what
@@ -638,6 +659,17 @@ class AnalyzeApi:
         except Exception:
             return False
         return r.status_code == 200
+
+    def wpw(self, analysis_id: str, answer: str) -> str:
+        """D430: the doctor's answer on WPW; "" when kept, else why not ("gone": no analysis or no server)."""
+        try:
+            r = self.http.post(f"/api/analysis/{analysis_id}/wpw", json={"answer": answer}, headers=self.headers)
+        except Exception:
+            return "gone"
+        if r.status_code != 200:
+            return "gone"
+        d = r.json()
+        return "" if d.get("status") == "recorded" else str(d.get("reason") or "gone")
 
     def quality(self, days: int = 7) -> dict | None:
         """SD-109: the server's real-use summary for the last ``days`` (counts only, no patient data)."""

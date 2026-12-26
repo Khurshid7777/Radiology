@@ -477,6 +477,9 @@
         <button type="button" id="cl_ru" aria-pressed="true">RU</button><button type="button" id="cl_uz" aria-pressed="false">UZ</button>
       </div>
       <pre id="concl_ru"></pre>
+      <div id="wpwbox" class="hidden" style="margin:4px 0 12px"><span id="wpwq" class="muted"></span>
+        <button type="button" id="wpwyes"></button> <button type="button" id="wpwno"></button>
+        <span id="wpwout" class="muted" aria-live="polite"></span></div>
       <a class="btn" id="pdf" download><button class="primary" tabindex="-1">Скачать PDF</button></a>
       <button type="button" id="sharebtn" style="margin-top:8px">🔗 Ссылка для коллеги</button>
       <div class="muted" id="shareout" style="word-break:break-all;margin-top:4px"></div>
@@ -1289,6 +1292,8 @@ function render(d, redraw = false) {
   $('findings').innerHTML = (d.findings || [])
     .map(f => `<span class="chip ${f.critical ? 'crit' : ''}">${esc(L(f.label_ru, f.label_uz) + leadSuffix(f))}</span>`).join('') || '<span class="muted">—</span>';
 
+  renderWpw(d, unreliable, redraw);
+
   if (!redraw) { $('wave').removeAttribute('src'); $('graph').removeAttribute('src'); }
   // D343: a PHOTO under a reliability gate gets no drawn trace (it is not the patient's ECG); an empty graph is not shown.
   const noTrace = unreliable && d.digitized_from_image;
@@ -1602,6 +1607,37 @@ fillPrior();
 
 // D197: the history list, the PDF again, and a signed link for a colleague (PDF without the photo).
 let lastId = null;
+// D430: "is there a WPW?" — the answer goes with the median beat (no photo, no name) into the learning file.
+const WPW_WHY = {
+  child: ['для детей не сохраняется', 'bolalar uchun saqlanmaydi'],
+  unreadable: ['снимок не прочитан', "surat o'qilmadi"], beats: ['мало комплексов', 'komplekslar kam'],
+};
+function renderWpw(d, unreliable, redraw) {
+  const codes = (d.findings || []).map(f => f.code), named = codes.includes('wpw_preexcitation') || codes.includes('possible_wpw');
+  $('wpwbox').classList.toggle('hidden', !d.analysis_id || unreliable || codes.includes('poor_quality_signal'));
+  $('wpwq').textContent = named ? L('WPW на этой ЭКГ:', 'Bu EKGda WPW:') : L('Не названо, а вы видите:', "Aytilmagan, siz esa ko'ryapsiz:");
+  $('wpwyes').textContent = named ? L('Подтверждаю', 'Tasdiqlayman') : L('Здесь есть WPW', 'Bu yerda WPW bor');
+  $('wpwno').textContent = L('WPW нет', "WPW yo'q");
+  $('wpwno').classList.toggle('hidden', !named);
+  $('wpwyes').title = $('wpwno').title = L('Сохранится усреднённый комплекс ЭКГ с вашим ответом — без снимка и данных пациента',
+    "O'rtacha EKG kompleksi javobingiz bilan saqlanadi — surat va bemor ma'lumotlarisiz");
+  if (!redraw) $('wpwout').textContent = '';
+}
+async function sendWpw(answer) {
+  const id = lastId; if (!id) return;
+  const out = $('wpwout'); out.textContent = '…';
+  let text = L('Не записано, попробуйте ещё раз', "Yozilmadi, yana urinib ko'ring");
+  try {
+    const r = await authed(`/api/analysis/${id}/wpw`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ answer }) });
+    const j = r.ok ? await r.json() : {};
+    if (j.status === 'recorded') text = L('Записано, спасибо', 'Yozildi, rahmat');
+    else if (j.reason) text = L('Не записано', 'Yozilmadi') + (WPW_WHY[j.reason] ? ': ' + L(...WPW_WHY[j.reason]) : '');
+  } catch (e) { /* the text above */ }
+  if (id === lastId) out.textContent = text;
+}
+$('wpwyes').addEventListener('click', () => sendWpw('yes'));
+$('wpwno').addEventListener('click', () => sendWpw('no'));
 async function shareLink(id, out) {
   out.textContent = t('Делаю ссылку…');
   try {
