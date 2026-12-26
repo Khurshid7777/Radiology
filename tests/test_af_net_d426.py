@@ -242,7 +242,7 @@ def _uneven_record(rr):
     return sig
 
 
-RR = (0.62, 1.05, 0.7, 0.55, 2.3, 0.66, 0.9, 0.58, 1.1, 0.6)
+RR = (0.62, 0.7, 0.55, 1.05, 2.3, 0.66, 0.9, 0.58, 1.1, 0.6)
 
 
 def test_in_the_pipeline_the_af_goes_before_the_pause_is_named(monkeypatch):
