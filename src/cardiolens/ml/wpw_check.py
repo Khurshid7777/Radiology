@@ -18,7 +18,7 @@ LEADS = ("I", "II", "III", "AVR", "AVL", "AVF", "V1", "V2", "V3", "V4", "V5", "V
 BEFORE_S, AFTER_S, REST_S = 0.32, 0.44, 0.08
 N = 190                  # samples of a beat: 250 Hz
 FLAT_UV = 20.0           # peak to peak below this: a lead that is off
-MIN_LEADS = 6            # fewer leads with a beat: not enough to tell a delta wave
+MIN_LEADS, MIN_CHEST = 6, 3   # leads with a beat; on the limb leads alone the false calls tripled (12 for 4 of 1474)
 SCALE_UV, CLIP = 500.0, 8.0
 
 
@@ -73,7 +73,7 @@ def wpw_probability(sig, r_peaks) -> float | None:
     if ses is None or len(r_peaks or []) < 2:
         return None
     x, mask = median_beats(sig, r_peaks)
-    if mask.sum() < MIN_LEADS:
+    if mask.sum() < MIN_LEADS or mask[6:].sum() < MIN_CHEST:
         return None
     try:
         z = float(np.asarray(ses.run(None, {"x": network_input(x, mask)})[0]).ravel()[0])

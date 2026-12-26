@@ -19,17 +19,35 @@ FS = 500.0
 PEAKS = [400 + 400 * i for i in range(11)]
 
 
-def _record(delta: bool, leads=LEADS, windows=None):
+# Amplitudes lead by lead, uV: P, delta, R, S, T of a drawn normal beat and of a drawn beat with a delta wave (R tall in V1).
+P_WAVE = [60, 110, 60, -85, 20, 85, 40, 45, 40, 40, 40, 40]
+NORMAL = ([500, 900, 400, -700, 100, 650, 200, 400, 800, 1400, 1300, 1000],
+          [-80, -120, -60, 90, -40, -90, -900, -1400, -900, -500, -200, -80],
+          [150, 250, 100, -200, 40, 170, -60, 350, 400, 350, 280, 200])
+DELTA = [250, 450, 200, -350, 50, 320, 350, 600, 700, 700, 600, 450]
+WPW = ([600, 900, 300, -750, 150, 600, 900, 1300, 1500, 1500, 1300, 1000],
+       [-16, -24, -12, 18, -8, -18, -180, -280, -180, -100, -40, -16],
+       [-80, -150, -60, 110, -20, -100, -150, -250, -150, 100, 120, 80])
+
+
+def _record(delta: bool, leads=LEADS, windows=None, st_uv=0.0):
     t = np.arange(5000)
-    v = np.zeros(5000)
+
+    def bump(at, width):
+        return np.exp(-0.5 * ((t - at) / width) ** 2)
+    v = np.zeros((len(leads), 5000))
+    qrs, s_wave, t_wave = WPW if delta else NORMAL
     for p in PEAKS:
-        v += 1000 * np.exp(-0.5 * ((t - p) / 10) ** 2) + 200 * np.exp(-0.5 * ((t - p - 130) / 25) ** 2)
-        if delta:                                            # a slurred start right after the P wave
-            v += 350 * np.exp(-0.5 * ((t - p + 28) / 11) ** 2) + 90 * np.exp(-0.5 * ((t - p + 62) / 12) ** 2)
-        else:
-            v += 90 * np.exp(-0.5 * ((t - p + 85) / 12) ** 2)
-    sig = SignalRepresentation(signal=np.tile(v, (len(leads), 1)), sampling_rate_hz=FS, lead_names=list(leads),
-                               duration_s=10.0, source="wfdb")
+        for row, name in enumerate(leads):
+            j = LEADS.index(name)
+            v[row] += P_WAVE[j] * bump(p - (68 if delta else 80), 12) + qrs[j] * bump(p, 13 if delta else 8)
+            v[row] += s_wave[j] * bump(p + (28 if delta else 16), 9) + t_wave[j] * bump(p + 135, 28)
+            if delta:
+                v[row] += DELTA[j] * bump(p - 24, 11)
+            if st_uv and name in ("II", "III", "aVF"):
+                v[row] += st_uv / (1 + np.exp(-(t - p - 24) / 3)) / (1 + np.exp((t - p - 150) / 12))
+    sig = SignalRepresentation(signal=v, sampling_rate_hz=FS, lead_names=list(leads), duration_s=10.0, source="wfdb")
+    sig.patient.age_years = 50
     if windows:
         sig.provenance.lead_windows = windows
     return sig
@@ -70,11 +88,55 @@ def test_silent_for_a_child_and_when_switched_off(monkeypatch):
     assert not _run(monkeypatch, 0.99)[0].findings
 
 
-def test_no_other_rule_reads_the_code():
-    """An alert, an ST context or a bundle-branch rule that read it would let the network hide an infarction."""
-    users = {f.relative_to(SRC).as_posix() for f in SRC.rglob("*.py") if re.search(r"""["']possible_wpw["']""", f.read_text(encoding="utf-8"))}
-    assert users == {"pipeline.py", "layer5_causal/engine.py"}
-    assert (SRC / "pipeline.py").read_text(encoding="utf-8").count('"possible_wpw"') == 1
+def test_no_finding_or_alert_rule_reads_the_code():
+    """A rule that read it would let the network hide an infarction: only the advice on symptoms and the graph may."""
+    users = {f.relative_to(SRC).as_posix() for f in SRC.rglob("*.py")
+             if re.search(r"possible_wpw\b|POSSIBLE_WPW\b", f.read_text(encoding="utf-8").replace("def _possible_wpw", "")
+                          .replace("_possible_wpw(", ""))}
+    assert users == {"pipeline.py", "layer5_causal/engine.py", "clinical_context.py"}
+
+
+@pytest.mark.parametrize(("st_uv", "alert"), [(350.0, "st_elevation"), (0.0, None)])
+def test_on_a_whole_record_only_the_line_the_confidence_and_mode_b_change(monkeypatch, st_uv, alert):
+    monkeypatch.setattr(W, "wpw_probability", lambda sig, r: 0.95)
+    out = {}
+    for on in (False, True):
+        monkeypatch.setattr(P, "WPW_NET", on)
+        out[on] = P.run_pipeline(_record(False, st_uv=st_uv), mode="B")
+    off, on = out[False], out[True]
+    if alert:
+        assert alert in off.findings.codes() and off.safety.alerts          # there is something to lose
+    assert [f.model_dump() for f in on.findings.findings if f.code != "possible_wpw"] == [
+        f.model_dump() for f in off.findings.findings]
+    assert "possible_wpw" in on.findings.codes()
+    assert on.safety.alerts == off.safety.alerts
+    assert on.causal_graph.critical_flags == off.causal_graph.critical_flags
+    assert on.causal_graph.implausible_flags == off.causal_graph.implausible_flags
+    assert on.report.confidence_value <= max(off.report.confidence_value, 0.5)   # never surer
+    assert on.report.mode != "B"                                             # a doctor reads it
+
+
+def test_a_ventricular_fibrillation_found_later_takes_the_line_away(monkeypatch):
+    monkeypatch.setattr(W, "wpw_probability", lambda sig, r: 0.95)
+    monkeypatch.setattr(P, "detect_vf", lambda *a, **k: (True, []))
+    monkeypatch.setattr(P, "vf_is_harmonic", lambda *a, **k: False)
+    codes = P.run_pipeline(_record(False), mode="A").findings.codes()
+    assert "ventricular_fibrillation" in codes and "possible_wpw" not in codes
+
+
+def test_beside_an_af_the_pr_is_not_asked_for(monkeypatch):
+    f = _run(monkeypatch, 0.9, ("atrial_fibrillation",))[0].by_code("possible_wpw")
+    assert "PR" not in f.label_ru and "PR" not in f.label_uz and "дельта-волну" in f.label_ru
+    assert "PR" in _run(monkeypatch, 0.9)[0].by_code("possible_wpw").label_ru
+
+
+def test_the_advice_on_a_faint_and_palpitations_does_not_contradict_the_line():
+    from cardiolens.clinical_context import advise
+
+    lab = {"possible_wpw": "Возможна преэкзитация (WPW)"}
+    assert not advise(["palpitations"], None, {"possible_wpw"}, lab)
+    faint = advise(["syncope"], None, {"possible_wpw"}, lab)
+    assert len(faint) == 1 and faint[0].urgent and lab["possible_wpw"] in faint[0].ru
 
 
 def test_the_line_does_not_read_as_an_artefact():
@@ -95,6 +157,7 @@ def test_the_beat_is_cut_from_what_the_page_prints():
 
 def test_too_few_leads_or_beats_give_no_answer():
     assert W.wpw_probability(_record(True, leads=LEADS[:5]), PEAKS) is None
+    assert W.wpw_probability(_record(True, leads=LEADS[:8]), PEAKS) is None      # the limb leads and two chest leads
     assert W.wpw_probability(_record(True), PEAKS[:1]) is None
     assert W.wpw_probability(_record(True), None) is None
 
@@ -119,3 +182,19 @@ def test_the_model_in_the_repository_answers(monkeypatch):
     r = P.run_pipeline(load_wfdb(str(SRC.parents[1] / "data" / "samples" / "sample_ecg")), mode="A")
     assert len(seen) == 1 and seen[0] is not None and 0.0 <= seen[0] < P.WPW_NET_MIN_P
     assert "possible_wpw" not in r.findings.codes()
+
+
+def test_the_model_tells_a_delta_wave_from_a_normal_beat():
+    """A model that always says no (or yes) fails here."""
+    pytest.importorskip("onnxruntime")
+    assert W.wpw_probability(_record(True), PEAKS) > 0.9
+    assert W.wpw_probability(_record(False), PEAKS) < 0.3
+
+
+def test_without_the_model_file_nothing_is_added(monkeypatch, tmp_path):
+    W._session.cache_clear()
+    monkeypatch.setattr(W, "MODEL", tmp_path / "none.onnx")
+    try:
+        assert W.wpw_probability(_record(True), PEAKS) is None
+    finally:
+        W._session.cache_clear()

@@ -689,6 +689,8 @@ def run_pipeline(
             evidence=[Evidence(feature="vf_detector", value="leakage + spectrum, raw signal")],
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
+    if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
+        findings.findings = [f for f in findings.findings if f.code != POSSIBLE_WPW]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
     # a mis-read digit in the header must not withhold our numbers, so it never gates.
     dev = sig.provenance.device_measurements
@@ -1542,14 +1544,17 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 
 
 WPW_NET = True                  # D429
-WPW_NET_MIN_P = 0.7             # D429: cross-validation by patient: 110 of 149 with the rule (66), new false 8 of 7370
+POSSIBLE_WPW = "possible_wpw"
+_NO_PR = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"})
+WPW_NET_MIN_P = 0.7             # D429: cross-validation by patient: 109 of 149 with the rule (66), new false 15 of 7370
 
 
 def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D429: "possible pre-excitation, check" when the network over the median beat sees it and the delta rule does not.
-    A code of its own that no rule, alert or ST context reads: a wrong call must not turn an ST elevation into a
-    secondary one, nor take a bundle-branch block away. Not for children, under a pacemaker or in a ventricular
-    tachycardia: a paced or ventricular QRS is slurred from its start too."""
+    A code of its own: no rule, alert or ST context reads it, so a wrong call cannot turn an ST elevation into a secondary
+    one or take a bundle-branch block away. What it does change: the overall confidence falls (0.5 joins the mean), so mode B
+    hands the record to a doctor, and the advice on a faint or palpitations names it. Not for children, under a pacemaker or
+    in a ventricular tachycardia: a paced or ventricular QRS is slurred from its start too (VF is known later: dropped there)."""
     from cardiolens.ml.wpw_check import wpw_probability
 
     if (not WPW_NET or norms.get("age_group") == "pediatric"
@@ -1558,10 +1563,11 @@ def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     p = wpw_probability(sig, m.r_peaks_samples)
     if p is None or not p >= WPW_NET_MIN_P:
         return
+    no_pr = bool(findings.codes() & _NO_PR)              # no PR to look at
     findings.findings.append(Finding(
-        code="possible_wpw", group="interval",
-        label_ru="Возможна преэкзитация (WPW) — проверьте дельта-волну и интервал PR",
-        label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin va PR intervalini tekshiring",
+        code=POSSIBLE_WPW, group="interval",
+        label_ru="Возможна преэкзитация (WPW) — проверьте дельта-волну" + ("" if no_pr else " и интервал PR"),
+        label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin" + ("ni" if no_pr else " va PR intervalini") + " tekshiring",
         evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
 
