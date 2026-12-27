@@ -13,7 +13,7 @@
 #
 # Statements the AHA list has and CardioLens does not emit yet (gaps, plan step 3):
 # second-degree AV block (Mobitz I/II, 2:1), left anterior / posterior fascicular block,
-# incomplete LBBB, junctional rhythm, ectopic atrial rhythm (D204 list),
+# incomplete LBBB, ectopic atrial rhythm (D204 list),
 # old/acute infarction by territory.
 
 atrial_fibrillation:        {aha: rhythm, snomed: ["164889003"], scp: [AFIB], code15: ["AF"]}
@@ -29,6 +29,7 @@ ventricular_trigeminy:      {aha: rhythm, snomed: ["251180001"], scp: [TRIGU], c
 sinus_arrhythmia:           {aha: rhythm, snomed: ["427393009"], scp: [SARRH], code15: []}
 supraventricular_tachycardia: {aha: rhythm, snomed: ["426761007", "67198005", "713422000"], scp: [SVTAC, PSVT], code15: []}
 possible_svt: {aha: rhythm, snomed: ["426761007", "67198005", "713422000"], scp: [SVTAC, PSVT], code15: []}   # D431: a hint
+possible_junctional_rhythm: {aha: rhythm, snomed: ["29320008", "426664006", "426648003"], scp: [], code15: []}   # D433: a hint
 paced_rhythm:               {aha: pacemaker, snomed: ["10370003"], scp: [PACE], code15: []}
 # D406: the doctor said a pacemaker is implanted, the beats were taken as the patient's own — no pacing label counts.
 pacemaker_said:             {aha: pacemaker, snomed: [], scp: [], code15: []}

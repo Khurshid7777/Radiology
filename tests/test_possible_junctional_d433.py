@@ -157,19 +157,23 @@ def test_the_acceptance_is_scored_by_the_written_rules():
     score = _score()
 
     def part(db, c, n, new, **more):
-        return [{"name": f"{db}{c}{i}", "db": db, "c": c, "long": False, "new": i < new, "differs": False, **more}
+        return [{"name": f"{db}{c}{i}", "db": db, "c": c, "long": False, "new": i < new, "differs": False, "compared": True, **more}
                 for i in range(n)]
     good = (part("chap", "target", 10, 4) + part("geo", "target", 10, 3) + part("chap", "unsure", 9, 9)
             + part("geo", "sinus", 1000, 2) + part("geo", "other", 1000, 4) + part("sph", "sinus", 1000, 2)
-            + part("chap", "sinus", 1000, 0) + part("chap", "other", 1000, 5))
+            + part("sph", "target", 3, 0) + part("sph", "other", 1000, 0) + part("chap", "sinus", 1000, 0) + part("chap", "other", 1000, 5))
     out = score(good)
     assert out["accepted"] and out["chap"]["target"] == (4, 10) and len(out["geo"]["false"]) == 6
-    extra = {"db": "geo", "long": False, "differs": False}
+    extra = {"db": "geo", "long": False, "differs": False, "compared": True}
     seventh = [*good, {"name": "x", "c": "other", "new": True, **extra}]                 # 3 right of 10 lines in Georgia
     assert not score(seventh)["conditions"]["d: a third right in Georgia"] and not score(seventh)["accepted"]
     failed = [*good, {"name": "y", "c": "target", "error": "x", **extra}]                # an error on a target is a miss
     assert score(failed)["geo"]["target"] == (3, 11) and not score(failed)["accepted"]
     assert not score([*good, {"name": "z", "c": "other", "new": False, **extra, "differs": True}])["accepted"]
+    crash = score([*good, {"name": "w", "c": "other", "error": "x", **extra}])            # a crash is a false line
+    assert len(crash["geo"]["false"]) == 7 and not crash["accepted"] and crash["errors"][0][2] == "w"
+    assert not score([{**r, "compared": False} for r in good])["accepted"]
+    assert not score([r for r in good if r["db"] != "sph"])["accepted"]
     silent = [{**r, "new": False} for r in good]
     assert not score(silent)["conditions"]["d: a third right in Georgia"]
 

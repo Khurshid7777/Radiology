@@ -1704,11 +1704,12 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
 
 JUNCTION_NET = False            # D433: not accepted yet
 POSSIBLE_JUNCTIONAL = "possible_junctional_rhythm"
-JUNCTION_NET_MIN_P = 0.2        # D433: held-out people: 45 % of the junctional rhythms for 13 false lines in 10,000 records
+JUNCTION_NET_MIN_P = 0.2        # D433: held-out people: 42 % of the junctional rhythms, about 11 false lines in 10,000 records
 JUNCTION_MAX_RR_CV = 0.12       # a junctional rhythm is regular; the P of an uneven one is lost for other reasons
 _JUNCTION_SILENT = frozenset({"supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
                               "atrial_flutter", "paced_rhythm", "pacemaker_said", "ventricular_fibrillation",
-                              "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1"})
+                              "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",
+                              "slow_wide_escape_rhythm"})     # a wide escape is not junctional, a complete block is asked about
 
 
 def _possible_junctional(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
@@ -1731,8 +1732,10 @@ def _possible_junctional(sig, m, norms: dict, findings: FindingSet, audit: list[
         return
     findings.findings.append(Finding(
         code=POSSIBLE_JUNCTIONAL, group="rhythm",
-        label_ru="Возможен узловой ритм (из АВ-соединения) — проверьте, есть ли зубец P перед QRS",
-        label_uz="Tugun ritmi (AV-birikmadan) ehtimoli bor — QRS oldida P tishchasi borligini tekshiring",
+        label_ru=("Возможен узловой ритм (из АВ-соединения) — проверьте P: перед QRS его нет или он отрицательный во II, III, "
+                  "aVF; если P идут независимо от QRS — исключите полную АВ-блокаду"),
+        label_uz=("Tugun ritmi (AV-birikmadan) ehtimoli bor — P ni tekshiring: QRS oldida u yo'q yoki II, III, aVF da manfiy; "
+                  "P tishchalari QRS ga bog'liq bo'lmasa — to'liq AV-blokadani istisno qiling"),
         evidence=[Evidence(feature="junction_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible junctional rhythm: network on the median beat p={p:.2f} >= {JUNCTION_NET_MIN_P:g} (D433)")
 
