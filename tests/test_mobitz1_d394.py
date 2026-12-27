@@ -23,6 +23,7 @@ def _no_pr_rerun(monkeypatch):
     tested switched on whatever the flag."""
     monkeypatch.setattr(P, "_pr_after_af_withdrawn", lambda *a, **k: None)
     monkeypatch.setattr(P, "MOBITZ1_P", True)
+    monkeypatch.setattr(P, "AVB2_BY_P", False)       # the D394 rule alone; D432 has tests/test_avb2_by_p_d432.py
 
 
 def _wenck(groups=3, pp=0.8, prs=(0.16, 0.22, 0.26)):

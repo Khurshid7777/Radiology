@@ -1335,7 +1335,7 @@ def wenckebach_events(det, rp500) -> int:
     return n
 
 
-AVB2_BY_P = False                 # D432: not accepted yet: grouped beats (3:2) and 2:1 seen in V1
+AVB2_BY_P = True                  # D432: accepted 27.12: grouped beats (3:2) and 2:1 seen in V1
 GROUPED_PP_TOL = 0.15             # D432: the P-P before the last conducted beat equals the P-P around the blocked P
 GROUPED_MIN_EVENTS = 2            # D432: events in the four leads together
 TWO_P_MERGE_S = 0.06              # D432: detections of different leads this close are one P
@@ -1434,7 +1434,8 @@ def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     """D394: second-degree AV block Mobitz I when Wenckebach events (see ``wenckebach_events``) are seen in at least
     two of II / V1 / III / aVF. Adults; device records (on a photo these leads are 2.5 s); not under a pacemaker, with
     flutter or a VT-family code; never where a complete or 2:1 block is named (that critical alert stays);
-    D395: only below 90/min (faster, AF made the same pattern)."""
+    D395: only below 90/min (faster, AF made the same pattern). D432: else two ``grouped_events`` in the four leads
+    together, one lead is enough for them."""
     import numpy as np
 
     from cardiolens.layer3_measure import p_resid

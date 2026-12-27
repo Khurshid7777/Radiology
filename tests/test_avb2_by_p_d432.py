@@ -51,8 +51,10 @@ def _run(monkeypatch, det, rp, codes=("atrial_fibrillation",), hr=60.0, on=True,
     return fs, sig, m
 
 
-def test_off_until_accepted():
-    assert P.AVB2_BY_P is False
+def test_frozen():
+    assert P.AVB2_BY_P is True                                                 # accepted 27.12
+    assert (P.GROUPED_PP_TOL, P.GROUPED_MIN_EVENTS, P.TWO_P_MERGE_S, P.TWO_P_MID_TOL, P.TWO_P_PR_TOL_S,
+            P.TWO_P_SHARE) == (0.15, 2, 0.06, 0.05, 0.03, 0.5)
 
 
 def test_pairs_are_missed_by_the_old_rule_and_seen_by_the_new():
@@ -154,3 +156,10 @@ def test_the_acceptance_is_scored_by_the_written_rules():
     assert not mod.score([*good[1:], had])["accepted"]
     af = [rec(f"af{i}", "oth", [M1], ["atrial_fibrillation"], af=True) for i in range(2)]
     assert not mod.score([*good, *af])["conditions"]["c: true AF withdrawn <= 1"]
+
+
+def test_two_events_in_one_lead_are_enough_where_the_old_rule_asks_two_leads(monkeypatch):
+    p, r = _pairs()                                            # the old rule sees these events too, in one lead only
+    assert P.wenckebach_events(p, r) >= 2
+    assert _run(monkeypatch, {"II": p}, r)[0].codes() == {M1}
+    assert _run(monkeypatch, {"II": p}, r, on=False)[0].codes() == {"atrial_fibrillation"}
