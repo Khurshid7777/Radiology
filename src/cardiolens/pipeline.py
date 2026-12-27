@@ -401,6 +401,7 @@ def run_pipeline(
         if "probable_av_block_2to1" in findings.codes():
             # D292: the ventricular rate is half the atrial one — the bradycardia is not sinus.
             findings.findings = [f for f in findings.findings if f.code != "sinus_bradycardia"]
+    _possible_junctional(sig, m, norms, findings, audit)   # D433: after the blocks above, which silence it
     tc = m.qrs_template_consistency
     pc = m.qrs_partner_consistency
     # Too few complexes to judge (fewer than 3 away from the edges) is not "consistent":
@@ -691,7 +692,7 @@ def run_pipeline(
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
-        findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT)]
+        findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT, POSSIBLE_JUNCTIONAL)]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
     # a mis-read digit in the header must not withhold our numbers, so it never gates.
     dev = sig.provenance.device_measurements
@@ -1699,6 +1700,41 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         label_uz="Bo'lmacha yoki boshqa supraventrikulyar taxikardiya ehtimoli bor — P tishchalarini tekshiring",
         evidence=[Evidence(feature="svt_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
+
+
+JUNCTION_NET = False            # D433: not accepted yet
+POSSIBLE_JUNCTIONAL = "possible_junctional_rhythm"
+JUNCTION_NET_MIN_P = 0.5
+JUNCTION_MAX_RR_CV = 0.12       # a junctional rhythm is regular; the P of an uneven one is lost for other reasons
+_JUNCTION_SILENT = frozenset({"supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
+                              "atrial_flutter", "paced_rhythm", "pacemaker_said", "ventricular_fibrillation",
+                              "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1"})
+
+
+def _possible_junctional(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D433: "possible junctional rhythm, check the P" from the network over the median beat. As the possible WPW: a separate
+    code that no rule, alert or ST context reads, and no other name is taken back. Recordings only: a photo's small waves are
+    the digitiser's, and no photographed junctional rhythm was at hand to check it on."""
+    import numpy as np
+
+    from cardiolens.ml.junction_check import junctional_probability
+
+    rp = m.r_peaks_samples or []
+    if (not JUNCTION_NET or sig.provenance.digitized or len(rp) < 4 or norms.get("age_group") == "pediatric"
+            or findings.codes() & (_JUNCTION_SILENT | _VT_FAMILY)):
+        return
+    rr = np.diff(np.asarray(rp, float))
+    if not rr.std() <= JUNCTION_MAX_RR_CV * rr.mean():
+        return
+    p = junctional_probability(sig, rp)
+    if p is None or not p >= JUNCTION_NET_MIN_P:
+        return
+    findings.findings.append(Finding(
+        code=POSSIBLE_JUNCTIONAL, group="rhythm",
+        label_ru="Возможен узловой ритм (из АВ-соединения) — проверьте, есть ли зубец P перед QRS",
+        label_uz="Tugun ritmi (AV-birikmadan) ehtimoli bor — QRS oldida P tishchasi borligini tekshiring",
+        evidence=[Evidence(feature="junction_net_p", value=f"{p:.2f}")], confidence=0.5))
+    audit.append(f"[L4] possible junctional rhythm: network on the median beat p={p:.2f} >= {JUNCTION_NET_MIN_P:g} (D433)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:

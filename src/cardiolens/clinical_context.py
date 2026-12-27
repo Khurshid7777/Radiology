@@ -29,12 +29,13 @@ ISCHEMIA_ORDER = ("st_elevation", "st_depression", "st_elevation_any", "patholog
 SYNCOPE_RHYTHM = frozenset({"long_qt", "short_qt", "complete_av_block", "probable_av_block_2to1", "sinus_bradycardia",
                             "second_degree_av_block_mobitz1",   # D394
                             "wpw_preexcitation", "possible_wpw", "possible_svt",   # D429, D431
+                            "possible_junctional_rhythm",   # D433: a slow one stands in for a failing sinus node
                             "brugada_pattern", "wide_complex_tachycardia",
                             "wide_qrs_tachycardia", "supraventricular_tachycardia", "lbbb", "rbbb"})
 SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",   # D394
                  "wide_complex_tachycardia", "wide_qrs_tachycardia", "long_qt",
                  "brugada_pattern", "wpw_preexcitation", "short_qt", "supraventricular_tachycardia", "sinus_bradycardia", "lbbb",
-                 "rbbb", "possible_svt", "possible_wpw")
+                 "rbbb", "possible_svt", "possible_wpw", "possible_junctional_rhythm")
 # An arrhythmia on the record answers palpitations itself.
 ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "supraventricular_tachycardia",
                         "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm",
@@ -121,6 +122,13 @@ def advise(symptoms: list[str], onset: str | None, codes: set[str], labels: dict
             "сердцебиения (холтер или монитор).",
             "Yurak urishi, EKGda esa preeksitatsiya (WPW) ehtimoli bor: EKGni kardiologga ko'rsating. Yurak urishi "
             "paytidagi yozuv ham kerak (xolter yoki monitor).", False))
+    elif "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable \
+            and "possible_junctional_rhythm" in codes:   # D433
+        out.append(Advice(
+            "Сердцебиение, а на ЭКГ возможен узловой ритм: покажите ЭКГ кардиологу. Нужна и запись во время сердцебиения "
+            "(холтер или монитор).",
+            "Yurak urishi, EKGda esa tugun ritmi ehtimoli bor: EKGni kardiologga ko'rsating. Yurak urishi paytidagi yozuv "
+            "ham kerak (xolter yoki monitor).", False))
     elif "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable:
         out.append(Advice(
             "Сердцебиение, а на ЭКГ аритмии нет: вне эпизода ЭКГ часто нормальна. Чтобы найти причину, нужна "
