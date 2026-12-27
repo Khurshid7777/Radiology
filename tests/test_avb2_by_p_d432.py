@@ -98,8 +98,8 @@ def test_two_to_one_seen_in_v1_only():
     cond, extra, r = _two()
     both = np.sort(np.concatenate([cond, extra]))
     assert P.two_p_share_by_detector({"II": cond, "V1": both}, r) == 1.0
-    assert P.two_p_share_by_detector({"II": both, "V1": cond}, r) == 0.0       # one limb lead: a T taken for a P
-    assert P.two_p_share_by_detector({"II": both, "III": both}, r) == 1.0
+    limb = {"II": both, "III": both, "aVF": both, "V1": cond}                  # a T taken for a P
+    assert P.two_p_share_by_detector(limb, r) == 0.0
     assert P.two_p_share_by_detector({"II": cond, "V1": cond}, r) == 0.0
     assert P.two_p_share_by_detector({"II": None, "V1": None}, r) == 0.0
     off = np.sort(np.concatenate([cond, extra + 60]))                          # 120 ms off the middle
@@ -122,3 +122,26 @@ def test_two_to_one_is_named(monkeypatch):
     assert look(age="pediatric") is None
     monkeypatch.setattr(P, "AVB2_BY_P", False)
     assert look() is None
+
+
+def test_the_acceptance_is_scored_by_the_written_rules():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(P.__file__).parents[2] / "tools" / "avb2_check" / "score.py"
+    spec = importlib.util.spec_from_file_location("avb2_score", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def rec(name, c, plus=(), minus=(), **more):
+        return {"name": name, "db": "chap", "c": c, "af": False, "codes": [], "plus": list(plus), "minus": list(minus),
+                "al": [], "al2": [], **more}
+    good = [rec(f"a{i}", "av2", [M1]) for i in range(4)] + [rec(f"o{i}", "oth") for i in range(1000)]
+    assert mod.score(good)["accepted"]
+    assert not mod.score(good[1:])["accepted"]                                       # three new right
+    assert mod.score([*good, rec("f", "oth", [TWO]), rec("g", "oth", [TWO])])["accepted"]
+    for bad in (rec("n", "norm", [TWO]), rec("x", "av2", al=["complete_av_block"]), rec("l", "av2", minus=[M1]),
+                rec("m", "av2", [M1], mode=["escalate", "B"])):
+        assert not mod.score([*good, bad])["accepted"]
+    af = [rec(f"af{i}", "oth", [M1], ["atrial_fibrillation"], af=True) for i in range(2)]
+    assert not mod.score([*good, *af])["conditions"]["c: true AF withdrawn <= 1"]

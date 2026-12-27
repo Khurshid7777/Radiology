@@ -1387,7 +1387,8 @@ def grouped_events(det, rp500) -> int:
 
 def two_p_share_by_detector(dets: dict, rp500) -> float:
     """D432: share of RR intervals with one more P midway between two conducted P. ``dets``: detections by lead. The
-    conducted P are seen in two leads; the extra one in V1 or in two leads (a T taken for a P shows in one limb lead)."""
+    conducted P are seen in two leads; the extra one in V1 (a T taken for a P shows in the limb leads, in several at
+    once)."""
     import numpy as np
 
     rp = np.asarray(rp500, float) / 500.0
@@ -1400,7 +1401,7 @@ def two_p_share_by_detector(dets: dict, rp500) -> float:
             groups.append(([t], {ln}))
     seen = [(float(np.median(t)), leads) for t, leads in groups]
     pr, pt = _conducted_p(np.array([t for t, leads in seen if len(leads) >= 2]), rp)
-    extra = np.array([t for t, leads in seen if "V1" in leads or len(leads) >= 2])
+    extra = np.array([t for t, leads in seen if "V1" in leads])
     if rp.size < 4 or extra.size == 0:
         return 0.0
     ok = 0
