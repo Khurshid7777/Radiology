@@ -65,16 +65,18 @@ def test_pairs_name_mobitz1_and_withdraw_af(monkeypatch):
     p, r = _pairs()
     r = r[1:]
     assert _run(monkeypatch, {"V1": p}, r)[0].codes() == {M1}
-    assert _run(monkeypatch, {"V1": p}, r, codes=("atrial_bigeminy", "irregular_rhythm"))[0].codes() == {M1}
+    assert _run(monkeypatch, {"V1": p}, r, codes=("atrial_bigeminy", "atrial_trigeminy"))[0].codes() == {M1}
     assert _run(monkeypatch, {"V1": p}, r, on=False)[0].codes() == {"atrial_fibrillation"}
 
 
 @pytest.mark.parametrize("kw", [{"digitized": True}, {"age": "pediatric"}, {"hr": 95.0},
                                 {"codes": ("paced_rhythm",)}, {"codes": ("atrial_flutter",)},
+                                {"codes": ("pacemaker_said",)},
                                 {"codes": ("complete_av_block",)}])
 def test_pairs_gates(monkeypatch, kw):
-    p, r = _pairs()
-    assert M1 not in _run(monkeypatch, {"V1": p, "II": p}, r, **kw)[0].codes()
+    p, r = _pairs()                          # r[1:]: only the new rule sees it (the old one ignores pacemaker_said, D394)
+    assert M1 in _run(monkeypatch, {"V1": p}, r[1:])[0].codes()
+    assert M1 not in _run(monkeypatch, {"V1": p}, r[1:], **kw)[0].codes()
 
 
 def test_atrial_bigeminy_is_not_a_block():
@@ -135,13 +137,20 @@ def test_the_acceptance_is_scored_by_the_written_rules():
 
     def rec(name, c, plus=(), minus=(), **more):
         return {"name": name, "db": "chap", "c": c, "af": False, "codes": [], "plus": list(plus), "minus": list(minus),
-                "al": [], "al2": [], **more}
+                "al": [], "al2": [], "sec": 10.0, "dx": [], "differs": False, **more}
     good = [rec(f"a{i}", "av2", [M1]) for i in range(4)] + [rec(f"o{i}", "oth") for i in range(1000)]
     assert mod.score(good)["accepted"]
     assert not mod.score(good[1:])["accepted"]                                       # three new right
     assert mod.score([*good, rec("f", "oth", [TWO]), rec("g", "oth", [TWO])])["accepted"]
     for bad in (rec("n", "norm", [TWO]), rec("x", "av2", al=["complete_av_block"]), rec("l", "av2", minus=[M1]),
-                rec("m", "av2", [M1], mode=["escalate", "B"])):
+                rec("m", "av2", [M1], mode=["escalate", "B"]), rec("e", "av2", error="x"),
+                rec("s", "oth", differs=True)):
         assert not mod.score([*good, bad])["accepted"]
+    one = mod.score([*good, rec("two", "av2", [M1], dx=["28189009"], sec=30.0), rec("fl", "avb", [TWO], af=True)])
+    assert len(one["Mobitz I named on Mobitz II, high-grade or III"]) == 1 and one["accepted"]
+    assert len(one["new on flutter with a block, III, no degree (not counted)"]) == 1
+    assert one["by length"]["longer"]["new right"] == 1
+    had = rec("had", "av2", [M1], codes=[TWO])                                        # already named: not a new one
+    assert not mod.score([*good[1:], had])["accepted"]
     af = [rec(f"af{i}", "oth", [M1], ["atrial_fibrillation"], af=True) for i in range(2)]
     assert not mod.score([*good, *af])["conditions"]["c: true AF withdrawn <= 1"]

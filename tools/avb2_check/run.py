@@ -23,6 +23,8 @@ def load(q: dict):
                                  source="wfdb")
     else:
         s = load_wfdb(q["path"])
+        if isinstance(s, str):
+            raise ValueError(f"refused: {s}")
     s.patient.age_years = q["age"]
     return s
 
@@ -48,8 +50,11 @@ def one(i: int, q: dict) -> dict:
         a, b = off.findings.codes(), on.findings.codes()
         out.update(hr=on.measurements.heart_rate_bpm, codes=sorted(a), plus=sorted(b - a), minus=sorted(a - b),
                    al=[x.code for x in off.safety.alerts], al2=[x.code for x in on.safety.alerts], spoke=spoke)
-        if not spoke and off is not on and rest(off) != rest(on):
-            out["error"] = "differs although no rule spoke"
+        out["differs"] = not spoke and off is not on and rest(off) != rest(on)
+        out["compared"] = off is not on
+        before, after = [x.label_ru for x in off.safety.alerts], [x.label_ru for x in on.safety.alerts]
+        if before != after:
+            out["alert text"] = [before, after]
         if spoke:
             out["mode"] = [run(q, False, "B").report.mode, run(q, True, "B").report.mode]
     except Exception as e:

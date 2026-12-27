@@ -1452,12 +1452,13 @@ def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     got = {ln: k for ln, d in dets.items() if (k := wenckebach_events(d, rp500))}
     rule = "D394"
     if len(got) < MOBITZ1_MIN_LEADS:
-        got = {ln: k for ln, d in dets.items() if (k := grouped_events(d, rp500))} if AVB2_BY_P else {}
+        got = ({ln: k for ln, d in dets.items() if (k := grouped_events(d, rp500))}
+               if AVB2_BY_P and "pacemaker_said" not in codes else {})
         rule = "D432"
         if sum(got.values()) < GROUPED_MIN_EVENTS:
             return
     # D432: pairs of beats on an even P-P are no early atrial beats
-    replaced = {*_D394_REPLACED, "atrial_bigeminy"} if rule == "D432" else set(_D394_REPLACED)
+    replaced = {*_D394_REPLACED, "atrial_bigeminy", "atrial_trigeminy"} if rule == "D432" else set(_D394_REPLACED)
     dropped = [x.code for x in findings.findings if x.code in replaced]
     findings.findings = [x for x in findings.findings if x.code not in replaced]
     if "atrial_fibrillation" in dropped:
