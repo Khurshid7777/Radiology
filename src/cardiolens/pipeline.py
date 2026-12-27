@@ -1732,10 +1732,10 @@ def _possible_junctional(sig, m, norms: dict, findings: FindingSet, audit: list[
         return
     findings.findings.append(Finding(
         code=POSSIBLE_JUNCTIONAL, group="rhythm",
-        label_ru=("Возможен узловой ритм (из АВ-соединения) — проверьте P: перед QRS его нет или он отрицательный во II, III, "
-                  "aVF; если P идут независимо от QRS — исключите полную АВ-блокаду"),
-        label_uz=("Tugun ritmi (AV-birikmadan) ehtimoli bor — P ni tekshiring: QRS oldida u yo'q yoki II, III, aVF da manfiy; "
-                  "P tishchalari QRS ga bog'liq bo'lmasa — to'liq AV-blokadani istisno qiling"),
+        label_ru=("Возможен узловой ритм (из АВ-соединения) — проверьте P: при узловом ритме его перед QRS "
+                  "нет или он отрицательный во II, III, aVF; если P идут независимо от QRS — исключите полную АВ-блокаду"),
+        label_uz=("Tugun ritmi (AV-birikmadan) ehtimoli bor — P ni tekshiring: tugun ritmida u QRS oldida yo'q "
+                  "yoki II, III, aVF da manfiy bo'ladi; P tishchalari QRS ga bog'liq bo'lmasa — to'liq AV-blokadani istisno qiling"),
         evidence=[Evidence(feature="junction_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible junctional rhythm: network on the median beat p={p:.2f} >= {JUNCTION_NET_MIN_P:g} (D433)")
 
