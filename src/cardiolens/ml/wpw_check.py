@@ -38,13 +38,14 @@ def _session():
         return None
 
 
-def median_beats(sig, r_peaks) -> tuple[np.ndarray, np.ndarray]:
-    """(12, N) uV above the start of the beat, and the mask of the leads with a whole beat inside what the page prints."""
+def median_beats(sig, r_peaks, before_s: float = BEFORE_S, after_s: float = AFTER_S,
+                 n: int = N) -> tuple[np.ndarray, np.ndarray]:
+    """(12, n) uV above the start of the beat, and the mask of the leads with a whole beat inside what the page prints."""
     fs = float(sig.sampling_rate_hz)
-    a, b = int(BEFORE_S * fs), int(AFTER_S * fs)
-    names = {n.upper(): n for n in sig.lead_names}
+    a, b = int(before_s * fs), int(after_s * fs)
+    names = {name.upper(): name for name in sig.lead_names}
     printed = getattr(sig.provenance, "lead_windows", None) or {}
-    x, mask = np.zeros((12, N), np.float32), np.zeros(12, np.float32)
+    x, mask = np.zeros((12, n), np.float32), np.zeros(12, np.float32)
     for i, up in enumerate(LEADS):
         if up not in names:
             continue
@@ -56,7 +57,7 @@ def median_beats(sig, r_peaks) -> tuple[np.ndarray, np.ndarray]:
             continue
         beat = np.median(beats, axis=0)
         beat = beat - np.median(beat[:max(1, int(REST_S * fs))])
-        x[i] = np.interp(np.linspace(0, a + b - 1, N), np.arange(a + b), beat)
+        x[i] = np.interp(np.linspace(0, a + b - 1, n), np.arange(a + b), beat)
         mask[i] = 1.0
     return x, mask
 

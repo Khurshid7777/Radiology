@@ -3,7 +3,7 @@
     python tools/junction_check/train.py train --data site.*.npz --seed 71 --fold 0 --out n71.0.pt     (--fold -1: on all)
     python tools/junction_check/train.py export n71.pt n72.pt ... --out models/junction_check/junction_check_d433.onnx
 
-``--data``: .npz with x (n, 12, 190) the median beats of cardiolens.ml.wpw_check.median_beats, k (n, 12) their masks and i, a
+``--data``: .npz with x (n, 12, 230) the median beats of cardiolens.ml.junction_check, k (n, 12) their masks and i, a
 json list of {name, sex, age, dx, rr, cv}: the site's own beats of Chapman / Ningbo records whose number does not divide by 4
 (those are the acceptance). Records of one patient are not marked in that database and junctional ones stand in a row, so the
 same sex and age within 20 numbers counts as one patient and stays in one fold. Needs torch, which the site does not.
@@ -22,9 +22,11 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "af_check"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
-from cardiolens.ml.junction_check import network_input
+from cardiolens.ml.junction_check import BEFORE_S, N, network_input
 
 JUNCTIONAL, ESCAPE = {"29320008", "426664006", "426648003"}, {"426995002"}
+NO_P_EITHER = {"5609005", "81898007"}        # sinus arrest, ventricular escape rhythm: not trained on, counted as false
+R_AT = round(BEFORE_S * 250)
 AF, SINUS = {"164889003", "164890007"}, {"426783006", "426177001", "427084000", "427393009"}
 NEAR, FOLDS, EPOCHS, STEPS, BATCH, POS = 20, 5, 10, 220, 96, 12
 CHANNELS = 38
@@ -38,7 +40,7 @@ class Net(nn.Module):
             return [nn.Conv1d(i, o, k, stride=s, padding=k // 2), nn.BatchNorm1d(o), nn.ReLU()]
         self.a = nn.Sequential(*block(CHANNELS, c, 9, 2), *block(c, c, 7), nn.MaxPool1d(2),
                                *block(c, c, 5), nn.MaxPool1d(2), *block(c, c, 3))
-        self.h = nn.Sequential(nn.Flatten(), nn.Dropout(0.4), nn.Linear(c * 23, 48), nn.ReLU(), nn.Dropout(0.3),
+        self.h = nn.Sequential(nn.Flatten(), nn.Dropout(0.4), nn.Linear(c * 28, 48), nn.ReLU(), nn.Dropout(0.3),
                                nn.Linear(48, 1))
 
     def forward(self, x):
@@ -104,7 +106,7 @@ def augmented(x, k, rr, cv, r):
             by = np.repeat(r.normal(0, 6, 4), 3) if kinds[i] < 0.25 else r.normal(0, 5, 12) * (r.random(12) < 0.4)
             for j, d in enumerate(np.clip(by, -15, 15).round().astype(int)):
                 x[i, j] = x[i, j][np.clip(t - d, 0, length - 1)]
-        q = np.clip((t - 80) * r.uniform(0.95, 1.05) + 80 + r.uniform(-3, 3), 0, length - 1)
+        q = np.clip((t - R_AT) * r.uniform(0.95, 1.05) + R_AT + r.uniform(-3, 3), 0, length - 1)
         a = q.astype(int)
         w, b = q - a, np.minimum(a + 1, length - 1)
         x[i] = x[i][:, a] * (1 - w) + x[i][:, b] * w
@@ -125,7 +127,8 @@ def train(a) -> None:
     x, k, rows, kinds, fold = load(a.data)
     rr, cv = (np.array([q[c] for q in rows], np.float32) for c in ("rr", "cv"))
     y = (kinds == "target").astype(np.float32)
-    seen, held = np.where((fold != a.fold) & (kinds != "unsure"))[0], np.where(fold == a.fold)[0]
+    skip = (kinds == "unsure") | np.array([bool(NO_P_EITHER & set(q["dx"])) for q in rows])
+    seen, held = np.where((fold != a.fold) & ~skip)[0], np.where(fold == a.fold)[0]
     pos, neg = seen[y[seen] == 1], seen[y[seen] == 0]
     net = Net()
     opt = torch.optim.AdamW(net.parameters(), 1e-3, weight_decay=3e-2)
@@ -160,10 +163,10 @@ def export(a) -> None:
         n.load_state_dict(torch.load(f, weights_only=True))
         nets.append(n.eval())
     e = Ensemble(nets).eval()
-    torch.onnx.export(e, torch.randn(2, CHANNELS, 190), str(a.out), input_names=["x"], output_names=["z"], opset_version=17,
+    torch.onnx.export(e, torch.randn(2, CHANNELS, N), str(a.out), input_names=["x"], output_names=["z"], opset_version=17,
                       dynamic_axes={"x": {0: "n"}, "z": {0: "n"}}, dynamo=False)
     half_weights(a.out)
-    x = torch.randn(4, CHANNELS, 190)
+    x = torch.randn(4, CHANNELS, N)
     got = ort.InferenceSession(str(a.out)).run(None, {"x": x.numpy()})[0]
     print("bytes", a.out.stat().st_size, "largest difference", np.abs(got - e(x).detach().numpy()).max())
 

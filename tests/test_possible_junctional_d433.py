@@ -137,10 +137,11 @@ def test_a_broken_or_missing_model_changes_nothing(monkeypatch, tmp_path):
 
 
 def test_the_network_input_masks_the_leads_and_enlarges_the_p():
-    x, mask = np.full((12, 190), 30.0, np.float32), np.ones(12, np.float32)
+    x, mask = np.full((12, 230), 500.0, np.float32), np.ones(12, np.float32)
+    x[:, :20] += 30.0                                                         # its own median is the zero
     mask[3] = 0
     v = J.network_input(x, mask, 1.0, 0.1)
-    assert v.shape == (1, 38, 190) and v.dtype == np.float32
+    assert v.shape == (1, 38, 230) and v.dtype == np.float32
     assert v[0, 0, 0] == pytest.approx(0.06) and v[0, 12, 0] == pytest.approx(0.5) and not v[0, [3, 15, 27]].any()
     assert v[0, 36, 0] == pytest.approx(-2 / 3) and v[0, 37, 0] == pytest.approx(0.5)
 
