@@ -1704,7 +1704,7 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
 
 JUNCTION_NET = False            # D433: not accepted yet
 POSSIBLE_JUNCTIONAL = "possible_junctional_rhythm"
-JUNCTION_NET_MIN_P = 0.5
+JUNCTION_NET_MIN_P = 0.2        # D433: held-out people: 45 % of the junctional rhythms for 13 false lines in 10,000 records
 JUNCTION_MAX_RR_CV = 0.12       # a junctional rhythm is regular; the P of an uneven one is lost for other reasons
 _JUNCTION_SILENT = frozenset({"supraventricular_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation",
                               "atrial_flutter", "paced_rhythm", "pacemaker_said", "ventricular_fibrillation",

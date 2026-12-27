@@ -172,3 +172,19 @@ def test_the_acceptance_is_scored_by_the_written_rules():
     assert not score([*good, {"name": "z", "c": "other", "new": False, **extra, "differs": True}])["accepted"]
     silent = [{**r, "new": False} for r in good]
     assert not score(silent)["conditions"]["d: a third right in Georgia"]
+
+
+def test_the_model_in_the_repository_tells_a_drawn_sinus_rhythm_from_one_without_p():
+    pytest.importorskip("onnxruntime")
+    assert J.MODEL.exists() and J.MODEL.stat().st_size <= 2_000_000
+    sinus, none = (J.junctional_probability(_record(p_uv=h), EVEN) for h in (0.12, 0.0))
+    assert 0.0 <= sinus < P.JUNCTION_NET_MIN_P and sinus < none
+
+
+def test_too_few_beats_or_leads_give_no_answer():
+    pytest.importorskip("onnxruntime")
+    sig = _record()
+    assert J.junctional_probability(sig, EVEN[:3]) is None and J.junctional_probability(sig, None) is None
+    limb = SignalRepresentation(signal=sig.signal[:6], sampling_rate_hz=500.0, lead_names=LEADS[:6], duration_s=10.0,
+                                source="wfdb")
+    assert J.junctional_probability(limb, EVEN) is None
