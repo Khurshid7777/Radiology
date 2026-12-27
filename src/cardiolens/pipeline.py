@@ -381,7 +381,7 @@ def run_pipeline(
         _codes = findings.codes()
         # short_pr_finding (D283) is not wired: not accepted (NORM 3.7 % on fresh PTB-XL, half right on LUDB).
         for _f in (alternans_finding(sig, m, _codes), ectopic_atrial_finding(sig, m, _codes),
-                   avb_2to1_finding(sig, m, _codes)):
+                   avb_2to1_finding(sig, m, _codes, lambda: _two_p_by_detector(sig, m, norms, _codes))):
             if _f is not None:
                 findings.findings.append(_f)
                 audit.append(f"[L4] {_f.code} (D282-D284, D292)")
@@ -1292,11 +1292,107 @@ def wenckebach_events(det, rp500) -> int:
     return n
 
 
+AVB2_BY_P = True                  # D432: accepted 27.12: grouped beats (3:2) and 2:1 seen in V1
+GROUPED_PP_TOL = 0.15             # D432: the P-P before the last conducted beat equals the P-P around the blocked P
+GROUPED_MIN_EVENTS = 2            # D432: events in the four leads together
+TWO_P_MERGE_S = 0.06              # D432: detections of different leads this close are one P
+TWO_P_MID_TOL = 0.05              # D432: the extra P lies at 0.5 +- this of the way between two conducted P
+TWO_P_PR_TOL_S = 0.03             # D432: the PR of the two beats is the same (else not a fixed 2:1)
+TWO_P_SHARE = 0.5                 # D432: share of the RR intervals
+
+
+def _conducted_p(p, rp):
+    """PR and the time of the conducted P (the latest one 80-450 ms before the R) of every beat, s; nan without one."""
+    import numpy as np
+
+    lo, hi = MOBITZ1_PR_S
+    pr, pt = np.full(rp.size, np.nan), np.full(rp.size, np.nan)
+    for j, r in enumerate(rp):
+        c = p[(p <= r - lo) & (p >= r - hi)]
+        if c.size:
+            pr[j], pt[j] = r - c[-1], c[-1]
+    return pr, pt
+
+
+def grouped_events(det, rp500) -> int:
+    """D432: Wenckebach events when every second or third P is blocked. There the pause itself is the median RR, so
+    it is measured against the short RR; in return the P-P before the last conducted beat must be the same too
+    (an early atrial or ventricular beat breaks it). Else as ``wenckebach_events``."""
+    import numpy as np
+
+    if det is None or len(det) == 0 or len(rp500) < 4:
+        return 0
+    rp, p = np.asarray(rp500, float) / 500.0, np.sort(np.asarray(det, float)) / 500.0
+    pr, pt = _conducted_p(p, rp)
+    rr = np.diff(rp)
+    short = float(np.median(rr[rr <= np.median(rr)]))
+    n = 0
+    for i in range(1, rr.size):
+        if not (MOBITZ1_PAUSE[0] * short <= rr[i] <= MOBITZ1_PAUSE[1] * short):
+            continue
+        if not np.isfinite(pt[i - 1:i + 2]).all() or pr[i] - pr[i + 1] < MOBITZ1_PR_DROP_S:
+            continue
+        blk = p[(p > rp[i] + 0.12) & (p < rp[i + 1] - MOBITZ1_PR_S[1])]
+        if blk.size != 1 or pr[i] < pr[i - 1] - MOBITZ1_PROG_TOL_S:
+            continue
+        a, b = blk[0] - pt[i], pt[i + 1] - blk[0]
+        pp = (a + b) / 2
+        if abs(a - b) <= MOBITZ1_PP_TOL * pp and abs(pt[i] - pt[i - 1] - pp) <= GROUPED_PP_TOL * pp:
+            n += 1
+    return n
+
+
+def two_p_share_by_detector(dets: dict, rp500) -> float:
+    """D432: share of RR intervals with one more P midway between two conducted P. ``dets``: detections by lead. The
+    conducted P are seen in two leads; the extra one in V1 (a T taken for a P shows in the limb leads, in several at
+    once)."""
+    import numpy as np
+
+    rp = np.asarray(rp500, float) / 500.0
+    groups: list[tuple[list[float], set[str]]] = []
+    for t, ln in sorted((x / 500.0, ln) for ln, d in dets.items() if d is not None for x in d):
+        if groups and t - groups[-1][0][-1] <= TWO_P_MERGE_S:
+            groups[-1][0].append(t)
+            groups[-1][1].add(ln)
+        else:
+            groups.append(([t], {ln}))
+    seen = [(float(np.median(t)), leads) for t, leads in groups]
+    pr, pt = _conducted_p(np.array([t for t, leads in seen if len(leads) >= 2]), rp)
+    extra = np.array([t for t, leads in seen if "V1" in leads])
+    if rp.size < 4 or extra.size == 0:
+        return 0.0
+    ok = 0
+    for i in range(rp.size - 1):
+        if not np.isfinite(pt[i:i + 2]).all() or abs(pr[i] - pr[i + 1]) > TWO_P_PR_TOL_S:
+            continue
+        x = extra[(extra > rp[i] + 0.12) & (extra < pt[i + 1] - 0.2)]
+        ok += bool((np.abs((x - pt[i]) / (pt[i + 1] - pt[i]) - 0.5) <= TWO_P_MID_TOL).any())
+    return ok / (rp.size - 1)
+
+
+def _two_p_by_detector(sig, m, norms: dict, codes: set[str]) -> float | None:
+    """D432: 2:1 when lead II alone does not show it. Adults, device records, no Mobitz I named, no pacemaker."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    if (not AVB2_BY_P or norms.get("age_group") == "pediatric" or sig.provenance.digitized
+            or codes & {"second_degree_av_block_mobitz1", "paced_rhythm", "pacemaker_said", "atrial_flutter"}
+            or len(m.r_peaks_samples or []) < 4 or not p_resid.available()):
+        return None
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    share = two_p_share_by_detector({ln: p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500)
+                                     for ln in MOBITZ1_LEADS if ln in sig.lead_names}, rp500)
+    return share if share >= TWO_P_SHARE else None
+
+
 def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D394: second-degree AV block Mobitz I when Wenckebach events (see ``wenckebach_events``) are seen in at least
     two of II / V1 / III / aVF. Adults; device records (on a photo these leads are 2.5 s); not under a pacemaker, with
     flutter or a VT-family code; never where a complete or 2:1 block is named (that critical alert stays);
-    D395: only below 90/min (faster, AF made the same pattern)."""
+    D395: only below 90/min (faster, AF made the same pattern). D432: else two ``grouped_events`` in the four leads
+    together, one lead is enough for them."""
     import numpy as np
 
     from cardiolens.layer3_measure import p_resid
@@ -1309,16 +1405,20 @@ def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         return
     fs = float(sig.sampling_rate_hz)
     rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
-    got = {}
-    for ln in MOBITZ1_LEADS:
-        if ln in sig.lead_names:
-            k = wenckebach_events(p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500), rp500)
-            if k:
-                got[ln] = k
+    dets = {ln: p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500)
+            for ln in MOBITZ1_LEADS if ln in sig.lead_names}
+    got = {ln: k for ln, d in dets.items() if (k := wenckebach_events(d, rp500))}
+    rule = "D394"
     if len(got) < MOBITZ1_MIN_LEADS:
-        return
-    dropped = [x.code for x in findings.findings if x.code in _D394_REPLACED]
-    findings.findings = [x for x in findings.findings if x.code not in _D394_REPLACED]
+        got = ({ln: k for ln, d in dets.items() if (k := grouped_events(d, rp500))}
+               if AVB2_BY_P and "pacemaker_said" not in codes else {})
+        rule = "D432"
+        if sum(got.values()) < GROUPED_MIN_EVENTS:
+            return
+    # D432: pairs of beats on an even P-P are no early atrial beats
+    replaced = {*_D394_REPLACED, "atrial_bigeminy", "atrial_trigeminy"} if rule == "D432" else set(_D394_REPLACED)
+    dropped = [x.code for x in findings.findings if x.code in replaced]
+    findings.findings = [x for x in findings.findings if x.code not in replaced]
     if "atrial_fibrillation" in dropped:
         _qt_after_af_withdrawn(findings, audit)
     findings.findings.append(Finding(
@@ -1329,13 +1429,13 @@ def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
                  "лентой ритма, исключите Мобитц II",
         label_uz="II darajali AV blokada, ehtimol Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi — ritm lentasi "
                  "bilan solishtiring, Mobits II ni istisno qiling",
-        evidence=[Evidence(feature="wenckebach_events", value="D394")]
+        evidence=[Evidence(feature="wenckebach_events", value=rule)]
         + [Evidence(feature=f"wenckebach_events_{ln}", value=str(k)) for ln, k in got.items()],
         confidence=0.6))
     if "atrial_fibrillation" in dropped or "possible_atrial_fibrillation" in dropped:
         _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
     audit.append("[L4] Mobitz I: Wenckebach events " + ", ".join(f"{ln} {k}" for ln, k in got.items())
-                 + f"; dropped {dropped} (D394)")
+                 + f"; dropped {dropped} ({rule})")
 
 
 AF_P_BEFORE_QRS = True            # D393

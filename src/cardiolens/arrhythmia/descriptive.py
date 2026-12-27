@@ -181,21 +181,24 @@ def two_p_share(sig, m, lead: str = "II") -> float | None:
 AVB21_SHARE_FINAL = 0.9    # D292: chosen on the first half of MIT-BIH 231 "(BII" windows
 
 
-def avb_2to1_finding(sig, m, codes: set[str]) -> Finding | None:
+def avb_2to1_finding(sig, m, codes: set[str], share_by_p=None) -> Finding | None:
     """D292: two P waves per RR, about half an RR apart, in a regular bradycardia — probable 2 : 1 AV block (the
-    ventricular rate is half the atrial one, so it reads as sinus bradycardia). Descriptive, not an alert."""
+    ventricular rate is half the atrial one, so it reads as sinus bradycardia). Descriptive, not an alert.
+    ``share_by_p``: D432, a second look when lead II does not show it, called only then; gives a share or None."""
     hr, cv = m.heart_rate_bpm, _rr_cv(m.r_peaks_samples)
     if (codes & (NOT_ORGANISED | {"complete_av_block"}) or hr is None or cv is None
             or not (hr < AVB21_HR_MAX and cv < AVB21_CV_MAX)):
         return None
-    share = two_p_share(sig, m, "II")
+    share, how = two_p_share(sig, m, "II"), "two_p_share"
     if share is None or share < AVB21_SHARE_FINAL:
-        return None
+        share, how = share_by_p() if share_by_p is not None else None, "two_p_by_detector"      # D432
+        if share is None:
+            return None
     return Finding(
         code="probable_av_block_2to1", group="rhythm",
         label_ru=f"Вероятна АВ-блокада 2 : 1: зубцов P вдвое больше, чем QRS (ЧСС желудочков {hr:.0f}) — сверьте с "
                  "лентой; при подтверждении — к кардиологу",
         label_uz=f"AV blokada 2 : 1 ehtimoli: P tishlari QRS dan ikki baravar ko'p (qorinchalar YuQS {hr:.0f}) — "
                  "lenta bilan solishtiring; tasdiqlansa — kardiologga",
-        evidence=[Evidence(feature="two_p_share", value=f"{share:.2f}"), Evidence(feature="hr_bpm", value=f"{hr:.0f}")],
+        evidence=[Evidence(feature=how, value=f"{share:.2f}"), Evidence(feature="hr_bpm", value=f"{hr:.0f}")],
         confidence=0.55)
