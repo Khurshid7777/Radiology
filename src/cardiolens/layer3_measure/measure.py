@@ -353,6 +353,68 @@ def _recover_missed_qrs(signal: np.ndarray, rpeaks: np.ndarray, fs: float,
         return rpeaks, 0
     return merged, len(new)
 
+HALVED_RATE = True            # D434
+HALVED_RR_S = (0.36, 0.62)    # the detector takes no beat within 0.3 s of the last: above 200/min it keeps every second one
+HALVED_HALF_S = 0.06          # a QRS is compared over its R +- this, in all leads at once
+HALVED_CORR, HALVED_SIZE = 0.85, (0.5, 2.0)   # shape and size of a beat between two found ones against the found beats
+HALVED_SHARE = 0.8            # ... in this share of the intervals (records: 0.92 and more when halved, others up to 0.73)
+
+
+def _undo_halved_rate(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
+    """D434: put back every second beat of a tachycardia above 200/min (NeuroKit's ``mindelay`` of 0.3 s).
+
+    A 210/min tachycardia was read as a regular 105/min and named sinus. The recovery of D75 cannot help: it asks for a
+    more regular rhythm, and this one is regular already. Here the middle of the intervals must hold the same QRS as the
+    found beats, in every lead; a P, T or flutter wave or a pacing spike has another shape."""
+    if len(rpeaks) < 5:
+        return rpeaks, 0
+    rp = np.sort(np.asarray(rpeaks, dtype=int))
+    rr = np.diff(rp)
+    med = float(np.median(rr))
+    if not HALVED_RR_S[0] * fs <= med <= HALVED_RR_S[1] * fs:
+        return rpeaks, 0
+    w, n = int(HALVED_HALF_S * fs), signal.shape[1]
+    x = signal.astype(np.float64)
+
+    def beat(c: int) -> np.ndarray | None:
+        if c - w < 0 or c + w >= n:
+            return None
+        b = x[:, c - w:c + w + 1]
+        return b - b.mean(axis=1, keepdims=True)
+    found = [b for b in map(beat, rp) if b is not None]
+    if len(found) < 3:
+        return rpeaks, 0
+    ref = np.median(found, axis=0)
+    size = float(np.sqrt((ref ** 2).sum()))
+    if size <= 0:
+        return rpeaks, 0
+
+    def like(c: int) -> tuple[float, float]:
+        b = beat(c)
+        if b is None:
+            return -1.0, 0.0
+        e = float(np.sqrt((b ** 2).sum()))
+        return float((b * ref).sum()) / (e * size + 1e-9), e / size
+    looked, new = 0, []
+    for a, b in pairwise(rp):
+        if not 0.7 * med <= b - a <= 1.3 * med:
+            continue
+        looked += 1
+        c = max(range(int(a + 0.38 * (b - a)), int(a + 0.62 * (b - a)) + 1), key=lambda i: like(i)[0])
+        r, e = like(c)
+        if r > HALVED_CORR and HALVED_SIZE[0] < e < HALVED_SIZE[1]:
+            new.append(c)
+    if looked < 3 or len(new) < HALVED_SHARE * looked:
+        return rpeaks, 0
+    for edge in (rp[0] - med / 2, rp[-1] + med / 2):      # the lost beat before the first and after the last
+        near = range(int(edge - 0.12 * med), int(edge + 0.12 * med) + 1)
+        c = max(near, key=lambda i: like(i)[0])
+        r, e = like(c)
+        if r > HALVED_CORR and HALVED_SIZE[0] < e < HALVED_SIZE[1]:
+            new.append(c)
+    return np.unique(np.concatenate([rp, np.asarray(new, dtype=int)])), len(new)
+
+
 DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one missed detection
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
@@ -834,6 +896,10 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             if n_rec:
                 m.notes.append(f"{n_rec} QRS recovered from the multi-lead envelope (D75)")
                 m.r_peaks_recovered = sorted(int(r) for r in rpeaks if int(r) not in before)
+            if HALVED_RATE:
+                rpeaks, n_half = _undo_halved_rate(sig.signal, rpeaks, fs)
+                if n_half:
+                    m.notes.append(f"{n_half} beats put back: every second one was lost above 200/min (D434)")
     # A ~2-s window may hold no QRS at all; the detector then marks P/T waves (D122: a
     # 35/min record read as 105/min). On so short a record a beat needs a QRS slope.
     if sig.duration_s < SHORT_RECORD_S and len(rpeaks):

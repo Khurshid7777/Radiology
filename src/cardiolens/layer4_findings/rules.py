@@ -320,10 +320,15 @@ def detect_findings(
     _fascicular_findings(m, norms, fs, sig.patient)
     _qt_findings(iv, norms, is_pediatric, sig, fs)
 
+    if FLUTTER_NEEDS_2TO1 and "supraventricular_tachycardia" in fs.codes():      # D434: no QTc formula holds there
+        fs.findings = [f for f in fs.findings if f.code != "short_qt"]
     av_dissociation_findings(m, norms, fs, is_pediatric)
     # Atrial flutter: regular atrial rate ~250-350/min (sawtooth) (§7.1).
     fl_lo, fl_hi = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])
-    if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi
+    # D434: a regular rate above half the fastest flutter leaves no room for 2:1; the "F waves" are the beats themselves
+    # (185-200/min: flutter named beside 20 of 68 SVT, 3 of all 68 labelled so).
+    too_fast = FLUTTER_NEEDS_2TO1 and m.rhythm_regular is True and hr is not None and hr > fl_hi / 2
+    if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi and not too_fast
             and not _hr_harmonic(m, norms.get("rhythm", {}))):
         fs.findings.append(Finding(
             code="atrial_flutter", group="rhythm",
@@ -571,6 +576,7 @@ def _p_in_diastole(sig: SignalRepresentation, m: Measurements) -> bool:
     pc = p_chain({ln: sig.lead(ln) for ln in P_CHAIN_LEADS if ln in sig.lead_names}, m.r_peaks_samples or [],
                  sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_ms)
     return pc is not None and pc["cover"] >= P_DIASTOLE_COVER_MIN
+FLUTTER_NEEDS_2TO1 = True      # D434
 _NON_SINUS_CODES = {"atrial_fibrillation", "atrial_flutter", "complete_av_block"}
 
 
