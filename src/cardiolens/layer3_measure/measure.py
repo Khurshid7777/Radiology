@@ -354,7 +354,7 @@ def _recover_missed_qrs(signal: np.ndarray, rpeaks: np.ndarray, fs: float,
     return merged, len(new)
 
 HALVED_RATE = True            # D434: recordings
-HALVED_PAGE = True            # D434: pages with a rhythm strip
+HALVED_PAGE = False           # D434: pages with a rhythm strip: not accepted (10 of 15 sheets right, 70 % was asked)
 HALVED_RR_S = (0.36, 0.62)    # the detector takes no beat within 0.3 s of the last: above 200/min it keeps every second one
 HALVED_HALF_S = 0.06          # a QRS is compared over its R +- this, in all leads at once
 HALVED_LIKE = (0.90, 0.70, 1.5)   # least correlation, least and most size and steepness of a beat put back, against the found
