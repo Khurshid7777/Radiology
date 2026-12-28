@@ -353,6 +353,146 @@ def _recover_missed_qrs(signal: np.ndarray, rpeaks: np.ndarray, fs: float,
         return rpeaks, 0
     return merged, len(new)
 
+HALVED_RATE = True            # D434: recordings
+HALVED_PAGE = False           # D434: pages with a rhythm strip: not accepted (10 of 15 sheets right, 70 % was asked)
+HALVED_RR_S = (0.36, 0.62)    # the detector takes no beat within 0.3 s of the last: above 200/min it keeps every second one
+HALVED_HALF_S = 0.06          # a QRS is compared over its R +- this, in all leads at once
+HALVED_LIKE = (0.90, 0.70, 1.5)   # least correlation, least and most size and steepness of a beat put back, against the found
+                              # ones (on 46 records: 0.93 and more, 0.91-1.27; a drawn tall T: up to 0.89 and 0.64)
+HALVED_LIKE_PAGE = (0.92, 0.5, 4.0)    # ... on a page the height of a stroke wanders and the columns vouch for the beat: the
+                              # shape must be closer (sheets: 0.95 and more; a drawn tall T up to 0.89), the size may differ
+HALVED_LIKE_PAGE_REST = (0.85, 0.3, 5.0)   # ... and, the rhythm once taken, its other beats
+HALVED_SHARE = 0.8            # ... in this share of the intervals (records: 0.92 and more when halved, others up to 0.73)
+HALVED_CYCLE, HALVED_CYCLE_CORR = 0.42, 0.97   # the found and the added beats alike over this much of the RR to each side
+                              # (46 records: 0.979 and more)
+HALVED_CYCLE_CORR_PAGE = 0.96   # sheets really doubled: 0.961 and more; a broad QRS with an equal T: 0.916-0.995
+PAGE_FAST_RR_S = 0.32         # on a page: the columns' own rhythm, this fast ...
+PAGE_FAST_EVEN, PAGE_FAST_MATCH = 0.85, 0.9   # ... with this share of its RR within 15 % of their median, and holding this
+                                              # share of the beats found so far
+
+
+def _beat_likeness(signal: np.ndarray, rpeaks: np.ndarray, fs: float):
+    """A function of a sample: (correlation, size, steepness) of what stands there against the median found beat, all
+    leads at once. A tall T in one lead has the shape, not the steepness. None when there is no beat to compare with."""
+    w, n, x = int(HALVED_HALF_S * fs), signal.shape[1], signal.astype(np.float64)
+
+    def beat(c: int) -> np.ndarray | None:
+        if c - w < 0 or c + w >= n:
+            return None
+        b = x[:, c - w:c + w + 1]
+        return b - b.mean(axis=1, keepdims=True)
+    found = [b for b in (beat(int(r)) for r in rpeaks) if b is not None]
+    ref = np.median(found, axis=0) if len(found) >= 3 else np.zeros(1)
+    size = float(np.sqrt((ref ** 2).sum()))
+    if size <= 0:
+        return None
+    steep = float(np.sqrt((np.diff(ref) ** 2).sum()))
+
+    def like(c: int) -> tuple[float, float, float]:
+        b = beat(c)
+        if b is None:
+            return -1.0, 0.0, 0.0
+        e = float(np.sqrt((b ** 2).sum()))
+        return (float((b * ref).sum()) / (e * size + 1e-9), e / size,
+                float(np.sqrt((np.diff(b) ** 2).sum())) / (steep + 1e-9))
+    return like
+
+
+def _best_alike(like, around, limits=HALVED_LIKE) -> int | None:
+    """The sample of ``around`` that holds the same beat best, or None when none does."""
+    c = max(around, key=lambda i: like(i)[0])
+    r, size, steep = like(c)
+    least, lo, hi = limits
+    return c if r > least and lo < size < hi and lo < steep < hi else None
+
+
+def _fill_holes(like, beats: np.ndarray, med: float, limits=HALVED_LIKE) -> list[int]:
+    """In a fast rhythm already put back: the same beat where some are still missing, cycle by cycle from the last one
+    (the detector missing one of its own leaves three; a hole was named a pause beside the tachycardia)."""
+    out = []
+    for a, b in pairwise(np.sort(beats)):
+        at = float(a)
+        while b - at >= 1.6 * med:
+            c = _best_alike(like, range(int(at + 0.85 * med), int(at + 1.15 * med) + 1), limits)
+            out.append(c)
+            at = at + med if c is None else c
+    return [c for c in out if c is not None]
+
+
+def _same_cycle(signal: np.ndarray, found: np.ndarray, new: list[int], med: float) -> float:
+    """Correlation, over HALVED_CYCLE of the new RR to each side, of the median found and the median added beat: beats of
+    one rhythm are followed by the same wave; a tall narrow T taken for a beat is followed by a P or by nothing."""
+    w, n = int(HALVED_CYCLE * med), signal.shape[1]
+    halves = []
+    for beats in (found, new):
+        b = [signal[:, int(c) - w:int(c) + w + 1].astype(np.float64) for c in beats if c - w >= 0 and c + w < n]
+        if len(b) < 2:
+            return 0.0
+        x = np.median(b, axis=0)
+        halves.append(x - x.mean(axis=1, keepdims=True))
+    a, b = halves
+    return float((a * b).sum() / (np.sqrt((a ** 2).sum() * (b ** 2).sum()) + 1e-9))
+
+
+def _undo_halved_rate(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
+    """D434: put back every second beat of a tachycardia above 200/min (NeuroKit's ``mindelay`` of 0.3 s).
+
+    A 210/min tachycardia was read as a regular 105/min and named sinus. The recovery of D75 cannot help: it asks for a
+    more regular rhythm, and this one is regular already. Here the middle of the intervals must hold the same QRS as the
+    found beats, in every lead; a P, T or flutter wave or a pacing spike has another shape."""
+    if len(rpeaks) < 5:
+        return rpeaks, 0
+    rp = np.sort(np.asarray(rpeaks, dtype=int))
+    med = float(np.median(np.diff(rp)))
+    if not HALVED_RR_S[0] * fs <= med <= HALVED_RR_S[1] * fs:
+        return rpeaks, 0
+    like = _beat_likeness(signal, rp, fs)
+    if like is None:
+        return rpeaks, 0
+    gaps = [(a, b) for a, b in pairwise(rp) if 0.7 * med <= b - a <= 1.3 * med]
+    new = [_best_alike(like, range(int(a + 0.38 * (b - a)), int(a + 0.62 * (b - a)) + 1)) for a, b in gaps]
+    if len(gaps) < 3 or sum(c is not None for c in new) < HALVED_SHARE * len(gaps):
+        return rpeaks, 0
+    if _same_cycle(signal, rp, [c for c in new if c is not None], med / 2) < HALVED_CYCLE_CORR:
+        return rpeaks, 0
+    for edge in (rp[0] - med / 2, rp[-1] + med / 2):      # the lost beat before the first and after the last
+        new.append(_best_alike(like, range(int(edge - 0.12 * med), int(edge + 0.12 * med) + 1)))
+    new = [c for c in new if c is not None]
+    new += _fill_holes(like, np.r_[rp, new], med / 2)
+    return np.unique(np.concatenate([rp, np.asarray(new, dtype=int)])), len(new)
+
+
+def _undo_halved_page(strip: np.ndarray, rpeaks: np.ndarray, page: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
+    """D434, a page with a rhythm strip: the columns see every beat of a tachycardia above 200/min, but
+    PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones (210/min read as 105, or 90-150 with holes).
+    Their rhythm is taken when it is fast and even, holds the beats found so far, and what it adds looks like them on
+    the strip (a T wave does not)."""
+    if len(rpeaks) < 5 or len(page) < 8:
+        return rpeaks, 0
+    rp, page = np.sort(np.asarray(rpeaks, dtype=int)), np.sort(np.asarray(page, dtype=int))
+    rr = np.diff(page)
+    med = float(np.median(rr))
+    tol = 0.25 * med
+    grid = np.r_[page, [(a + b) / 2 for a, b in pairwise(page) if 1.7 * med <= b - a <= 2.3 * med]]   # a beat they missed
+    if med > PAGE_FAST_RR_S * fs or np.mean(np.abs(rr - med) <= 0.15 * med) < PAGE_FAST_EVEN \
+            or np.mean([np.min(np.abs(grid - r)) <= tol for r in rp if page[0] - tol <= r <= page[-1] + tol] or [0]) \
+            < PAGE_FAST_MATCH:          # the columns judge no beat at the very ends of a page
+        return rpeaks, 0
+    lost = [int(p) for p in page if np.min(np.abs(rp - p)) > 0.6 * med]
+    like = _beat_likeness(strip, rp, fs)
+    if not lost or like is None:
+        return rpeaks, 0
+    w = int(0.12 * med)
+    around = [range(p - w, p + w + 1) for p in lost]
+    if sum(_best_alike(like, a, HALVED_LIKE_PAGE) is not None for a in around) < HALVED_SHARE * len(lost):
+        return rpeaks, 0
+    new = [c for c in (_best_alike(like, a, HALVED_LIKE_PAGE_REST) for a in around) if c is not None]
+    if _same_cycle(strip, rp, new, med) < HALVED_CYCLE_CORR_PAGE:
+        return rpeaks, 0
+    new += _fill_holes(like, np.r_[rp, new], med, HALVED_LIKE_PAGE_REST)
+    return np.unique(np.concatenate([rp, np.asarray(new, dtype=int)])), len(new)
+
+
 DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one missed detection
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
@@ -753,6 +893,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         m.notes.append(f"{n_moved} R detection(s) moved off atrial pacing spikes onto the QRS (D98)")
     page_windows = getattr(sig.provenance, "lead_windows", None)
     page_confirmed = False
+    page_seen = np.array([], dtype=int)
     if page_windows:
         # The single-lead detector both drops beats (small complexes lost to the
         # page) and adds P/T waves on the strip; the column detector sees four
@@ -760,6 +901,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         found = _page_beats(sig, page_windows, cleaned, fs)
         if found is not None and len(found[0]) >= 3:
             page, heights = found
+            page_seen = page
             # Merge, do not replace: a single-lead beat confirmed by the column
             # detector keeps its own position (the R the delineation is tuned
             # to); an unconfirmed one is a P/T oversense and goes; a column beat
@@ -834,6 +976,21 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             if n_rec:
                 m.notes.append(f"{n_rec} QRS recovered from the multi-lead envelope (D75)")
                 m.r_peaks_recovered = sorted(int(r) for r in rpeaks if int(r) not in before)
+            if HALVED_RATE:
+                before = {int(r) for r in rpeaks}
+                rpeaks, n_half = _undo_halved_rate(sig.signal, rpeaks, fs)
+                if n_half:
+                    m.notes.append(f"{n_half} beats put back: every second one was lost above 200/min (D434)")
+                    m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
+    if HALVED_PAGE and page_windows:
+        # D434: the same on a page: PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones
+        n_s = sig.signal.shape[1]
+        through = [i for i, ln in enumerate(sig.lead_names) if not is_lead_off(sig.signal[i])
+                   and (ln not in page_windows or page_windows[ln][1] - page_windows[ln][0] >= 0.95 * n_s / fs)]
+        if through:
+            rpeaks, n_half = _undo_halved_page(sig.signal[through], rpeaks, page_seen, fs)
+            if n_half:
+                m.notes.append(f"{n_half} beats of a fast rhythm put back from the page columns (D434)")
     # A ~2-s window may hold no QRS at all; the detector then marks P/T waves (D122: a
     # 35/min record read as 105/min). On so short a record a beat needs a QRS slope.
     if sig.duration_s < SHORT_RECORD_S and len(rpeaks):
