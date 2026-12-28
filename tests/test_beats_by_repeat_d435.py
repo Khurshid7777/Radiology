@@ -53,19 +53,23 @@ def test_other_sampling_rates(fs):
     assert 60 * fs / np.median(np.diff(out)) == pytest.approx(180, rel=0.03)
 
 
-@pytest.mark.parametrize("rate,code,alert", [(190, "wide_complex_tachycardia", True), (125, "wide_qrs_tachycardia", False),
+@pytest.mark.parametrize("rate,code,alert", [(190, "wide_complex_tachycardia", True), (125, "wide_complex_tachycardia", True),
                                              (60, "wide_rhythm_unclear", False)])
-@pytest.mark.parametrize("age", [5, 60])
-def test_only_the_rate_and_the_width_are_named(monkeypatch, rate, code, alert, age):
+@pytest.mark.parametrize("age", [15, 60])
+def test_only_the_rate_is_stated(monkeypatch, rate, code, alert, age):
     _none(monkeypatch)
     r = P.run_pipeline(_record(_wide(rate), age=age), mode="B")
     assert r.measurements.beats_by_repeat and r.measurements.heart_rate_bpm == pytest.approx(rate, rel=0.02)
-    assert r.findings.codes() - {"ventricular_fibrillation", "paced_rhythm"} == {code}
-    assert "не оценивались" in r.findings.by_code(code).label_ru and "baholanmadi" in r.findings.by_code(code).label_uz
+    assert r.findings.codes() - {"ventricular_fibrillation", "paced_rhythm"} == {code, "limited_reading"}
+    assert "не измерена" in r.findings.by_code(code).label_ru and "o'lchanmadi" in r.findings.by_code(code).label_uz
+    assert "ST" in r.findings.by_code("limited_reading").label_ru
     alerts = {a.code for a in r.safety.alerts}
+    assert all("широкими" not in a.label_ru for a in r.safety.alerts)                            # the width is not known
     assert ("wide_complex_tachycardia" in alerts) == alert and "st_elevation" not in alerts
     iv = r.measurements.intervals
     assert iv.qrs_ms is None and iv.pr_ms is None and iv.qtc_fridericia_ms is None and r.report.mode != "B"
+    assert r.measurements.axes == type(r.measurements.axes)() and r.measurements.voltages == type(r.measurements.voltages)()
+    assert "wide_complex_tachycardia" not in r.causal_graph.implausible_flags
 
 
 def test_beats_the_detector_found_stay_and_a_full_list_is_left_alone():
@@ -93,6 +97,62 @@ def test_a_recording_with_a_signal_and_no_beats_is_never_an_empty_report(monkeyp
     assert "оцените пациента" in r.safety.alerts[0].label_ru and r.findings.by_code("rhythm_unread").critical
     monkeypatch.setattr(P, "UNREAD_ALERT", False)
     assert "rhythm_unread" not in P.run_pipeline(_record(v), mode="A").findings.codes()
+
+
+def _grouped(rate, every, share):
+    """Beats that differ in groups: the signal repeats best after ``every`` beats, not after one."""
+    v, t, at, i = np.random.default_rng(4).normal(0, 5, (12, 5000)), np.arange(5000) / 500, 0.25, 0
+    cycle = 60.0 / rate
+    while at < 10:
+        size = 1 + (share if i % every == 0 else 0)
+        turn = np.roll(A, 1) if i % every == 0 else A
+        v += size * np.outer(0.8 * A + 0.2 * turn, np.exp(-0.5 * ((t - at) / 0.03) ** 2)
+                             - 0.4 * np.exp(-0.5 * ((t - at - 0.5 * cycle) / (0.18 * cycle)) ** 2))
+        at, i = at + cycle, i + 1
+    return v
+
+
+@pytest.mark.parametrize("rate", [140, 170, 200])
+@pytest.mark.parametrize("every,share", [(2, 0.15), (2, 0.5), (3, 0.3), (4, 0.3)])
+def test_a_fast_rhythm_of_unequal_beats_is_never_called_a_calm_one(monkeypatch, rate, every, share):
+    """210/min came out as 70/min and no alert: a multiple of the cycle repeats better than the cycle."""
+    _none(monkeypatch)
+    monkeypatch.setattr(M, "_recover_missed_qrs", lambda s, r, f, n=None: (r, 0))
+    r = P.run_pipeline(_record(_grouped(rate, every, share)), mode="A")
+    assert "wide_rhythm_unclear" not in r.findings.codes()
+    assert {a.code for a in r.safety.alerts} & {"wide_complex_tachycardia", "rhythm_unread"}
+    if r.measurements.heart_rate_bpm:
+        assert r.measurements.heart_rate_bpm == pytest.approx(rate, rel=0.03)
+
+
+def test_the_answer_about_a_pacemaker_and_the_age_are_heard(monkeypatch):
+    _none(monkeypatch)
+    text = {}
+    for said in (None, True, False):
+        sig = _record(_wide(70))
+        sig.context.pacemaker = said
+        text[said] = P.run_pipeline(sig, mode="A").findings.by_code("wide_rhythm_unclear").label_ru
+    assert "стимулятора" in text[None] and "проверьте" not in text[True] and "стимулятор" not in text[False]
+    baby = P.run_pipeline(_record(_wide(125), age=0.5), mode="A")
+    assert "wide_complex_tachycardia" not in baby.findings.codes() and "wide_rhythm_unclear" in baby.findings.codes()
+
+
+def test_a_page_and_a_digitised_signal_are_left_to_their_own_readers(monkeypatch):
+    _none(monkeypatch)
+    assert not P.run_pipeline(_record(_wide(180), digitized=True), mode="A").measurements.beats_by_repeat
+
+
+def test_the_st_not_read_is_not_a_resolved_elevation_nor_a_chest_pain_without_ischaemia(monkeypatch):
+    from cardiolens.clinical_context import advise
+    from cardiolens.serial.compare import UNRELIABLE
+
+    assert {"rhythm_unread", "limited_reading"} <= UNRELIABLE
+    a = advise(["chest_pain"], None, {"wide_complex_tachycardia", "limited_reading"}, {})[0]
+    assert a.urgent and "без признаков ишемии" not in a.ru and "не оценён" in a.ru
+    before = P.run_pipeline(_record(_narrow()), mode="A")
+    _none(monkeypatch)
+    now = P.run_pipeline(_record(_wide(180)), mode="A", prior=before)
+    assert now.serial is None or now.serial.skipped_ru
 
 
 def test_the_alert_is_not_for_a_photo_a_short_window_a_flat_line_or_a_read_record(monkeypatch):
@@ -152,10 +212,17 @@ def test_the_acceptance_is_scored_by_the_written_rules():
     assert ok([*good, *unread[:2]], {**said, "x u0": ["undue"], "x u1": ["undue"]}) and not ok([*good, *unread], {**said, **v})
     assert ok([*good, *unread], {**said, **{k: ["due"] for k in v}})
     assert not ok([*good, row("s", 0, 0)])                                                        # an empty report
+    calm = row("c", 4, 4, fast=True, counted=30)                                                  # a tachycardia named otherwise
+    calm["new"]["codes"] = calm["old"]["codes"] = ["sinus_bradycardia"]
+    assert m.score([*good, calm], said)["silent"] == ["x c"]
     assert not ok([*good, *[row(f"m{i}", 1, 1, fast=True, counted=30, old_al=("ventricular_fibrillation",),
                                 al=("ventricular_fibrillation",)) for i in range(4)]])            # 8 of 12 right
     gone = row("g", 3, 10, True, old_al=("severe_bradycardia",))
     assert ok([*good, gone], {**said, "x g": ["ok", "false"]}) and not ok([*good, gone], {**said, "x g": ["ok", "true"]})
+    vf = row("v", 1, 20, True, old_al=("ventricular_fibrillation",))
+    assert not ok([*good, vf], {**said, "x v": ["ok", "false"]})                                  # never excused
+    for how in ({"fast": True}, {"fast": False, "only with the change": True}):
+        assert not ok([*good, {"db": "x", "name": "e", "dx": [], "error": "x", **how}])
     ptb = row("p", 0, 10, True, ge=61.0)
     assert ok([*good, ptb], {**said, "x p": ["ok"]}) and not ok([*good, {**ptb, "ge": 90.0}], {**said, "x p": ["ok"]})
     assert not ok([*good, {**row("d", 12, 12), "same": False}])

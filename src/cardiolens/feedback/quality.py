@@ -20,7 +20,7 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 GATE_CODES = ("photo_unreliable", "photo_coarse", "no_ecg_signal", "amplitude_implausible",
-              "poor_quality_signal", "screen_photo_limited")
+              "poor_quality_signal", "screen_photo_limited", "rhythm_unread", "limited_reading")
 # A refusal is kept as a kind, never as its text (a message may quote an upload's name).
 REFUSAL_KINDS = (("разрешение", "low_resolution"), ("resolution", "low_resolution"),
                  ("вертикальн", "portrait"), ("кусок", "strip_piece"), ("too large", "too_large"),

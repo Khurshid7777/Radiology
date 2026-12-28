@@ -6,7 +6,8 @@
 verdicts.txt, one line for each record of ``view``, its words in the order asked:
   rate   ok / wrong      the new rate is within 10 % of the one on the trace (records whose beats were found by the repeat)
   alarm  due / undue     a new alert: there is a tachycardia, a fibrillation, a pause or an arrest on the trace, or there is not
-  lost   true / false    an alert that went was right, or was not
+  lost   true / false    an alert that went was right, or was not (it came from beats read wrongly); the loss of an alert of a
+                         ventricular fibrillation or a tachycardia is never excused
 A record not looked at, or a name not asked for, stops the scoring.
 """
 from __future__ import annotations
@@ -16,9 +17,7 @@ import sys
 from pathlib import Path
 
 WORDS = {"rate": ("ok", "wrong"), "alarm": ("due", "undue"), "lost": ("true", "false")}
-RHYTHM = {"supraventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia", "ventricular_tachycardia",
-          "ventricular_fibrillation", "sinus_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
-          "paced_rhythm", "wide_rhythm_unclear", "sinus_rhythm", "sinus_bradycardia", "irregular_rhythm", "slow_wide_escape_rhythm"}
+LOUD = {"ventricular_fibrillation", "ventricular_tachycardia", "wide_complex_tachycardia"}
 
 
 def key(r: dict) -> str:
@@ -52,25 +51,26 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     targets = [r for r in ok if r["fast"] and r["counted"] * 60 >= 130 * r["dur"] and r["old"]["n"] < 5]
     right = [key(r) for r in targets if v.get(key(r), {}).get("rate") == "ok"]
     silent = [key(r) for r in ok if r["new"]["n"] < 3 and not r["new"]["al"] and "no_ecg_signal" not in r["new"]["codes"]]
-    silent += [key(r) for r in targets if not r["new"]["al"] and not RHYTHM & set(r["new"]["codes"])
-               and "no_ecg_signal" not in r["new"]["codes"]]
+    silent += [key(r) for r in targets if not (LOUD | {"rhythm_unread"}) & set(r["new"]["al"])]
     wrong = [key(r) for r in acted if v[key(r)]["rate"] == "wrong"]
     sinus = [key(r) for r in ok if r["sinus"] and r.get("same") is False]
     undue = [k for k, a in v.items() if a.get("alarm") == "undue"]
     lost = [k for k, a in v.items() if a.get("lost") == "true"]
+    lost += [key(r) for r in ok if LOUD & (set(r["old"]["al"]) - set(r["new"]["al"])) and key(r) not in lost]
     ptb = [r for r in ok if r.get("ge") and r["new"]["hr"] != r["old"]["hr"]]
     worse = [key(r) for r in ptb if r["new"]["hr"] is None
              or abs(r["new"]["hr"] - r["ge"]) > (abs(r["old"]["hr"] - r["ge"]) if r["old"]["hr"] else 0.1 * r["ge"])]
     stray = [key(r) for r in ok if r.get("same") is False and not r["acted"] and not r["unread"]]
     c = {"1: the rate of the unread tachycardias right >= 70 %": bool(targets) and len(right) >= 0.7 * len(targets),
-         "1: no unread record without an alert": not silent,
+         "1: no unread record, no unread tachycardia without an alert": not silent,
          "2: wrong rates <= 10 % of those found by the repeat": bool(acted) and len(wrong) <= 0.1 * len(acted),
          "3: records with sinus labels only: no change": not sinus,
          "3: undue new alerts <= 0.02 %": len(undue) <= 0.0002 * len(rows),
          "4: no true alert lost": not lost,
          "5: no rate farther from GE 12SL": not worse,
          "6: nothing else changed": not stray,
-         "errors <= 0.5 %": len(bad) <= 0.005 * len(rows)}
+         "errors <= 0.5 %, none of a tachycardia, none by the change": len(bad) <= 0.005 * len(rows) and not any(
+             r["fast"] or r.get("only with the change") for r in rows if r.get("error"))}
     return {"records": len(rows), "errors": bad, "found by the repeat": len(acted), "wrong": wrong,
             "unread tachycardias": len(targets), "right": len(right), "not right": [key(r) for r in targets if key(r) not in right],
             "silent": silent, "sinus changed": sinus, "new unread alert": [key(r) for r in ok if r["unread"]], "undue alerts": undue,

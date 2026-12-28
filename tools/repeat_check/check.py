@@ -37,6 +37,11 @@ def one(i: int, q: dict) -> dict:
             out["same"] = same[0] == same[1]
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {str(e)[:90]}"
+        try:
+            run(q, False)
+            out["only with the change"] = True
+        except Exception:
+            out["only with the change"] = False
     return out
 
 

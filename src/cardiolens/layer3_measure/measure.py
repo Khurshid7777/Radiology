@@ -497,15 +497,19 @@ REPEAT_SEARCH = True          # D435
 REPEAT_FEW = 0.35             # looked for only when fewer beats were found than this share of the cycles
 REPEAT_LAG_S = (0.2, 1.6)     # cycles of 300 to 37 a minute
 REPEAT_MIN = 0.80             # the whole signal, all leads at once, repeats itself this well after one cycle
-REPEAT_FIRST, REPEAT_SURE = 0.07, 0.85   # the shortest cycle this close to the best one, or this good, is the cycle: its
-                              # multiples repeat as well, and better when the beats alternate
+REPEAT_SURE = 0.70            # the shortest cycle this good is the cycle: its multiples repeat as well, and better when the
+                              # beats alternate (a 210/min tachycardia repeated 0.85 / 0.85 / 0.95 after 1 / 2 / 3 beats)
+REPEAT_DOUBT = 0.55           # a half, a third or a quarter of it that still repeats this well: the rate is not stated
+REPEAT_HALFWAY, REPEAT_HALFWAY_S = 0.6, 0.5   # something this steep, against the beat, halfway between two beats 0.5 s apart and
+                              # more: every second beat would be missed (records so read: 0.72-1.0; right ones: 99 % up to 0.4)
 REPEAT_MIN_CYCLES = 5
 REPEAT_LIKE = 0.7             # a cycle is a beat when it looks like the median one ...
 REPEAT_SHARE = 0.8            # ... and this share of the cycles must
 
 
 def _repeat_cycle(signal: np.ndarray, fs: float) -> tuple[float, float]:
-    """(cycle in samples, how well the signal repeats after it): the autocorrelation of all leads with a signal together."""
+    """(cycle in samples, how well the signal repeats at best): the autocorrelation of all leads with a signal together. The
+    cycle is 0 when the signal does not repeat, or when it may be a multiple of the true one."""
     rows = np.ptp(signal, axis=1) > 150.0
     if not rows.any():
         return 0.0, 0.0
@@ -530,10 +534,13 @@ def _repeat_cycle(signal: np.ndarray, fs: float) -> tuple[float, float]:
     if not tops:
         return 0.0, 0.0
     best = max(r[i] for i in tops)
-    i = next(i for i in tops if r[i] >= min(best - REPEAT_FIRST, REPEAT_SURE))
-    if r[i] < REPEAT_MIN:
-        i = max(tops, key=lambda j: r[j])
-    return float(lags[i]) * step, float(r[i])
+    if best < REPEAT_MIN:
+        return 0.0, float(best)
+    i = next(i for i in tops if r[i] >= REPEAT_SURE)
+    for part in (2, 3, 4):
+        if any(r[j] >= REPEAT_DOUBT and abs(lags[j] * part - lags[i]) <= 0.08 * lags[i] for j in tops if j < i):
+            return 0.0, float(best)
+    return float(lags[i]) * step, float(best)
 
 
 def _beats_by_repeat(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
@@ -547,7 +554,7 @@ def _beats_by_repeat(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple
     if n < 4 * fs or len(rpeaks) >= REPEAT_FEW * n / (REPEAT_LAG_S[0] * fs):
         return rpeaks, 0
     cycle, repeat = _repeat_cycle(signal, fs)
-    if repeat < REPEAT_MIN or n < REPEAT_MIN_CYCLES * cycle or len(rpeaks) >= REPEAT_FEW * n / cycle:
+    if repeat < REPEAT_MIN or not cycle or n < REPEAT_MIN_CYCLES * cycle or len(rpeaks) >= REPEAT_FEW * n / cycle:
         return rpeaks, 0
     x = signal[np.ptp(signal, axis=1) > 150.0].astype(np.float64)
     t = int(round(cycle))
@@ -563,6 +570,9 @@ def _beats_by_repeat(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple
         b = x[:, c - w:c + w + 1]
         return b - b.mean(axis=1, keepdims=True)
     first = int(np.argmax(fold))
+    halfway = np.roll(fold, -first)[int(0.3 * t):int(0.7 * t) + 1]
+    if cycle >= REPEAT_HALFWAY_S * fs and halfway.max() >= REPEAT_HALFWAY * fold.max():
+        return rpeaks, 0
     whole = [b for b in map(cut, range(first, n, t)) if b is not None]
     if len(whole) < 3:
         return rpeaks, 0
@@ -1081,7 +1091,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                 if n_half:
                     m.notes.append(f"{n_half} beats put back: every second one was lost above 200/min (D434)")
                     m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
-    if REPEAT_SEARCH and not page_windows:
+    if REPEAT_SEARCH and not page_windows and not sig.provenance.digitized:
         before = {int(r) for r in rpeaks}
         rpeaks, n_rep = _beats_by_repeat(sig.signal, rpeaks, fs)
         if n_rep:

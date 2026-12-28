@@ -39,7 +39,8 @@ _NAMES = {
 
 # Findings that mean nothing read off the record is a measurement (D193): a comparison
 # with such a record would show its withheld findings as "resolved" and its numbers as change.
-UNRELIABLE = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
+UNRELIABLE = frozenset({"rhythm_unread", "limited_reading",   # D435: the ST and the intervals were not read
+                        "photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
 
 
 def skipped(prior_id: str | None, ru: str, uz: str) -> SerialComparison:

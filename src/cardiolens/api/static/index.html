@@ -1622,7 +1622,7 @@ function renderWpw(d, unreliable, redraw) {
   const codes = (d.findings || []).map(f => f.code);
   if (!redraw) wpw = { id: d.analysis_id };
   wpw.named = codes.includes('wpw_preexcitation') || codes.includes('possible_wpw');
-  $('wpwbox').classList.toggle('hidden', !d.analysis_id || unreliable || codes.includes('poor_quality_signal'));
+  $('wpwbox').classList.toggle('hidden', !d.analysis_id || unreliable || ['poor_quality_signal', 'rhythm_unread', 'limited_reading'].some(c => codes.includes(c)));
   drawWpw();
 }
 function drawWpw() {

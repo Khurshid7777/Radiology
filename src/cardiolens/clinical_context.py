@@ -80,6 +80,12 @@ def advise(symptoms: list[str], onset: str | None, codes: set[str], labels: dict
                 "медицинской помощью (при сильной или продолжающейся боли — скорая помощь).",
                 "Ko'krakda og'riq, suratdagi EKG o'qilmadi: kutmang — EKGni qayta oling va tibbiy yordamga "
                 "murojaat qiling (kuchli yoki davom etayotgan og'riqda — tez yordam).", True))
+        elif "limited_reading" in codes:         # D435: the ST was not looked at
+            out.append(Advice(
+                "Боль в груди, а ST на этой ЭКГ не оценён (прочитан только пульс): прочитайте ЭКГ сами и действуйте по "
+                "состоянию — срочно к врачу, при сильной или продолжающейся боли — скорая помощь.",
+                "Ko'krakda og'riq, bu EKGda esa ST baholanmadi (faqat puls o'qildi): EKGni o'zingiz o'qing va holatga qarab "
+                "harakat qiling — zudlik bilan shifokorga, kuchli yoki davom etayotgan og'riqda — tez yordam.", True))
         elif isch:
             early = (" Боль началась менее 12 ч назад — время критично для восстановления кровотока."
                      if onset == "lt12h" else "")
