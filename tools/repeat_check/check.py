@@ -1,7 +1,7 @@
 """D435: check.py <k>/<n> <list.json> <out>: the pipeline with the change on; off as well where it acted, where fewer than three
 beats were found and on every tenth record (there nothing may differ). Writes <out>.<k>.jsonl for score.py. A record of the
-list: name, db, dx, fast (labelled SVT, VT or ventricular flutter), sinus (sinus or normal labels only), ge (the rate of GE
-12SL, PTB-XL only), age, path."""
+list: name, db, dx, fast (labelled SVT, VT or ventricular flutter; not VF, which has no rate), sinus (sinus or normal labels
+only), ge (the rate of GE 12SL, PTB-XL only), age, path."""
 from __future__ import annotations
 
 import importlib.util
