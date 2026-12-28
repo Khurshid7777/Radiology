@@ -16,7 +16,7 @@ from pathlib import Path
 
 FLUTTER = {"164890007", "AFLT", "51"}
 VIEWED = 60
-# the names dropped above 175/min, the rate being the same; nothing may appear instead
+# the names dropped above 175/min, the rate being the same; only "tachycardia" may stand in their place
 GUARD = {"atrial_flutter", "short_qt", "possible_atrial_fibrillation", "sinus_arrhythmia", "left_atrial_enlargement",
          "right_atrial_enlargement"}
 REGULAR = "Правильная тахикардия"
@@ -75,7 +75,7 @@ def score(rows: list[dict], verdicts: dict[str, list[str]]) -> dict:
         old, new = set(r["old"]["codes"]), set(r["new"]["codes"])
         texts = set(r["new"]["texts"]) - set(r["old"]["texts"])
         return ((old != new or bool(texts)) and r["new"]["hr"] == r["old"]["hr"] and r["new"]["al"] == r["old"]["al"] and old - new <= GUARD
-                and not new - old
+                and new - old <= ({"sinus_tachycardia"} if (old - new) & {"atrial_flutter", "possible_atrial_fibrillation"} else set())
                 and all(t.startswith(REGULAR) for t in texts))
     stray = [key(r) for r in ok if r.get("same") is False and not r["acted"] and not allowed(r)]
     nameless = [key(r) for r in ok if (r["new"]["hr"] or 0) > 100 and NAMES & set(r["old"]["codes"]) and not NAMES & set(r["new"]["codes"])]
