@@ -78,6 +78,7 @@ from cardiolens.layer4_findings import detect_findings
 from cardiolens.layer4_findings.ml import apply_ml_evidence
 from cardiolens.layer4_findings.rules import (
     av_dissociation_findings,
+    names_without_ground,
     paced_primary_elevation,
     pr_findings,
 )
@@ -691,6 +692,10 @@ def run_pipeline(
             evidence=[Evidence(feature="vf_detector", value="leakage + spectrum, raw signal")],
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
+    groundless = names_without_ground(m, norms, findings.codes())      # D434: after the VF gate, which some of them open
+    if groundless:
+        findings.findings = [f for f in findings.findings if f.code not in groundless]
+        audit.append(f"[L4] at {m.heart_rate_bpm}/min dropped {sorted(groundless)}: named by arithmetic (D434)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
         findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT, POSSIBLE_JUNCTIONAL)]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:

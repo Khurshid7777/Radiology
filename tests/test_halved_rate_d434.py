@@ -99,7 +99,7 @@ STRIP = {**COLUMNS, "II": (0.0, 10.0)}
 def test_on_a_page_with_a_rhythm_strip_too(monkeypatch, windows):
     out = {}
     for on in (False, True):
-        monkeypatch.setattr(M, "HALVED_RATE", on)
+        monkeypatch.setattr(M, "HALVED_PAGE", on)
         out[on] = P.run_pipeline(_page(_draw(_peaks(210)), windows), mode="A")
     assert out[False].measurements.heart_rate_bpm == pytest.approx(105, abs=3)
     assert out[True].measurements.heart_rate_bpm == pytest.approx(210, abs=4)
@@ -110,7 +110,7 @@ def test_on_a_page_with_a_rhythm_strip_too(monkeypatch, windows):
 def test_a_slower_page_does_not_change(monkeypatch, rate):
     out = []
     for on in (False, True):
-        monkeypatch.setattr(M, "HALVED_RATE", on)
+        monkeypatch.setattr(M, "HALVED_PAGE", on)
         r = P.run_pipeline(_page(_draw(_peaks(rate), p_uv=0.12 if rate < 150 else 0.0), STRIP), mode="A")
         out.append((r.measurements.model_dump_json(), sorted(r.findings.codes())))
     assert out[0] == out[1]
@@ -134,28 +134,104 @@ def test_flutter_waves_are_not_the_beats_of_a_faster_rhythm(rate, named):
     assert named or "atrial_flutter" not in r.findings.codes()
 
 
-def test_the_acceptance_is_scored_by_the_written_rules():
+def _tool(name):
     import importlib.util
     from pathlib import Path
 
-    f = Path(P.__file__).parents[2] / "tools" / "halved_check" / "score.py"
-    spec = importlib.util.spec_from_file_location("hscore", f)
+    f = Path(P.__file__).parents[2] / "tools" / "halved_check" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"halved_{name}", f)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
+    return m
 
-    def row(name, old, new, counted, svt=False, normal=False, acted=False, same=None, **kw):
-        a, b = ({"hr": x * 6.0, "n": x, "codes": [], "al": []} for x in (old, new))
-        return {"name": name, "db": "x", "dx": [], "svt": svt, "normal": normal, "old": a, "new": b, "counted": counted,
-                "acted": acted, "same": old == new if same is None else same, **kw}
-    good = ([row(f"h{i}", 17, 35, 35, svt=True, acted=True) for i in range(9)] + [row("h9", 17, 17, 35, svt=True)]
-            + [row(f"n{i}", 12, 12, 12, normal=True) for i in range(50)])
-    assert m.score(good, wrong=set())["accepted"]
-    assert not m.score([*good, row("n", 12, 24, 12, normal=True, acted=True)], wrong=set())["accepted"]
-    assert not m.score([*good, row("q", 12, 12, 12, same=False)], wrong=set())["accepted"]
-    assert not m.score(good, wrong={"h0"})["accepted"]                                   # 1 of 9 wrong to the eye
-    assert not m.score([*good, {"name": "e", "db": "x", "dx": [], "svt": True, "normal": False, "error": "x"}],
-                       wrong=set())["accepted"]
-    lost = row("a", 17, 35, 35, acted=True)
+
+def _row(name, old, new, counted, svt=False, normal=False, acted=False, **kw):
+    a, b = ({"hr": x * 6.0, "n": x, "codes": [], "al": [], "texts": []} for x in (old, new))
+    return {"name": name, "db": "x", "dx": [], "svt": svt, "normal": normal, "old": a, "new": b, "counted": counted, "dur": 10.0,
+            "acted": acted, "same": old == new, **kw}
+
+
+def test_the_acceptance_is_scored_by_the_written_rules():
+    m = _tool("score")
+    good = ([_row(f"h{i}", 17, 35, 35, svt=True, acted=True) for i in range(9)] + [_row("h9", 17, 17, 35, svt=True)]
+            + [_row(f"n{i}", 12, 12, 12, normal=True) for i in range(50)])
+    said = {f"x h{i}": ["ok"] for i in range(9)}
+
+    def ok(rows, verdicts=said):
+        return m.score(rows, verdicts)["accepted"]
+    assert ok(good) and m.score(good, said)["halved"] == 10
+    assert m.score([*good, _row("none", 1, 1, 33, svt=True)], said)["halved"] == 10               # no beats found: cause C
+    for wrong_list in ({}, {**said, "x h99": ["ok"]}, {**said, "x h0": ["fine"]}):                # not looked at, misspelt
+        with pytest.raises(ValueError, match="verdicts"):
+            m.score(good, wrong_list)
+    assert not ok(good, {**said, "x h0": ["wrong"]})
+    assert not ok([*good, _row("n", 12, 24, 12, normal=True, acted=True)], {**said, "x n": ["wrong"]})
+    assert not ok([*good, {**_row("q", 12, 12, 12), "same": False}])
+    assert not ok([*good, {"name": "e", "db": "x", "dx": [], "svt": True, "normal": False, "error": "x"}])
+    lost = _row("a", 17, 35, 35, acted=True)
     lost["old"]["al"] = ["ventricular_fibrillation"]
-    assert m.score([*good, lost], wrong=set())["alerts lost"] == [("a", ["ventricular_fibrillation"])]
-    assert not m.score([*good, lost], wrong=set(), true_alert={"a"})["accepted"]
+    assert ok([*good, lost], {**said, "x a": ["ok", "false"]}) and not ok([*good, lost], {**said, "x a": ["ok", "true"]})
+    still = _row("f", 30, 30, 30)                                                                # the guard above 175/min
+    still["same"], still["old"]["codes"] = False, ["atrial_flutter", "short_qt"]
+    assert ok([*good, still])
+    still["old"]["al"] = ["ventricular_fibrillation"]
+    assert not ok([*good, still], {**said, "x f": ["ok", "false"]})
+    for label in ("164890007", "AFLT", "51"):
+        named = _row("l", 30, 30, 30, dx=[label])
+        named["same"], named["old"]["codes"] = False, ["atrial_flutter"]
+        assert not ok([*good, named])
+
+
+def test_of_many_changed_records_sixty_are_looked_at():
+    m = _tool("score")
+    rows = [_row(f"h{i}", 17, 35, 35, svt=True, acted=True) for i in range(200)]
+    ask = m.to_view(rows)
+    assert len(ask) == 60 and ask == m.to_view(rows)
+    out = m.score(rows, {k: ["wrong" if i < 4 else "ok"] for i, k in enumerate(ask)})
+    assert not out["conditions"]["2: wrong on the trace <= 5 % of those viewed"]                 # 4 of 60, not of 200
+
+
+def test_the_sheets_are_scored_by_the_written_rule():
+    m = _tool("sheets")
+
+    def sheet(old, new, al=()):
+        return {"name": "s", "kind": "clean", "rate": 210.0, "al": ["st_elevation"], "old": {"hr": old, "al": list(al)}, "new": {"hr": new, "al": []}}
+    assert m.score([sheet(105, 209)] * 7 + [sheet(105, 105)] * 3)["accepted"]
+    assert not m.score([sheet(105, 209)] * 6 + [sheet(105, 105)] * 4)["accepted"]
+    assert not m.score([sheet(105, 209)] * 9 + [sheet(210, 150)])["accepted"]
+    assert not m.score([sheet(105, 209)] * 9 + [sheet(105, 209, ["st_elevation"])])["accepted"]
+    assert not m.score([{"name": "s", "kind": "photo", "rate": 210.0, "refused": "x"}])["accepted"]
+
+
+def test_the_vf_like_alert_survives_without_the_flutter_name_and_the_af_model(monkeypatch):
+    """The soft alert needed "flutter" or "possible AF" beside it; above 175/min neither is named any more."""
+    monkeypatch.setattr(P, "vf_soft_share", lambda *a, **k: 0.9)
+    monkeypatch.setattr(P, "detect_vf", lambda *a, **k: (False, []))
+    monkeypatch.setattr(P, "_af_second_path", lambda *a, **k: None)
+    seen = {}
+    for rate in (100, 240):
+        r = P.run_pipeline(_record(_draw(_peaks(rate), p_uv=0.12 if rate == 100 else 0.0)), mode="A")
+        seen[rate] = [a.code for a in r.safety.alerts]
+    assert "ventricular_fibrillation" in seen[240] and "ventricular_fibrillation" not in seen[100]
+
+
+def test_waves_at_the_rate_of_the_beats_are_a_regular_tachycardia(monkeypatch):
+    from cardiolens.arrhythmia import vf
+
+    monkeypatch.setattr(vf, "lead_is_vf", lambda m: True)
+    beats = np.arange(100, 4900, 125)                                                            # 240/min = 4 Hz
+    assert vf.vf_is_harmonic([{"f_dom": 4.0}], beats, 500.0) and not vf.vf_is_harmonic([{"f_dom": 5.5}], beats, 500.0)
+    monkeypatch.setattr(vf, "VF_HARMONIC_FIRST", False)
+    assert not vf.vf_is_harmonic([{"f_dom": 4.0}], beats, 500.0)
+
+
+def test_a_tall_t_halfway_is_not_a_beat_on_a_recording():
+    """Equal to the QRS in every lead and exactly halfway; what follows it differs."""
+    peaks, t = _peaks(110), np.arange(5000)
+    v = np.random.default_rng(2).normal(0, 5, (12, 5000))
+    for i in range(12):
+        for p in peaks:
+            v[i] += R[i] * (np.exp(-0.5 * ((t - p) / 11) ** 2) - 0.25 * np.exp(-0.5 * ((t - p - 24) / 8) ** 2))
+            v[i] += R[i] * np.exp(-0.5 * ((t - p - 136) / np.where(t < p + 136, 22, 16)) ** 2)
+            v[i] += 0.1 * R[i] * np.exp(-0.5 * ((t - p + 70) / 11) ** 2)
+    assert M._undo_halved_rate(v, peaks, 500.0)[1] == 0

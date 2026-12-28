@@ -320,15 +320,10 @@ def detect_findings(
     _fascicular_findings(m, norms, fs, sig.patient)
     _qt_findings(iv, norms, is_pediatric, sig, fs)
 
-    if FLUTTER_NEEDS_2TO1 and "supraventricular_tachycardia" in fs.codes():      # D434: no QTc formula holds there
-        fs.findings = [f for f in fs.findings if f.code != "short_qt"]
     av_dissociation_findings(m, norms, fs, is_pediatric)
     # Atrial flutter: regular atrial rate ~250-350/min (sawtooth) (§7.1).
     fl_lo, fl_hi = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])
-    # D434: a regular rate above half the fastest flutter leaves no room for 2:1; the "F waves" are the beats themselves
-    # (185-200/min: flutter named beside 20 of 68 SVT, 3 of all 68 labelled so).
-    too_fast = FLUTTER_NEEDS_2TO1 and m.rhythm_regular is True and hr is not None and hr > fl_hi / 2
-    if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi and not too_fast
+    if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi
             and not _hr_harmonic(m, norms.get("rhythm", {}))):
         fs.findings.append(Finding(
             code="atrial_flutter", group="rhythm",
@@ -767,6 +762,25 @@ def _peaked_t_findings(m: Measurements, norms, fs: FindingSet) -> None:
 # runs about twice the textbook scale (unlabelled median ~3000), so 8000 ~ the classic 0.04 mm·s.
 LAE_BY_PTFV1 = True
 LAE_PTFV1_UV_MS = 8000.0
+
+
+def names_without_ground(m: Measurements, norms: dict, codes: set[str]) -> set[str]:
+    """D434: the names a very fast rhythm gets by arithmetic alone, to be dropped once every rule and alert has read them.
+
+    Above half the fastest flutter (175/min) a regular rhythm leaves no room for 2:1: the "F waves" are the beats themselves
+    (185-200/min: flutter named beside 20 of 68 SVT, 3 of all 68 labelled so), "possible AF, uneven" is not uneven, and the
+    P lies in the T, so it has no size to measure. No rhythm of that rate is a sinus arrhythmia, and no QTc formula holds
+    in a supraventricular tachycardia."""
+    if not FLUTTER_NEEDS_2TO1:
+        return set()
+    top = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])[1] / 2
+    fast = m.heart_rate_bpm is not None and m.heart_rate_bpm > top
+    out = {"sinus_arrhythmia"} if fast else set()
+    if fast and m.rhythm_regular is True:
+        out |= {"atrial_flutter", "possible_atrial_fibrillation", "left_atrial_enlargement", "right_atrial_enlargement"}
+    if "supraventricular_tachycardia" in codes:
+        out.add("short_qt")
+    return out & codes
 
 
 def _atrial_enlargement_findings(m: Measurements, norms, fs: FindingSet) -> None:

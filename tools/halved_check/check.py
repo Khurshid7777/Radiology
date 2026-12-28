@@ -11,6 +11,7 @@ import numpy as np
 from scipy.signal import find_peaks
 
 import cardiolens.pipeline as P
+from cardiolens.arrhythmia import vf
 from cardiolens.layer4_findings import rules
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "avb2_check"))
@@ -40,20 +41,20 @@ def counted(sig) -> int:
 
 
 def run(q: dict, on: bool):
-    M.HALVED_RATE = rules.FLUTTER_NEEDS_2TO1 = on
+    M.HALVED_RATE = M.HALVED_PAGE = rules.FLUTTER_NEEDS_2TO1 = vf.VF_HARMONIC_FIRST = on
     return P.run_pipeline(load(q), mode="A")
 
 
 def answer(r) -> dict:
     return {"hr": r.measurements.heart_rate_bpm, "n": len(r.measurements.r_peaks_samples or []),
-            "codes": sorted(r.findings.codes()), "al": sorted(a.code for a in r.safety.alerts)}
+            "codes": sorted(r.findings.codes()), "al": sorted(a.code for a in r.safety.alerts), "texts": sorted(a.label_ru for a in r.safety.alerts)}
 
 
 def one(i: int, q: dict) -> dict:
     out = {k: v for k, v in q.items() if k != "path"}
     try:
         on = run(q, True)
-        out.update(new=answer(on), counted=counted(seen["sig"]), acted=any("(D434)" in x for x in on.measurements.notes))
+        out.update(new=answer(on), counted=counted(seen["sig"]), dur=round(seen["sig"].duration_s, 2), acted=any("(D434)" in x for x in on.measurements.notes))
         if out["acted"] or i % 10 == 0 or (out["new"]["hr"] or 0) >= 170:
             off = run(q, False)
             out["old"] = answer(off)

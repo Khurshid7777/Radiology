@@ -353,14 +353,19 @@ def _recover_missed_qrs(signal: np.ndarray, rpeaks: np.ndarray, fs: float,
         return rpeaks, 0
     return merged, len(new)
 
-HALVED_RATE = True            # D434
+HALVED_RATE = True            # D434: recordings
+HALVED_PAGE = True            # D434: pages with a rhythm strip
 HALVED_RR_S = (0.36, 0.62)    # the detector takes no beat within 0.3 s of the last: above 200/min it keeps every second one
 HALVED_HALF_S = 0.06          # a QRS is compared over its R +- this, in all leads at once
 HALVED_LIKE = (0.90, 0.70, 1.5)   # least correlation, least and most size and steepness of a beat put back, against the found
                               # ones (on 46 records: 0.93 and more, 0.91-1.27; a drawn tall T: up to 0.89 and 0.64)
-HALVED_LIKE_PAGE = (0.85, 0.66, 1.6)   # ... on a page: the trace is read off paper, but the columns vouch for the beat too
-HALVED_LIKE_PAGE_REST = (0.85, 0.3, 3.0)   # ... and, the rhythm once taken, its other beats: a column's joint changes the height
+HALVED_LIKE_PAGE = (0.92, 0.5, 4.0)    # ... on a page the height of a stroke wanders and the columns vouch for the beat: the
+                              # shape must be closer (sheets: 0.95 and more; a drawn tall T up to 0.89), the size may differ
+HALVED_LIKE_PAGE_REST = (0.85, 0.3, 5.0)   # ... and, the rhythm once taken, its other beats
 HALVED_SHARE = 0.8            # ... in this share of the intervals (records: 0.92 and more when halved, others up to 0.73)
+HALVED_CYCLE, HALVED_CYCLE_CORR = 0.42, 0.97   # the found and the added beats alike over this much of the RR to each side
+                              # (46 records: 0.979 and more)
+HALVED_CYCLE_CORR_PAGE = 0.9
 PAGE_FAST_RR_S = 0.32         # on a page: the columns' own rhythm, this fast ...
 PAGE_FAST_EVEN, PAGE_FAST_MATCH = 0.85, 0.9   # ... with this share of its RR within 15 % of their median, and holding this
                                               # share of the beats found so far
@@ -402,15 +407,31 @@ def _best_alike(like, around, limits=HALVED_LIKE) -> int | None:
 
 
 def _fill_holes(like, beats: np.ndarray, med: float, limits=HALVED_LIKE) -> list[int]:
-    """In a fast rhythm already put back: the same beat where one to three are still missing in a row (the
-    detector missing one of its own leaves three; a hole was named a pause beside the tachycardia)."""
+    """In a fast rhythm already put back: the same beat where some are still missing, cycle by cycle from the last one
+    (the detector missing one of its own leaves three; a hole was named a pause beside the tachycardia)."""
     out = []
     for a, b in pairwise(np.sort(beats)):
-        k = round((b - a) / med)
-        if k in (2, 3, 4) and abs((b - a) - k * med) <= 0.25 * med:
-            at = [a + j * (b - a) / k for j in range(1, k)]
-            out += [_best_alike(like, range(int(c - 0.12 * med), int(c + 0.12 * med) + 1), limits) for c in at]
+        at = float(a)
+        while b - at >= 1.6 * med:
+            c = _best_alike(like, range(int(at + 0.85 * med), int(at + 1.15 * med) + 1), limits)
+            out.append(c)
+            at = at + med if c is None else c
     return [c for c in out if c is not None]
+
+
+def _same_cycle(signal: np.ndarray, found: np.ndarray, new: list[int], med: float) -> float:
+    """Correlation, over HALVED_CYCLE of the new RR to each side, of the median found and the median added beat: beats of
+    one rhythm are followed by the same wave; a tall narrow T taken for a beat is followed by a P or by nothing."""
+    w, n = int(HALVED_CYCLE * med), signal.shape[1]
+    halves = []
+    for beats in (found, new):
+        b = [signal[:, int(c) - w:int(c) + w + 1].astype(np.float64) for c in beats if c - w >= 0 and c + w < n]
+        if len(b) < 2:
+            return 0.0
+        x = np.median(b, axis=0)
+        halves.append(x - x.mean(axis=1, keepdims=True))
+    a, b = halves
+    return float((a * b).sum() / (np.sqrt((a ** 2).sum() * (b ** 2).sum()) + 1e-9))
 
 
 def _undo_halved_rate(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
@@ -432,6 +453,8 @@ def _undo_halved_rate(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tupl
     new = [_best_alike(like, range(int(a + 0.38 * (b - a)), int(a + 0.62 * (b - a)) + 1)) for a, b in gaps]
     if len(gaps) < 3 or sum(c is not None for c in new) < HALVED_SHARE * len(gaps):
         return rpeaks, 0
+    if _same_cycle(signal, rp, [c for c in new if c is not None], med / 2) < HALVED_CYCLE_CORR:
+        return rpeaks, 0
     for edge in (rp[0] - med / 2, rp[-1] + med / 2):      # the lost beat before the first and after the last
         new.append(_best_alike(like, range(int(edge - 0.12 * med), int(edge + 0.12 * med) + 1)))
     new = [c for c in new if c is not None]
@@ -450,8 +473,10 @@ def _undo_halved_page(strip: np.ndarray, rpeaks: np.ndarray, page: np.ndarray, f
     rr = np.diff(page)
     med = float(np.median(rr))
     tol = 0.25 * med
+    grid = np.r_[page, [(a + b) / 2 for a, b in pairwise(page) if 1.7 * med <= b - a <= 2.3 * med]]   # a beat they missed
     if med > PAGE_FAST_RR_S * fs or np.mean(np.abs(rr - med) <= 0.15 * med) < PAGE_FAST_EVEN \
-            or np.mean([np.min(np.abs(page - r)) <= tol for r in rp]) < PAGE_FAST_MATCH:
+            or np.mean([np.min(np.abs(grid - r)) <= tol for r in rp if page[0] - tol <= r <= page[-1] + tol] or [0]) \
+            < PAGE_FAST_MATCH:          # the columns judge no beat at the very ends of a page
         return rpeaks, 0
     lost = [int(p) for p in page if np.min(np.abs(rp - p)) > 0.6 * med]
     like = _beat_likeness(strip, rp, fs)
@@ -462,6 +487,8 @@ def _undo_halved_page(strip: np.ndarray, rpeaks: np.ndarray, page: np.ndarray, f
     if sum(_best_alike(like, a, HALVED_LIKE_PAGE) is not None for a in around) < HALVED_SHARE * len(lost):
         return rpeaks, 0
     new = [c for c in (_best_alike(like, a, HALVED_LIKE_PAGE_REST) for a in around) if c is not None]
+    if _same_cycle(strip, rp, new, med) < HALVED_CYCLE_CORR_PAGE:
+        return rpeaks, 0
     new += _fill_holes(like, np.r_[rp, new], med, HALVED_LIKE_PAGE_REST)
     return np.unique(np.concatenate([rp, np.asarray(new, dtype=int)])), len(new)
 
@@ -950,10 +977,12 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                 m.notes.append(f"{n_rec} QRS recovered from the multi-lead envelope (D75)")
                 m.r_peaks_recovered = sorted(int(r) for r in rpeaks if int(r) not in before)
             if HALVED_RATE:
+                before = {int(r) for r in rpeaks}
                 rpeaks, n_half = _undo_halved_rate(sig.signal, rpeaks, fs)
                 if n_half:
                     m.notes.append(f"{n_half} beats put back: every second one was lost above 200/min (D434)")
-    if HALVED_RATE and page_windows:
+                    m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
+    if HALVED_PAGE and page_windows:
         # D434: the same on a page: PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones
         n_s = sig.signal.shape[1]
         through = [i for i, ln in enumerate(sig.lead_names) if not is_lead_off(sig.signal[i])
