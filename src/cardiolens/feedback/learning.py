@@ -24,7 +24,7 @@ PATH_ENV = "CARDIOLENS_LEARNING_PATH"
 DEFAULT_PATH = "data/feedback/wpw_examples.jsonl"
 ANSWERS = ("yes", "no", "undo")            # "undo" deletes a mistaken answer from the file
 MAX_BYTES = 50_000_000                       # ~5 000 examples; a full file takes no more, it is never cut
-UNREADABLE = frozenset({"photo_unreliable", "poor_quality_signal", "no_ecg_signal", "amplitude_implausible"})
+UNREADABLE = frozenset({"photo_unreliable", "poor_quality_signal", "rhythm_unread", "no_ecg_signal", "amplitude_implausible"})
 UV_LIMIT = 32_000
 
 

@@ -493,6 +493,105 @@ def _undo_halved_page(strip: np.ndarray, rpeaks: np.ndarray, page: np.ndarray, f
     return np.unique(np.concatenate([rp, np.asarray(new, dtype=int)])), len(new)
 
 
+REPEAT_SEARCH = True          # D435
+REPEAT_FEW = 0.35             # looked for only when fewer beats were found than this share of the cycles
+REPEAT_LAG_S = (0.2, 1.6)     # cycles of 300 to 37 a minute
+REPEAT_MIN = 0.80             # the whole signal, all leads at once, repeats itself this well after one cycle
+REPEAT_FIRST, REPEAT_SURE = 0.07, 0.85   # the shortest cycle this close to the best one, or this good, is the cycle: its
+                              # multiples repeat as well, and better when the beats alternate
+REPEAT_MIN_CYCLES = 5
+REPEAT_LIKE = 0.7             # a cycle is a beat when it looks like the median one ...
+REPEAT_SHARE = 0.8            # ... and this share of the cycles must
+
+
+def _repeat_cycle(signal: np.ndarray, fs: float) -> tuple[float, float]:
+    """(cycle in samples, how well the signal repeats after it): the autocorrelation of all leads with a signal together."""
+    rows = np.ptp(signal, axis=1) > 150.0
+    if not rows.any():
+        return 0.0, 0.0
+    step = max(1, int(fs // 125))
+    x = signal[rows].astype(np.float64)
+    x = x[:, :x.shape[1] // step * step].reshape(rows.sum(), -1, step).mean(axis=2)
+    f = fs / step
+    w = int(0.9 * f) | 1
+    c = np.cumsum(np.pad(x, ((0, 0), (w // 2 + 1, w // 2)), "edge"), axis=1)
+    x = x - (c[:, w:] - c[:, :-w]) / w
+    x /= x.std(axis=1, keepdims=True) + 1e-9
+    n = x.shape[1]
+    lo, hi = int(REPEAT_LAG_S[0] * f) - 1, min(int(REPEAT_LAG_S[1] * f) + 1, n // 2)
+    if hi - lo < 3:
+        return 0.0, 0.0
+    size = 1 << (2 * n - 1).bit_length()
+    both = np.fft.irfft((np.abs(np.fft.rfft(x, size, axis=1)) ** 2).sum(axis=0), size)[lo:hi + 1]
+    e = np.r_[0.0, np.cumsum((x ** 2).sum(axis=0))]
+    lags = np.arange(lo, hi + 1)
+    r = both / (np.sqrt(e[n - lags] * (e[n] - e[lags])) + 1e-9)
+    tops = [i for i in range(1, len(r) - 1) if r[i] >= r[i - 1] and r[i] >= r[i + 1]]
+    if not tops:
+        return 0.0, 0.0
+    best = max(r[i] for i in tops)
+    i = next(i for i in tops if r[i] >= min(best - REPEAT_FIRST, REPEAT_SURE))
+    if r[i] < REPEAT_MIN:
+        i = max(tops, key=lambda j: r[j])
+    return float(lags[i]) * step, float(r[i])
+
+
+def _beats_by_repeat(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple[np.ndarray, int]:
+    """D435: the beats of a regular wide rhythm in which the detector found hardly one.
+
+    NeuroKit asks for a slope 1.5 times the average over 0.75 s: the broad waves of a wide tachycardia are never that much
+    steeper than the rest, and a paced QRS that points down in II holds no peak to mark. Such a record ended in an empty
+    report. The whole signal repeats itself exactly, though, and one cycle holds the QRS and its T together, so a T wave is not
+    counted. The beat is the steepest place of the cycle; a beat the detector did find stays where it is."""
+    n = signal.shape[1]
+    if n < 4 * fs or len(rpeaks) >= REPEAT_FEW * n / (REPEAT_LAG_S[0] * fs):
+        return rpeaks, 0
+    cycle, repeat = _repeat_cycle(signal, fs)
+    if repeat < REPEAT_MIN or n < REPEAT_MIN_CYCLES * cycle or len(rpeaks) >= REPEAT_FEW * n / cycle:
+        return rpeaks, 0
+    x = signal[np.ptp(signal, axis=1) > 150.0].astype(np.float64)
+    t = int(round(cycle))
+    k = max(1, int(0.04 * fs))
+    env = np.convolve(spatial_velocity(x, fs), np.ones(k) / k, mode="same")
+    fold = np.median(env[:n // t * t].reshape(-1, t), axis=0)
+    w = max(2, int(min(0.10 * fs, 0.3 * cycle)))
+    near = max(1, int(0.12 * cycle))
+
+    def cut(c: int) -> np.ndarray | None:
+        if c - w < 0 or c + w >= n:
+            return None
+        b = x[:, c - w:c + w + 1]
+        return b - b.mean(axis=1, keepdims=True)
+    first = int(np.argmax(fold))
+    whole = [b for b in map(cut, range(first, n, t)) if b is not None]
+    if len(whole) < 3:
+        return rpeaks, 0
+    ref = np.median(whole, axis=0)
+
+    def like(c: int) -> float:
+        b = cut(c)
+        return -1.0 if b is None else float((b * ref).sum() / (np.sqrt((b ** 2).sum() * (ref ** 2).sum()) + 1e-9))
+    start = max(range(first, n, t), key=like)
+    found, asked = {}, 0
+    for way in (1, -1):
+        c = start if way == 1 else start - t
+        while w <= c < n - w:
+            best = max(range(max(w, c - near), min(n - w, c + near + 1)), key=like)
+            asked += 1
+            if like(best) >= REPEAT_LIKE:
+                found[best] = True
+                c = best
+            c += way * t
+    if asked < REPEAT_MIN_CYCLES - 1 or len(found) < REPEAT_SHARE * asked:
+        return rpeaks, 0
+    level = np.abs(ref).sum(axis=0)                                    # the R is the tallest point of the QRS, not its steepest
+    half = min(w, int(0.06 * fs))
+    shift = int(np.argmax(level[w - half:w + half + 1])) - half
+    old = np.asarray(rpeaks, dtype=int)
+    new = [c + shift for c in found if 0 <= c + shift < n and (old.size == 0 or np.min(np.abs(old - c)) > 0.35 * cycle)]
+    return np.unique(np.concatenate([old, np.asarray(new, dtype=int)])), len(new)
+
+
 DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one missed detection
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
@@ -982,6 +1081,13 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                 if n_half:
                     m.notes.append(f"{n_half} beats put back: every second one was lost above 200/min (D434)")
                     m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
+    if REPEAT_SEARCH and not page_windows:
+        before = {int(r) for r in rpeaks}
+        rpeaks, n_rep = _beats_by_repeat(sig.signal, rpeaks, fs)
+        if n_rep:
+            m.beats_by_repeat = True
+            m.notes.append(f"{n_rep} beats found by the repeat of the whole signal: the detector had {len(before)} (D435)")
+            m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
     if HALVED_PAGE and page_windows:
         # D434: the same on a page: PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones
         n_s = sig.signal.shape[1]

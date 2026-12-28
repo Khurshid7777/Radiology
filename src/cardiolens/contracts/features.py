@@ -137,6 +137,7 @@ class Measurements(BaseModel):
     # The subset of r_peaks_samples added from the multi-lead envelope (D75): marked at the
     # envelope peak, not the rhythm lead's R, so shape comparisons must allow a shift (D87).
     r_peaks_recovered: list[int] = Field(default_factory=list)
+    beats_by_repeat: bool = False      # D435: found by the repeat of the whole signal: the rate holds, widths and ST do not
     # Beats whose detection sat on an atrial pacing spike and was moved to its QRS (D98).
     atrial_paced_beats: int = 0
     intervals: Intervals = Field(default_factory=Intervals)

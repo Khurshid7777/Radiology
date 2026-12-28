@@ -701,6 +701,18 @@ def run_pipeline(
         named = None if findings.codes() & FAST_RHYTHM_NAMES else name_by_rate(m, norms, sig.patient)
         if named is not None:
             findings.findings.append(named)
+    if m.beats_by_repeat and not (no_ecg or bad_units):
+        _read_by_repeat(m, findings, audit)
+    elif UNREAD_ALERT and _unread(sig, m, findings, longest_page) and not (no_ecg or bad_units):
+        findings.findings.append(Finding(
+            code="rhythm_unread", group="quality",
+            label_ru="Удары не распознаны, хотя сигнал есть: возможны очень частая тахикардия с широкими QRS, фибрилляция "
+                     "желудочков или длинная пауза — сразу оцените пациента (сознание, пульс) и прочитайте ЭКГ сами",
+            label_uz="Signal bor, lekin zarbalar aniqlanmadi: keng QRS li juda tez taxikardiya, qorinchalar fibrillyatsiyasi "
+                     "yoki uzoq pauza bo'lishi mumkin — bemorni darhol baholang (hush, puls) va EKGni o'zingiz o'qing",
+            evidence=[Evidence(feature="beats_found", value=str(len(m.r_peaks_samples or [])))], confidence=0.9, critical=True))
+        quality_ok = False
+        audit.append("[L4] a signal with hardly a beat found: the reader is told (D435)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
         findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT, POSSIBLE_JUNCTIONAL)]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
@@ -1710,6 +1722,62 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         label_uz="Bo'lmacha yoki boshqa supraventrikulyar taxikardiya ehtimoli bor — P tishchalarini tekshiring",
         evidence=[Evidence(feature="svt_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
+
+
+UNREAD_ALERT = True             # D435
+UNREAD_MIN_S = 5.0
+REPEAT_FAST_BPM, REPEAT_TACHY_BPM = 140.0, 100.0     # the first as the wide-tachycardia backstop of the safety layer
+_KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "wide_complex_tachycardia",
+                             "paced_rhythm", "pacemaker_said", "poor_quality_signal"})
+
+
+def _unread(sig, m, findings: FindingSet, longest_page: float) -> bool:
+    """D435: a recording long enough, with a signal, in which fewer than three beats were found and nothing says so loudly."""
+    slow = (m.heart_rate_bpm is not None and m.heart_rate_bpm < 40) or (m.max_rr_ms or 0) >= 3000      # these alert already
+    return (not sig.provenance.digitized and len(m.r_peaks_samples or []) < 3 and longest_page >= UNREAD_MIN_S and not slow
+            and not findings.codes() & {"ventricular_fibrillation", "ventricular_tachycardia", "no_ecg_signal"})
+
+
+def _read_by_repeat(m, findings: FindingSet, audit: list[str]) -> None:
+    """D435: say only what the repeat of the signal shows: the rate, and that the waves are broad.
+
+    The beat stands within the QRS, but its start, its end and the ST of so broad a wave are not measured well enough: a
+    ventricular tachycardia came out as a narrow one, a paced rhythm as sinus, and ST alerts rose from nothing. A QRS steep
+    enough to be narrow would have been found the usual way, so a fast rhythm is called wide whatever width was read."""
+    hr = m.heart_rate_bpm
+    dropped = sorted(findings.codes() - _KEPT_BY_REPEAT)
+    findings.findings = [f for f in findings.findings if f.code in _KEPT_BY_REPEAT and f.code != "wide_complex_tachycardia"]
+    iv = m.intervals
+    iv.pr_ms = iv.qrs_ms = iv.qt_ms = iv.qtc_bazett_ms = iv.qtc_fridericia_ms = iv.qtc_framingham_ms = None
+    note_ru = "; ширина QRS, интервалы и ST на этой записи не оценивались"
+    note_uz = "; bu yozuvda QRS kengligi, intervallar va ST baholanmadi"
+    ev = [Evidence(feature="beats_by_repeat", value=str(len(m.r_peaks_samples or []))),
+          Evidence(feature="heart_rate_bpm", value=str(hr))]
+    if hr is None:
+        return
+    if hr >= REPEAT_FAST_BPM:
+        findings.findings.insert(0, Finding(
+            code="wide_complex_tachycardia", group="rhythm",
+            label_ru=f"Тахикардия с широкими комплексами (ЧСС {hr}/мин) — исключить желудочковую тахикардию{note_ru}",
+            label_uz=f"Keng kompleksli taxikardiya (YUT {hr}/daq) — ventrikulyar taxikardiyani istisno qilish{note_uz}",
+            evidence=ev, confidence=0.7))
+    elif hr > REPEAT_TACHY_BPM:
+        findings.findings.insert(0, Finding(
+            code="wide_qrs_tachycardia", group="rhythm",
+            label_ru=f"Тахикардия с широкими комплексами (ЧСС {hr}/мин) — срочно покажите врачу: исключите желудочковую "
+                     f"тахикардию{note_ru}",
+            label_uz=f"Keng kompleksli taxikardiya (YUT {hr}/daq) — zudlik bilan shifokorga ko'rsating: qorincha "
+                     f"taxikardiyasini istisno qiling{note_uz}", evidence=ev, confidence=0.6))
+    else:
+        paced = bool(findings.codes() & {"paced_rhythm", "pacemaker_said"})
+        findings.findings.insert(0, Finding(
+            code="wide_rhythm_unclear", group="rhythm",
+            label_ru=f"Ритм с широкими комплексами, ЧСС {hr}/мин"
+                     + ("" if paced else " — проверьте, ритм ли это стимулятора или желудочковый") + note_ru,
+            label_uz=f"Keng kompleksli ritm, YUT {hr}/daq"
+                     + ("" if paced else " — stimulyator ritmimi yoki qorincha ritmimi, tekshiring") + note_uz,
+            evidence=ev, confidence=0.6))
+    audit.append(f"[L4] beats by the repeat of the signal: only the rhythm is named, dropped {dropped} (D435)")
 
 
 JUNCTION_NET = False            # D433: not accepted: found 6 of 17 (Chapman) and 2 of 19 (Georgia)
