@@ -197,6 +197,7 @@ REFUSAL_NAMES = {"low_resolution": ("мелкий снимок", "kichik surat")
 GATE_NAMES = {"photo_unreliable": ("чтение ненадёжно", "o'qish ishonchsiz"), "photo_coarse": ("грубый снимок", "qo'pol surat"),
               "no_ecg_signal": ("нет сигнала", "signal yo'q"), "amplitude_implausible": ("неправдоподобная амплитуда", "amplituda shubhali"),
               "poor_quality_signal": ("плохое качество", "sifat past"),
+              "rhythm_unread": ("удары не распознаны", "zarbalar aniqlanmadi"), "limited_reading": ("прочитан только пульс", "faqat puls o'qildi"),
               "screen_photo_limited": ("фото экрана", "ekran surati")}
 DEVICE_NAMES = {"hr_bpm": ("ЧСС", "YUCH"), "pr_ms": ("PR", "PR"), "qrs_ms": ("QRS", "QRS"), "qt_ms": ("QT", "QT")}
 

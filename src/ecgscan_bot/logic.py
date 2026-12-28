@@ -269,7 +269,8 @@ def wpw_buttons(aid: str, body: dict | None, lang: str) -> list[tuple[str, str]]
     from ecgscan_bot.texts import tr
 
     codes = {f.get("code") for f in (body or {}).get("findings") or []}
-    if not aid or not body or codes & {"photo_unreliable", "poor_quality_signal", "no_ecg_signal", "amplitude_implausible"}:
+    if not aid or not body or codes & {"photo_unreliable", "poor_quality_signal", "no_ecg_signal", "amplitude_implausible", "rhythm_unread",
+                                         "limited_reading"}:
         return []
     if codes & {"wpw_preexcitation", "possible_wpw"}:
         return [(tr("btn_wpw_yes", lang), f"wp:yes:{aid}"), (tr("btn_wpw_no", lang), f"wp:no:{aid}")]

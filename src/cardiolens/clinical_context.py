@@ -29,19 +29,20 @@ ISCHEMIA_ORDER = ("st_elevation", "st_depression", "st_elevation_any", "patholog
 SYNCOPE_RHYTHM = frozenset({"long_qt", "short_qt", "complete_av_block", "probable_av_block_2to1", "sinus_bradycardia",
                             "second_degree_av_block_mobitz1",   # D394
                             "wpw_preexcitation", "possible_wpw",   # D429
+                            "wide_rhythm_unclear",          # D435
                             "brugada_pattern", "wide_complex_tachycardia",
                             "wide_qrs_tachycardia", "supraventricular_tachycardia", "lbbb", "rbbb"})
 SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",   # D394
                  "wide_complex_tachycardia", "wide_qrs_tachycardia", "long_qt",
                  "brugada_pattern", "wpw_preexcitation", "short_qt", "supraventricular_tachycardia", "sinus_bradycardia", "lbbb",
-                 "rbbb", "possible_wpw")
+                 "rbbb", "possible_wpw", "wide_rhythm_unclear")
 # An arrhythmia on the record answers palpitations itself.
 ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "supraventricular_tachycardia",
-                        "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm",
+                        "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm", "wide_rhythm_unclear",
                         "ventricular_ectopy", "irregular_rhythm_p_before_qrs",   # D393: it replaces irregular_rhythm
                         "second_degree_av_block_mobitz1",   # D394: it replaces irregular_rhythm / AF
                         "wpw_preexcitation"})
-UNREADABLE = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
+UNREADABLE = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible", "rhythm_unread"})   # D435
 # Symptoms that send mode B to a doctor whatever the record shows.
 ESCALATING = frozenset({"chest_pain", "syncope"})
 
@@ -77,6 +78,12 @@ def advise(symptoms: list[str], onset: str | None, codes: set[str], labels: dict
                 "медицинской помощью (при сильной или продолжающейся боли — скорая помощь).",
                 "Ko'krakda og'riq, suratdagi EKG o'qilmadi: kutmang — EKGni qayta oling va tibbiy yordamga "
                 "murojaat qiling (kuchli yoki davom etayotgan og'riqda — tez yordam).", True))
+        elif "limited_reading" in codes:         # D435: the ST was not looked at
+            out.append(Advice(
+                "Боль в груди, а ST на этой ЭКГ не оценён (прочитан только пульс): прочитайте ЭКГ сами и действуйте по "
+                "состоянию — срочно к врачу, при сильной или продолжающейся боли — скорая помощь.",
+                "Ko'krakda og'riq, bu EKGda esa ST baholanmadi (faqat puls o'qildi): EKGni o'zingiz o'qing va holatga qarab "
+                "harakat qiling — zudlik bilan shifokorga, kuchli yoki davom etayotgan og'riqda — tez yordam.", True))
         elif isch:
             early = (" Боль началась менее 12 ч назад — время критично для восстановления кровотока."
                      if onset == "lt12h" else "")

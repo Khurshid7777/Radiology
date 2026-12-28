@@ -28,6 +28,9 @@ CRITICAL_CODES = {
                                 "Keng komplekslar yugurishi (JT ni istisno qilish)"),
     "wide_complex_tachycardia": ("Тахикардия с широкими комплексами (исключить ЖТ)",
                                  "Keng kompleksli taxikardiya (JT ni istisno qilish)"),
+    "rhythm_unread": ("Удары не распознаны — сразу оцените пациента (исключить тахикардию с широкими QRS, ФЖ, асистолию)",
+                      ("Zarbalar aniqlanmadi — bemorni darhol baholang (keng QRS li taxikardiya, qorinchalar "
+                       "fibrillyatsiyasi, asistoliyani istisno qilish)")),   # D435
 }
 
 
@@ -39,6 +42,8 @@ _AV_BLOCK_NAMED = frozenset({"complete_av_block", "probable_av_block_2to1", "slo
                              "second_degree_av_block_mobitz1"})   # D394
 VF_REGULAR_ALERT = ("Правильная тахикардия — исключить ЖТ / ФЖ (D324)",
                     "To'g'ri ritmli taxikardiya — JT / qorinchalar fibrillyatsiyasini istisno qilish")
+UNMEASURED_TACHYCARDIA_ALERT = ("Тахикардия, ширина QRS не измерена (исключить ЖТ)",
+                                "Taxikardiya, QRS kengligi o'lchanmadi (JT ni istisno qilish)")   # D435
 LONG_QT_CRITICAL_MS = 500.0   # D241: QTc (as the long-QT rule judged it) that raises the critical alert
 
 
@@ -103,6 +108,9 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
                 e.feature == "vf_pattern" and e.value == "regular_harmonic" for e in findings.by_code(code).evidence):
             # D324: VF-like waves at a harmonic of a regular R train — the alarm stays, the wording says what is seen
             ru, uz = VF_REGULAR_ALERT
+        if code == "wide_complex_tachycardia" and any(
+                e.feature == "beats_by_repeat" for e in findings.by_code(code).evidence):
+            ru, uz = UNMEASURED_TACHYCARDIA_ALERT
         add(code, ru, uz, reason=f"finding '{code}' present")
 
     # Measurement-derived critical patterns (may exist without a Layer-4 finding).

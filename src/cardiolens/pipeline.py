@@ -70,6 +70,7 @@ from cardiolens.layer4_findings import detect_findings
 from cardiolens.layer4_findings.ml import apply_ml_evidence
 from cardiolens.layer4_findings.rules import (
     FAST_RHYTHM_NAMES,
+    _hr_range,
     av_dissociation_findings,
     name_by_rate,
     names_without_ground,
@@ -634,10 +635,12 @@ def run_pipeline(
                  "bilan baholang (hush, puls); puls bo'lmasa — reanimatsiya va defibrillyatsiya",
         evidence=[Evidence(feature="vf_pattern", value="regular_harmonic")],
         confidence=0.7 if vf_on else 0.5, critical=True)
-    if vf_soft and vf_regular and findings.codes() & _VF_SOFT_GATES:
+    # D435: with the beats found the quality gate, which opened this one, stays shut: the alert must not go with it
+    vf_gate = bool(findings.codes() & _VF_SOFT_GATES) or m.beats_by_repeat
+    if vf_soft and vf_regular and vf_gate:
         findings.findings.insert(0, vf_regular_finding)
         audit.append("[L4] regular tachycardia with VF-like harmonic waves: VT / VF to exclude (D324, soft tier)")
-    elif vf_soft and findings.codes() & _VF_SOFT_GATES:
+    elif vf_soft and vf_gate:
         findings.findings.insert(0, Finding(
             code="ventricular_fibrillation", group="rhythm",
             label_ru="Возможна фибрилляция желудочков / полиморфная ЖТ: хаотичные волны в части отведений — немедленно "
@@ -667,6 +670,17 @@ def run_pipeline(
         named = None if findings.codes() & FAST_RHYTHM_NAMES else name_by_rate(m, norms, sig.patient)
         if named is not None:
             findings.findings.append(named)
+    if m.beats_by_repeat and not (no_ecg or bad_units):
+        _read_by_repeat(sig, m, norms, findings, audit)
+    elif UNREAD_ALERT and _unread(sig, m, findings, longest_page) and not (no_ecg or bad_units):
+        findings.findings.append(Finding(
+            code="rhythm_unread", group="quality",
+            label_ru="Удары не распознаны, хотя сигнал есть: возможны очень частая тахикардия с широкими QRS, фибрилляция "
+                     "желудочков или длинная пауза — сразу оцените пациента (сознание, пульс) и прочитайте ЭКГ сами",
+            label_uz="Signal bor, lekin zarbalar aniqlanmadi: keng QRS li juda tez taxikardiya, qorinchalar fibrillyatsiyasi "
+                     "yoki uzoq pauza bo'lishi mumkin — bemorni darhol baholang (hush, puls) va EKGni o'zingiz o'qing",
+            evidence=[Evidence(feature="beats_found", value=str(len(m.r_peaks_samples or [])))], confidence=0.9, critical=True))
+        audit.append("[L4] a signal with hardly a beat found: the reader is told (D435)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
         findings.findings = [f for f in findings.findings if f.code != POSSIBLE_WPW]
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
@@ -701,9 +715,11 @@ def run_pipeline(
         # D193: the prior lives in memory until a restart; say so rather than skip silently.
         serial = serial_skipped(prior_id, "прошлый анализ не найден на сервере — сравнение не выполнено",
                                 "oldingi tahlil serverda topilmadi — taqqoslash bajarilmadi")
-    elif prior is not None and (no_ecg or bad_photo or bad_units):
-        serial = serial_skipped(prior_id, "текущий снимок распознан ненадёжно — сравнение не выполнено",
-                                "joriy surat ishonchsiz o'qildi — taqqoslash bajarilmadi")
+    elif prior is not None and (no_ecg or bad_photo or bad_units or findings.codes() & {"rhythm_unread", LIMITED_READING}):
+        photo = sig.provenance.digitized
+        serial = serial_skipped(
+            prior_id, ("текущий снимок распознан" if photo else "текущая ЭКГ прочитана") + " ненадёжно — сравнение не выполнено",
+            ("joriy surat" if photo else "joriy EKG") + " ishonchsiz o'qildi — taqqoslash bajarilmadi")
     elif prior is not None and prior.findings.codes() & SERIAL_UNRELIABLE:
         serial = serial_skipped(prior_id, "прошлый снимок был распознан ненадёжно — сравнение не выполнено",
                                 "oldingi surat ishonchsiz o'qilgan — taqqoslash bajarilmadi")
@@ -725,6 +741,8 @@ def run_pipeline(
     safety = scan_critical(findings, Measurements() if hard_gate else m)
     if not quality_ok and not hard_gate:
         for a in safety.alerts:
+            if a.code == "rhythm_unread":        # its own words say what was not read
+                continue
             a.unverified = True
             # D330: the quality caveat goes right after the alert's name, before a D327 hint
             a.label_ru = _before_hint(a.label_ru, " — сигнал низкого качества, проверить по записи", SLOW_HINT[0])
@@ -1638,6 +1656,69 @@ def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin" + ("ni" if no_pr else " va PR intervalini") + " tekshiring",
         evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
+
+
+UNREAD_ALERT = True             # D435
+UNREAD_MIN_S = 5.0
+REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the alert to rule a ventricular tachycardia out: with a
+                                # pacemaker too (a defibrillator is worn against slow ventricular tachycardias)
+_KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "paced_rhythm"})
+_MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms", "rr_cv", "hrv_sdnn_ms", "rr_mad_cv", "max_rr_ms",
+                                 "pause_ratio", "qrs_template_consistency", "qrs_partner_consistency", "n_beats",
+                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "notes"})
+LIMITED_READING = "limited_reading"
+
+
+def _unread(sig, m, findings: FindingSet, longest_page: float) -> bool:
+    """D435: a recording long enough, with a signal, in which fewer than three beats were found and nothing says so loudly."""
+    slow = (m.heart_rate_bpm is not None and m.heart_rate_bpm < 40) or (m.max_rr_ms or 0) >= 3000      # these alert already
+    return (not sig.provenance.digitized and len(m.r_peaks_samples or []) < 3 and longest_page >= UNREAD_MIN_S and not slow
+            and not findings.codes() & {"ventricular_fibrillation", "ventricular_tachycardia", "no_ecg_signal"})
+
+
+def _read_by_repeat(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D435: say only what the repeat of the signal shows, the rate.
+
+    The beat stands within the QRS, but its start, its end and the ST of so broad a wave are not measured well enough: a
+    ventricular tachycardia came out as a narrow one, a paced rhythm as sinus, and ST alerts rose from nothing. The width
+    itself is not known either (the detector reads one lead, and that lead may be the bad one), so a fast rhythm asks to rule
+    a ventricular tachycardia out and says that the QRS was not measured. Everything measured on the beat is emptied."""
+    hr, blank = m.heart_rate_bpm, type(m)()
+    keep = [f for f in findings.findings if f.code in _KEPT_BY_REPEAT or f.group == "quality"]
+    for f in keep:                       # the line of the doctor's word lists what was withheld, with widths not measured here
+        if f.code == "paced_rhythm" and any(e.feature == "pacemaker_said_by_doctor" for e in f.evidence):
+            f.label_ru, f.label_uz = "Электрокардиостимулятор — со слов врача", "Elektrokardiostimulyator — shifokor so'zi bo'yicha"
+    dropped = sorted(findings.codes() - {f.code for f in keep})
+    for name in type(m).model_fields:
+        if name not in _MEASURED_BY_REPEAT:
+            setattr(m, name, getattr(blank, name))
+    ev = [Evidence(feature="beats_by_repeat", value=str(len(m.r_peaks_samples or []))),
+          Evidence(feature="heart_rate_bpm", value=str(hr))]
+    paced = "paced_rhythm" in findings.codes() or sig.context.pacemaker is True
+    top = max(REPEAT_TACHY_BPM, (_hr_range(norms, sig.patient) or (0.0, REPEAT_TACHY_BPM))[1])
+    if hr is None:
+        rhythm = None
+    elif hr > top:
+        rhythm = Finding(
+            code="wide_complex_tachycardia", group="rhythm",
+            label_ru=f"Тахикардия, ЧСС {hr}/мин, ширина QRS не измерена — срочно исключите желудочковую тахикардию",
+            label_uz=f"Taxikardiya, YUT {hr}/daq, QRS kengligi o'lchanmadi — zudlik bilan ventrikulyar taxikardiyani istisno "
+                     "qiling", evidence=ev, confidence=0.7)
+    else:
+        ask_ru, ask_uz = (("", "") if paced else (" — проверьте, не желудочковый ли это ритм", " — qorincha ritmi emasligini tekshiring")
+                          if sig.context.pacemaker is False else
+                          (" — проверьте, не ритм ли это стимулятора или желудочковый",
+                           " — stimulyator yoki qorincha ritmi emasligini tekshiring"))
+        rhythm = Finding(code="wide_rhythm_unclear", group="rhythm",
+                         label_ru=f"Ритм с ЧСС {hr}/мин, ширина QRS не измерена{ask_ru}",
+                         label_uz=f"Ritm, YUT {hr}/daq, QRS kengligi o'lchanmadi{ask_uz}", evidence=ev, confidence=0.6)
+    limited = Finding(
+        code=LIMITED_READING, group="quality",
+        label_ru="Прочитан только пульс: ширина QRS, интервалы, ось и ST на этой записи не оценивались — прочитайте ЭКГ сами",
+        label_uz="Faqat puls o'qildi: QRS kengligi, intervallar, o'q va ST bu yozuvda baholanmadi — EKGni o'zingiz o'qing",
+        evidence=ev[:1], confidence=0.9)
+    findings.findings = [*([rhythm] if rhythm else []), *keep, limited]
+    audit.append(f"[L4] beats by the repeat of the signal: only the rate is stated, dropped {dropped} (D435)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
