@@ -133,6 +133,12 @@ def test_the_answer_about_a_pacemaker_and_the_age_are_heard(monkeypatch):
         sig.context.pacemaker = said
         text[said] = P.run_pipeline(sig, mode="A").findings.by_code("wide_rhythm_unclear").label_ru
     assert "стимулятора" in text[None] and "проверьте" not in text[True] and "стимулятор" not in text[False]
+    for said in (None, True, False):                                      # a defibrillator is worn against just this
+        sig = _record(_wide(126))
+        sig.context.pacemaker = said
+        r = P.run_pipeline(sig, mode="A")
+        assert "wide_complex_tachycardia" in [a.code for a in r.safety.alerts]
+        assert all("QRS 1" not in f.label_ru and "мВ" not in f.label_ru for f in r.findings.findings)
     baby = P.run_pipeline(_record(_wide(125), age=0.5), mode="A")
     assert "wide_complex_tachycardia" not in baby.findings.codes() and "wide_rhythm_unclear" in baby.findings.codes()
 
@@ -207,6 +213,11 @@ def test_the_acceptance_is_scored_by_the_written_rules():
         with pytest.raises(ValueError, match="verdicts"):
             m.score(good, v)
     assert not ok(good, {**said, "x t0": ["wrong", "due"]})                                       # 1 of 8 wrong
+    more = [*good, *[row(f"k{i}", 0, 10, True) for i in range(20)]]
+    fine = {**said, **{f"x k{i}": ["ok"] for i in range(20)}}
+    assert ok(more, fine) and not ok(more, {**fine, "x k3": ["wrong"]})                           # wrong and calm: not one
+    assert ok(more, {**fine, "x t0": ["wrong", "due"]})
+    assert m.score([*good, row("h", 0, 20, True)], {**said, "x h": ["ok"]})["quiet"] == ["x h"]
     unread = [row(f"u{i}", 0, 0, al=("rhythm_unread",)) for i in range(3)]
     v = {f"x u{i}": ["undue"] for i in range(3)}
     assert ok([*good, *unread[:2]], {**said, "x u0": ["undue"], "x u1": ["undue"]}) and not ok([*good, *unread], {**said, **v})

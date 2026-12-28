@@ -53,6 +53,8 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     silent = [key(r) for r in ok if r["new"]["n"] < 3 and not r["new"]["al"] and "no_ecg_signal" not in r["new"]["codes"]]
     silent += [key(r) for r in targets if not (LOUD | {"rhythm_unread"}) & set(r["new"]["al"])]
     wrong = [key(r) for r in acted if v[key(r)]["rate"] == "wrong"]
+    calm = [k for k in wrong if (next(r for r in acted if key(r) == k)["new"]["hr"] or 0) <= 100]
+    quiet = [key(r) for r in acted if (r["new"]["hr"] or 0) > 100 and not LOUD & set(r["new"]["al"])]
     sinus = [key(r) for r in ok if r["sinus"] and r.get("same") is False]
     undue = [k for k, a in v.items() if a.get("alarm") == "undue"]
     lost = [k for k, a in v.items() if a.get("lost") == "true"]
@@ -64,6 +66,7 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     c = {"1: the rate of the unread tachycardias right >= 70 %": bool(targets) and len(right) >= 0.7 * len(targets),
          "1: no unread record, no unread tachycardia without an alert": not silent,
          "2: wrong rates <= 10 % of those found by the repeat": bool(acted) and len(wrong) <= 0.1 * len(acted),
+         "2: no fast rhythm called a calm one, none above 100/min without an alert": not calm and not quiet,
          "3: records with sinus labels only: no change": not sinus,
          "3: undue new alerts <= 0.02 %": len(undue) <= 0.0002 * len(rows),
          "4: no true alert lost": not lost,
@@ -71,7 +74,7 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
          "6: nothing else changed": not stray,
          "errors <= 0.5 %, none of a tachycardia, none by the change": len(bad) <= 0.005 * len(rows) and not any(
              r["fast"] or r.get("only with the change") for r in rows if r.get("error"))}
-    return {"records": len(rows), "errors": bad, "found by the repeat": len(acted), "wrong": wrong,
+    return {"records": len(rows), "errors": bad, "found by the repeat": len(acted), "wrong": wrong, "calm": calm, "quiet": quiet,
             "unread tachycardias": len(targets), "right": len(right), "not right": [key(r) for r in targets if key(r) not in right],
             "silent": silent, "sinus changed": sinus, "new unread alert": [key(r) for r in ok if r["unread"]], "undue alerts": undue,
             "true alerts lost": lost, "PTB-XL rates changed": [(key(r), r["old"]["hr"], r["new"]["hr"], r["ge"]) for r in ptb],

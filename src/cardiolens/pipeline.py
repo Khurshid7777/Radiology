@@ -750,8 +750,10 @@ def run_pipeline(
         serial = serial_skipped(prior_id, "прошлый анализ не найден на сервере — сравнение не выполнено",
                                 "oldingi tahlil serverda topilmadi — taqqoslash bajarilmadi")
     elif prior is not None and (no_ecg or bad_photo or bad_units or findings.codes() & {"rhythm_unread", LIMITED_READING}):
-        serial = serial_skipped(prior_id, "текущий снимок распознан ненадёжно — сравнение не выполнено",
-                                "joriy surat ishonchsiz o'qildi — taqqoslash bajarilmadi")
+        photo = sig.provenance.digitized
+        serial = serial_skipped(
+            prior_id, ("текущий снимок распознан" if photo else "текущая ЭКГ прочитана") + " ненадёжно — сравнение не выполнено",
+            ("joriy surat" if photo else "joriy EKG") + " ishonchsiz o'qildi — taqqoslash bajarilmadi")
     elif prior is not None and prior.findings.codes() & SERIAL_UNRELIABLE:
         serial = serial_skipped(prior_id, "прошлый снимок был распознан ненадёжно — сравнение не выполнено",
                                 "oldingi surat ishonchsiz o'qilgan — taqqoslash bajarilmadi")
@@ -1730,8 +1732,8 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
 
 UNREAD_ALERT = True             # D435
 UNREAD_MIN_S = 5.0
-REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the alert to rule a ventricular tachycardia out
-REPEAT_FAST_BPM = 140.0         # ... for a paced rhythm too (the wide-tachycardia backstop of the safety layer)
+REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the alert to rule a ventricular tachycardia out: with a
+                                # pacemaker too (a defibrillator is worn against slow ventricular tachycardias)
 _KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "paced_rhythm"})
 _MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms", "rr_cv", "hrv_sdnn_ms", "rr_mad_cv", "max_rr_ms",
                                  "pause_ratio", "qrs_template_consistency", "qrs_partner_consistency", "n_beats",
@@ -1755,6 +1757,9 @@ def _read_by_repeat(sig, m, norms: dict, findings: FindingSet, audit: list[str])
     a ventricular tachycardia out and says that the QRS was not measured. Everything measured on the beat is emptied."""
     hr, blank = m.heart_rate_bpm, type(m)()
     keep = [f for f in findings.findings if f.code in _KEPT_BY_REPEAT or f.group == "quality"]
+    for f in keep:                       # the line of the doctor's word lists what was withheld, with widths not measured here
+        if f.code == "paced_rhythm" and any(e.feature == "pacemaker_said_by_doctor" for e in f.evidence):
+            f.label_ru, f.label_uz = "Электрокардиостимулятор — со слов врача", "Elektrokardiostimulyator — shifokor so'zi bo'yicha"
     dropped = sorted(findings.codes() - {f.code for f in keep})
     for name in type(m).model_fields:
         if name not in _MEASURED_BY_REPEAT:
@@ -1765,7 +1770,7 @@ def _read_by_repeat(sig, m, norms: dict, findings: FindingSet, audit: list[str])
     top = max(REPEAT_TACHY_BPM, (_hr_range(norms, sig.patient) or (0.0, REPEAT_TACHY_BPM))[1])
     if hr is None:
         rhythm = None
-    elif hr > top and (not paced or hr >= REPEAT_FAST_BPM):
+    elif hr > top:
         rhythm = Finding(
             code="wide_complex_tachycardia", group="rhythm",
             label_ru=f"Тахикардия, ЧСС {hr}/мин, ширина QRS не измерена — срочно исключите желудочковую тахикардию",
