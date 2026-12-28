@@ -20,6 +20,9 @@ VIEWED = 60
 GUARD = {"atrial_flutter", "short_qt", "possible_atrial_fibrillation", "sinus_arrhythmia", "left_atrial_enlargement",
          "right_atrial_enlargement"}
 REGULAR = "Правильная тахикардия"
+NAMES = {"supraventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia", "ventricular_tachycardia",
+         "ventricular_fibrillation", "sinus_tachycardia", "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
+         "paced_rhythm", "poor_quality_signal", "no_ecg_signal"}
 
 
 def key(r: dict) -> str:
@@ -65,7 +68,7 @@ def score(rows: list[dict], verdicts: dict[str, list[str]]) -> dict:
     wrong = [k for k in seen if verdicts[k][0] == "wrong"]
     normal = [r for r in ok if r["normal"]]
     normal_wrong = [key(r) for r in normal if key(r) in wrong]
-    normal_alerts = [key(r) for r in normal if set(r["new"]["al"]) - set(r["old"]["al"]) and key(r) not in seen]
+    normal_alerts = [key(r) for r in normal if set(r["new"]["al"]) - set(r["old"]["al"]) and not (key(r) in seen and verdicts[key(r)][0] == "ok")]
     true_lost = [k for k, lost in ask.items() if lost and verdicts[k][1] == "true"]
 
     def allowed(r):
@@ -75,6 +78,7 @@ def score(rows: list[dict], verdicts: dict[str, list[str]]) -> dict:
                 and not new - old
                 and all(t.startswith(REGULAR) for t in texts))
     stray = [key(r) for r in ok if r.get("same") is False and not r["acted"] and not allowed(r)]
+    nameless = [key(r) for r in ok if (r["new"]["hr"] or 0) > 100 and NAMES & set(r["old"]["codes"]) and not NAMES & set(r["new"]["codes"])]
     fl = [r for r in ok if FLUTTER & set(r["dx"]) and "atrial_flutter" in r["old"]["codes"]]
     fl_lost = [key(r) for r in fl if "atrial_flutter" not in r["new"]["codes"]]
     c = {"1: halved SVT put right >= 80 %": bool(half) and len(fixed) >= 0.8 * len(half),
@@ -84,14 +88,17 @@ def score(rows: list[dict], verdicts: dict[str, list[str]]) -> dict:
          "3: no new alert on a normal record": not normal_alerts,
          "4: no true alert lost": not true_lost,
          "5: nothing else changed": not stray,
+         "5: no fast record left without a rhythm name": not nameless,
          "6: flutter kept where labelled (>= 98 %)": len(fl_lost) <= 0.02 * len(fl),
          "errors <= 0.5 %, none on SVT": len(bad) <= 0.005 * len(rows) and not any(r["svt"] for r in rows if r.get("error"))}
     return {"records": len(rows), "errors": bad, "fast SVT": len(fast), "halved": len(half), "put right": len(fixed),
             "not put right": [key(r) for r in half if r not in fixed],
             "fast SVT with hardly a beat found (cause C)": [key(r) for r in fast if r["old"]["n"] < 5],
+            "fast SVT, another ratio, not near the count": [
+                key(r) for r in fast if r["old"]["n"] >= 5 and r not in half and abs(r["new"]["n"] - r["counted"]) > 0.15 * r["counted"]],
             "acted": sum(r["acted"] for r in ok), "moved": len(change), "viewed": len(seen), "wrong": wrong, "farther": farther,
             "normal": len(normal), "normal moved": [key(r) for r in change if r["normal"]],
-            "alerts lost": {k: v for k, v in ask.items() if v}, "stray": stray,
+            "alerts lost": {k: v for k, v in ask.items() if v}, "stray": stray, "nameless": nameless,
             "flutter labelled and named": len(fl), "flutter name lost": fl_lost, "conditions": c, "accepted": all(c.values())}
 
 

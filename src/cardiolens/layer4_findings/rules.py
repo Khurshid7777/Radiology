@@ -231,19 +231,9 @@ def detect_findings(
                     evidence=_ev(heart_rate_bpm=hr, qrs_ms=qrs, qrs_min=block, urgent="yes"), confidence=0.6,
                 ))
             else:
-                fs.findings.append(Finding(
-                    code="sinus_tachycardia", group="rhythm",
-                    label_ru=f"Тахикардия (ЧСС {hr}/мин)",
-                    label_uz=f"Taxikardiya (YUT {hr}/daq)",
-                    evidence=_ev(heart_rate_bpm=hr, norm_high=hi), confidence=0.9,
-                ))
+                fs.findings.append(_tachycardia(hr, hi))
         else:
-            fs.findings.append(Finding(
-                code="sinus_rhythm", group="rhythm",
-                label_ru=f"Синусовый ритм (ЧСС {hr}/мин)",
-                label_uz=f"Sinus ritmi (YUT {hr}/daq)",
-                evidence=_ev(heart_rate_bpm=hr), confidence=0.85,
-            ))
+            fs.findings.append(_sinus_rhythm(hr))
 
     if m.rhythm_regular is False:
         fs.findings.append(Finding(
@@ -572,6 +562,9 @@ def _p_in_diastole(sig: SignalRepresentation, m: Measurements) -> bool:
                  sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_ms)
     return pc is not None and pc["cover"] >= P_DIASTOLE_COVER_MIN
 FLUTTER_NEEDS_2TO1 = True      # D434
+FAST_RHYTHM_NAMES = frozenset({"sinus_rhythm", "supraventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",
+                               "ventricular_tachycardia", "ventricular_fibrillation", "sinus_tachycardia",
+                               "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "paced_rhythm"})
 _NON_SINUS_CODES = {"atrial_fibrillation", "atrial_flutter", "complete_av_block"}
 
 
@@ -764,20 +757,41 @@ LAE_BY_PTFV1 = True
 LAE_PTFV1_UV_MS = 8000.0
 
 
+def _sinus_rhythm(hr: float) -> Finding:
+    return Finding(code="sinus_rhythm", group="rhythm",
+                   label_ru=f"Синусовый ритм (ЧСС {hr}/мин)", label_uz=f"Sinus ritmi (YUT {hr}/daq)",
+                   evidence=_ev(heart_rate_bpm=hr), confidence=0.85)
+
+
+def _tachycardia(hr: float, norm_high: float) -> Finding:
+    return Finding(code="sinus_tachycardia", group="rhythm",
+                   label_ru=f"Тахикардия (ЧСС {hr}/мин)", label_uz=f"Taxikardiya (YUT {hr}/daq)",
+                   evidence=_ev(heart_rate_bpm=hr, norm_high=norm_high), confidence=0.9)
+
+
+def name_by_rate(m: Measurements, norms: dict, patient) -> Finding | None:
+    """D434: the name flutter had replaced, for a rhythm left with none (a child has no SVT rule); by the norm of the age."""
+    hr, span = m.heart_rate_bpm, _hr_range(norms, patient)
+    if hr is None or span is None:
+        return None
+    return _tachycardia(hr, span[1]) if hr > span[1] else _sinus_rhythm(hr)
+
+
 def names_without_ground(m: Measurements, norms: dict, codes: set[str]) -> set[str]:
     """D434: the names a very fast rhythm gets by arithmetic alone, to be dropped once every rule and alert has read them.
 
     Above half the fastest flutter (175/min) a regular rhythm leaves no room for 2:1: the "F waves" are the beats themselves
     (185-200/min: flutter named beside 20 of 68 SVT, 3 of all 68 labelled so), "possible AF, uneven" is not uneven, and the
     P lies in the T, so it has no size to measure. No rhythm of that rate is a sinus arrhythmia, and no QTc formula holds
-    in a supraventricular tachycardia."""
+    there or in a supraventricular tachycardia."""
     if not FLUTTER_NEEDS_2TO1:
         return set()
     top = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])[1] / 2
     fast = m.heart_rate_bpm is not None and m.heart_rate_bpm > top
     out = {"sinus_arrhythmia"} if fast else set()
     if fast and m.rhythm_regular is True:
-        out |= {"atrial_flutter", "possible_atrial_fibrillation", "left_atrial_enlargement", "right_atrial_enlargement"}
+        out |= {"atrial_flutter", "possible_atrial_fibrillation", "left_atrial_enlargement", "right_atrial_enlargement",
+                "short_qt"}
     if "supraventricular_tachycardia" in codes:
         out.add("short_qt")
     return out & codes

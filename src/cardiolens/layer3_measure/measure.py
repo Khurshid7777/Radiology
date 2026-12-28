@@ -365,7 +365,7 @@ HALVED_LIKE_PAGE_REST = (0.85, 0.3, 5.0)   # ... and, the rhythm once taken, its
 HALVED_SHARE = 0.8            # ... in this share of the intervals (records: 0.92 and more when halved, others up to 0.73)
 HALVED_CYCLE, HALVED_CYCLE_CORR = 0.42, 0.97   # the found and the added beats alike over this much of the RR to each side
                               # (46 records: 0.979 and more)
-HALVED_CYCLE_CORR_PAGE = 0.9
+HALVED_CYCLE_CORR_PAGE = 0.96   # sheets really doubled: 0.961 and more; a broad QRS with an equal T: 0.916-0.995
 PAGE_FAST_RR_S = 0.32         # on a page: the columns' own rhythm, this fast ...
 PAGE_FAST_EVEN, PAGE_FAST_MATCH = 0.85, 0.9   # ... with this share of its RR within 15 % of their median, and holding this
                                               # share of the beats found so far

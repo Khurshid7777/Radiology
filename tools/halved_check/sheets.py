@@ -1,9 +1,13 @@
-"""D434, condition 7: sheets.py <k>/<n> <list.json> <out>: draw each record as a 3x4 sheet with strip II, clean or as a phone photo,
-read it with the scanner and analyse it with the change off and on; sheets.py score <out.0.jsonl> ... gives the verdict.
-A record of the list: db, name, kind (clean / photo), rate and al (the digital ones, corrected), age, path.
+"""D434, condition 7: 3x4 sheets with strip II drawn from the acceptance records, clean and as a phone photo, read by the scanner.
 
-Accepted when, among the sheets the scanner read, the rate is within 10/min of the digital one on >= 70 %, and no sheet got worse:
-the error of the rate did not grow by more than 5/min and no alert went that the corrected digital record has."""
+    python tools/halved_check/sheets.py list <acc.json> <sheets.json> <acc.0.jsonl> ...     the sheets to draw
+    python tools/halved_check/sheets.py <k>/<n> <sheets.json> <out>                         draw, read, analyse off and on
+    python tools/halved_check/sheets.py score <sheets.json> <out.0.jsonl> ...
+
+The list: the first FAST records by name whose beats were put back, and as many the change did not touch at 95-165/min, every
+other sheet a "photo". Accepted when at least MIN_READ fast sheets were read, the rate of >= 70 % of them is within 10/min of the
+corrected digital one, no fast sheet got worse (its error grew by more than 5/min, or an alert went that the corrected digital
+record has), and nothing changed on the others."""
 from __future__ import annotations
 
 import json
@@ -11,18 +15,36 @@ import sys
 import tempfile
 from pathlib import Path
 
-NEAR, SHARE, WORSE = 10.0, 0.70, 5.0
+NEAR, SHARE, WORSE, FAST, MIN_READ = 10.0, 0.70, 5.0, 18, 12
 
 
-def score(rows: list[dict]) -> dict:
-    read = [r for r in rows if r.get("old")]
-    near = [r for r in read if abs((r["new"]["hr"] or 0) - r["rate"]) <= NEAR]
-    before = [r for r in read if abs((r["old"]["hr"] or 0) - r["rate"]) <= NEAR]
-    worse = [r["name"] for r in read if abs((r["new"]["hr"] or 0) - r["rate"]) > abs((r["old"]["hr"] or 0) - r["rate"]) + WORSE
+def choose(records: list[dict], rows: list[dict]) -> list[dict]:
+    where = {(q["db"], q["name"]): q for q in records}
+    good = sorted((r for r in rows if not r.get("error")), key=lambda r: (r["name"], r["db"]))
+    fast = [r for r in good if r["acted"]][:FAST]
+    slow = [r for r in good if not r["acted"] and 95 <= (r["new"]["hr"] or 0) <= 165][:FAST]
+    return [{"db": r["db"], "name": r["name"], "kind": ("clean", "photo")[i % 2], "fast": part is fast, "rate": r["new"]["hr"],
+             "al": r["new"]["al"], "age": r["age"], "path": where[r["db"], r["name"]]["path"]}
+            for part in (fast, slow) for i, r in enumerate(part)]
+
+
+def score(asked: list[dict], rows: list[dict]) -> dict:
+    if sorted((q["db"], q["name"], q["kind"]) for q in asked) != sorted((r["db"], r["name"], r["kind"]) for r in rows):
+        raise ValueError(f"an incomplete or doubled run: {len(rows)} sheets, {len(asked)} expected")
+
+    def off(r, which):
+        return abs((r[which]["hr"] or 0) - r["rate"])
+    read = [r for r in rows if r.get("old") and r.get("new")]
+    fast, slow = [r for r in read if r["fast"]], [r for r in read if not r["fast"]]
+    near = [r for r in fast if off(r, "new") <= NEAR]
+    worse = [r["name"] for r in fast if off(r, "new") > off(r, "old") + WORSE
              or (set(r["old"]["al"]) - set(r["new"]["al"])) & set(r["al"])]
-    return {"sheets": len(rows), "read": len(read), "near before": len(before), "near now": len(near),
-            "not near": [(r["name"], r["kind"], r["rate"], r["new"]["hr"]) for r in read if r not in near], "worse": worse,
-            "accepted": bool(read) and len(near) >= SHARE * len(read) and not worse}
+    changed = [r["name"] for r in slow if r["old"] != r["new"]]
+    return {"sheets": len(rows), "fast read": len(fast), "near before": sum(off(r, "old") <= NEAR for r in fast),
+            "near now": len(near), "not near": [(r["name"], r["kind"], r["rate"], r["new"]["hr"], "photo_unreliable" in
+                                                 r["new"]["codes"]) for r in fast if r not in near],
+            "worse": worse, "others read": len(slow), "others changed": changed,
+            "accepted": len(fast) >= MIN_READ and len(near) >= SHARE * len(fast) and not worse and bool(slow) and not changed}
 
 
 def main() -> None:
@@ -65,9 +87,16 @@ def main() -> None:
             f.flush()
 
 
+def _lines(files: list[str]) -> list[dict]:
+    return [json.loads(line) for name in files for line in Path(name).read_text(encoding="utf-8").splitlines()]
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "score":
-        got = [json.loads(line) for name in sys.argv[2:] for line in Path(name).read_text(encoding="utf-8").splitlines()]
-        print(json.dumps(score(got), ensure_ascii=False, indent=1))
+    if sys.argv[1] == "list":
+        picked = choose(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")), _lines(sys.argv[4:]))
+        Path(sys.argv[3]).write_text(json.dumps(picked), encoding="utf-8")
+    elif sys.argv[1] == "score":
+        print(json.dumps(score(json.loads(Path(sys.argv[2]).read_text(encoding="utf-8")), _lines(sys.argv[3:])),
+                         ensure_ascii=False, indent=1))
     else:
         main()

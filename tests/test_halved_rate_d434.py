@@ -172,10 +172,20 @@ def test_the_acceptance_is_scored_by_the_written_rules():
     lost["old"]["al"] = ["ventricular_fibrillation"]
     assert ok([*good, lost], {**said, "x a": ["ok", "false"]}) and not ok([*good, lost], {**said, "x a": ["ok", "true"]})
     still = _row("f", 30, 30, 30)                                                                # the guard above 175/min
-    still["same"], still["old"]["codes"] = False, ["atrial_flutter", "short_qt"]
+    still["same"], still["old"]["codes"] = False, ["atrial_flutter", "short_qt", "supraventricular_tachycardia"]
+    still["new"]["codes"] = ["supraventricular_tachycardia"]
     assert ok([*good, still])
     still["old"]["al"] = ["ventricular_fibrillation"]
     assert not ok([*good, still], {**said, "x f": ["ok", "false"]})
+    alarm = _row("w", 12, 24, 24, normal=True, acted=True)                                       # a red alert on a healthy record
+    alarm["new"]["al"] = ["wide_complex_tachycardia"]
+    many = [*good, alarm] + [_row(f"k{i}", 12, 24, 24, acted=True) for i in range(40)] + [
+        _row(f"m{i}", 12, 12, 12, normal=True) for i in range(2000)]
+    seen = {k: ["ok"] for k in m.to_view(many)}
+    assert ok(many, seen) and not ok(many, {**seen, "x w": ["wrong"]})
+    bare = _row("b", 30, 30, 30)
+    bare["same"], bare["old"]["codes"] = False, ["atrial_flutter"]
+    assert m.score([*good, bare], said)["nameless"] == ["x b"] and not ok([*good, bare])
     for label in ("164890007", "AFLT", "51"):
         named = _row("l", 30, 30, 30, dx=[label])
         named["same"], named["old"]["codes"] = False, ["atrial_flutter"]
@@ -194,13 +204,46 @@ def test_of_many_changed_records_sixty_are_looked_at():
 def test_the_sheets_are_scored_by_the_written_rule():
     m = _tool("sheets")
 
-    def sheet(old, new, al=()):
-        return {"name": "s", "kind": "clean", "rate": 210.0, "al": ["st_elevation"], "old": {"hr": old, "al": list(al)}, "new": {"hr": new, "al": []}}
-    assert m.score([sheet(105, 209)] * 7 + [sheet(105, 105)] * 3)["accepted"]
-    assert not m.score([sheet(105, 209)] * 6 + [sheet(105, 105)] * 4)["accepted"]
-    assert not m.score([sheet(105, 209)] * 9 + [sheet(210, 150)])["accepted"]
-    assert not m.score([sheet(105, 209)] * 9 + [sheet(105, 209, ["st_elevation"])])["accepted"]
-    assert not m.score([{"name": "s", "kind": "photo", "rate": 210.0, "refused": "x"}])["accepted"]
+    def sheet(i, old, new, al=(), fast=True):
+        a, b = ({"hr": h, "al": x, "codes": []} for h, x in ((old, list(al)), (new, [])))
+        return {"db": "x", "name": f"s{i}", "kind": "clean", "fast": fast, "rate": 210.0 if fast else 120.0, "al": ["st_elevation"],
+                "old": a, "new": b}
+
+    def ok(rows, asked=None):
+        return m.score(rows if asked is None else asked, rows)["accepted"]
+    slow = [sheet(100 + i, 120, 120, fast=False) for i in range(5)]
+    good = [sheet(i, 105, 209) for i in range(14)] + [sheet(20 + i, 105, 105) for i in range(6)] + slow
+    assert ok(good)
+    assert not ok(good[1:])                                                                      # 13 of 19 near
+    assert not ok([sheet(i, 105, 209) for i in range(11)] + slow)                                # too few read
+    assert not ok(good[:-5]) and not ok([*good, sheet(200, 120, 240, fast=False)])               # no others; one doubled
+    assert not ok([*good, sheet(30, 210, 150)]) and not ok([*good, sheet(30, 105, 209, ["st_elevation"])])
+    assert ok([*good, sheet(30, 105, 209, ["peaked_t_waves"])])                                  # not on the digital record either
+    for rows in (good[1:], [*good, good[0]]):
+        with pytest.raises(ValueError, match="incomplete or doubled"):
+            m.score(good, rows)
+
+
+def test_the_sheet_list_takes_corrected_records_and_untouched_ones():
+    m = _tool("sheets")
+    rows = [{**_row(f"r{i:02d}", 17, 35, 35, acted=i < 25), "age": 40} for i in range(60)]
+    for r in rows[25:]:
+        r["new"]["hr"] = 120.0
+    got = m.choose([{"db": "x", "name": r["name"], "path": "p"} for r in rows], rows)
+    assert len(got) == 36 and sum(q["fast"] for q in got) == 18 and {q["kind"] for q in got} == {"clean", "photo"}
+
+
+@pytest.mark.parametrize("age", [1, 8])
+@pytest.mark.parametrize("rate", [200, 220, 250, 290])
+def test_a_child_is_never_left_without_a_rhythm_name(age, rate):
+    """Flutter replaces "tachycardia"; dropped at the end, it left a child of 200/min with an empty conclusion."""
+    sig = _record(_draw(_peaks(rate)))
+    sig.patient.age_years = age
+    r = P.run_pipeline(sig, mode="A")
+    codes = r.findings.codes()
+    assert codes & P.FAST_RHYTHM_NAMES and "atrial_flutter" not in codes
+    f = r.findings.by_code("sinus_tachycardia")
+    assert f is None or f.label_ru.startswith("Тахикардия (ЧСС")
 
 
 def test_the_vf_like_alert_survives_without_the_flutter_name_and_the_af_model(monkeypatch):
