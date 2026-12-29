@@ -610,7 +610,7 @@ VOTE_NEAR_S = 0.09            # the same beat in two leads
 VOTE_GAP_S = 0.25             # no nearer than this to a beat (as RECOVER_MIN_GAP_S)
 VOTE_T_S, VOTE_T_SHARE = 0.45, 0.5   # so soon after a beat, and this much flatter: its T wave (as PAGE_BEAT_T_*)
 VOTE_EVENER = 0.03            # the spread of the RR must fall by this much: pacing spikes make an even rhythm uneven
-VOTE_EDGE_RR = 2.0            # no longer silence than so many cycles before the first beat and after the last
+VOTE_EDGE_RR, VOTE_EDGE_S = 2.0, 3.0   # no longer silence than so many cycles, or seconds, before the first beat and after the last
 VOTE_LEFT_GAP_S = 0.15        # what is left is counted nearer to a beat than one is added: a torsade beats every 0.25 s
 VOTE_LEFT = 0.1               # steep waves still unexplained, of the beats: more, and only a part of a fast rhythm was found
 VOTE_FEW = 4                  # with fewer beats than this there is no rhythm to compare with ...
@@ -702,7 +702,7 @@ def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
     if not new:
         return rpeaks, 0
     merged = np.unique(np.asarray(have, dtype=int))
-    if max(merged[0], n - 1 - merged[-1]) > VOTE_EDGE_RR * float(np.median(np.diff(merged))):
+    if max(merged[0], n - 1 - merged[-1]) > min(VOTE_EDGE_S * fs, VOTE_EDGE_RR * float(np.median(np.diff(merged)))):
         return rpeaks, 0
 
     # A part of a tachycardia or of a fibrillation would be told as a calm rate and take the alert away: all or nothing. Beside a

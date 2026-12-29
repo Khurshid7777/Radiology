@@ -213,6 +213,37 @@ def test_a_silence_at_the_edge_keeps_its_alert(quiet):
     assert M._beats_by_vote(_draw(whole), _at(whole)[[0, 4]], 500.0, nk)[1] == 8
 
 
+def test_a_silence_of_three_seconds_is_enough_in_a_slow_rhythm():
+    beats = [(3.2 + 1.65 * k, "w") for k in range(5)]                    # 36/min: two cycles are 3.3 s
+    assert M._beats_by_vote(_draw(beats), _at(beats)[[0, 3]], 500.0, nk)[1] == 0
+
+
+@pytest.mark.parametrize("why", ["a page", "read by the repeat already"])
+def test_it_is_not_asked(monkeypatch, why):
+    sig = _record(_draw(MIXED))
+    if why == "a page":
+        sig.provenance.lead_windows = {name: (0.0, 10.0) for name in LEADS}
+    else:
+        monkeypatch.setattr(M, "_beats_by_repeat", lambda s, r, f: (_at(MIXED), 5))
+    monkeypatch.setattr(M, "_beats_by_vote", lambda *a, **k: pytest.fail("asked"))
+    M.measure(sig)
+
+
+def test_a_record_named_twice_in_the_verdicts_stops_the_score(tmp_path):
+    import json
+    import subprocess
+    from pathlib import Path
+    row = _row("a", 40, 60, 5, 4)
+    (tmp_path / "list.json").write_text(json.dumps([{"db": "x", "name": "a"}]))
+    (tmp_path / "rows").write_text(json.dumps(row))
+    tool = Path(__file__).resolve().parents[1] / "tools/vote_check/score.py"
+    for text, code in (("x a ok\n", 0), ("x a spoilt\nx a ok\n", 1)):
+        (tmp_path / "said").write_text(text)
+        done = subprocess.run([sys.executable, str(tool), "score", *(str(tmp_path / n) for n in ("list.json", "said", "rows"))],
+                              capture_output=True, text=True, check=False)
+        assert done.returncode == code
+
+
 def test_beats_listed_as_spikes_are_missed_all_the_same(monkeypatch):
     """Two of three beats of a tachycardia stood in the list of spikes, were cut out, and what was left was an even 67/min."""
     beats = [(0.3 + 0.3 * k, "n") for k in range(32)]

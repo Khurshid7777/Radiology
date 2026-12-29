@@ -109,5 +109,7 @@ if __name__ == "__main__":
             print(k, *q)
     else:
         lines = [line.split() for line in Path(sys.argv[3]).read_text(encoding="utf-8").splitlines() if line.strip()]
+        if len({" ".join(w[:2]) for w in lines}) != len(lines):
+            sys.exit("a record is named twice in the verdicts - no result")
         print(json.dumps(score(_rows(sys.argv[2], sys.argv[4:]), {" ".join(w[:2]): w[2:] for w in lines}),
                          ensure_ascii=False, indent=1))
