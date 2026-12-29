@@ -56,8 +56,13 @@ def erase(x: np.ndarray, a: int, b: int, r) -> None:
     if b - a < 10:
         return
     for row in x:
-        sd = np.median(np.abs(np.diff(row))) / 0.6745 / 1.41
-        row[a:b] = np.linspace(np.median(row[max(0, a - 8):a + 1]), np.median(row[b:b + 9]), b - a) + r.normal(0, sd, b - a)
+        ok = np.flatnonzero(np.isfinite(row))                   # a missing sample must not spread over the line
+        if not len(ok):
+            continue
+        sd = np.nanmedian(np.abs(np.diff(row))) / 0.6745 / 1.41
+        ends = [np.median(v[np.isfinite(v)]) if np.isfinite(v).any() else row[ok[np.argmin(np.abs(ok - at))]]
+                for v, at in ((row[max(0, a - 8):a + 1], a), (row[b:b + 9], b))]
+        row[a:b] = np.linspace(*ends, b - a) + r.normal(0, sd, b - a)
 
 
 def erased(i: int, q: dict) -> dict:

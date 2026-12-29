@@ -140,7 +140,7 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
     # Not where an AV block is already named (review D327: "possible ... Holter" next to a named complete AV block at
     # HR 27 understates it). Said once: the pause alert carries it only when the bradycardia alert does not.
     named = findings.codes() & ({"paced_rhythm"} | _AV_BLOCK_NAMED)
-    slow_ru, slow_uz = ("", "") if named else SLOW_HINT
+    slow_ru, slow_uz = ("", "") if named or m.no_qrs_end_s else SLOW_HINT
     hr = m.heart_rate_bpm
     if hr is not None and hr < 40:
         add("severe_bradycardia", "Тяжёлая брадикардия" + slow_ru, "Og'ir bradikardiya" + slow_uz,
@@ -157,7 +157,7 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
     if m.max_rr_ms is not None and m.max_rr_ms >= 3000:
         once = not any(a.code == "severe_bradycardia" for a in result.alerts)
         # D437: silence that lasts to the end of the recording is not over: the pulse, not a Holter
-        ru, uz = (words.format(s=m.no_qrs_s) for words in OPEN_SILENCE) if m.no_qrs_open else (
+        ru, uz = (words.format(s=m.no_qrs_end_s) for words in OPEN_SILENCE) if m.no_qrs_end_s else (
             "Значимая пауза / асистолия" + (slow_ru if once else ""), "Muhim pauza / asistoliya" + (slow_uz if once else ""))
         add("ventricular_pause", ru, uz,
             reason=f"max RR gap {m.max_rr_ms:.0f} ms >= 3000 ms")

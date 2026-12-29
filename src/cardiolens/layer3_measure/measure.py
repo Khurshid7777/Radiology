@@ -743,7 +743,7 @@ NO_QRS_UV_FEW = 150.0         # ... without three living chest leads: a small QR
 NO_QRS_BLUNT = 0.36           # ... but 250 still when the steep part is this small a share of the waves: dying ventricles and VF
 #                               0.04-0.60 (44 of 50 under it), small complexes of living ones 0.29-0.88 (14 of 16 above it)
 NO_QRS_UV_ONE = 75.0          # ... one living lead
-NO_QRS_LIVING_UV = 30.0       # a lead that moves less than this (1-99 % of its samples) is off: noise
+NO_QRS_LIVING_UV = 30.0       # a lead that moves less than this (0.1-99.9 % of its samples) is off: noise
 NO_QRS_SPAN_S = 0.12
 NO_QRS_MIN_S = 3.0            # as the pause that raises the alert
 NO_QRS_NEAR_S = 0.1           # such a stretch found, a mark without a wave of that size this near is no beat, wherever it stands
@@ -752,10 +752,23 @@ NO_QRS_TACHY = (5, 100.0, 0.15, 500.0)   # ... unless they are a fast even row o
 #                               tachycardia without a steep edge. P waves over a standstill are not so tall
 
 
+def living_leads(signal: np.ndarray) -> np.ndarray:
+    """D437: which rows carry more than the noise of a lead that is off."""
+    return np.subtract(*np.percentile(np.nan_to_num(np.asarray(signal, dtype=np.float64)), [99.9, 0.1], axis=-1)) >= NO_QRS_LIVING_UV
+
+
+def _silence(quiet: np.ndarray, fs: float) -> tuple[float, float]:
+    """(longest stretch, the one that lasts to the end of the recording), s; 0 for one under NO_QRS_MIN_S."""
+    turns = np.flatnonzero(np.diff(np.r_[0, quiet.astype(int), 0]))
+    lengths = (turns[1::2] - turns[::2]) / fs
+    last = lengths[-1] if len(turns) and turns[-1] == len(quiet) else 0.0
+    return tuple(float(v) if v >= NO_QRS_MIN_S else 0.0 for v in (lengths.max(initial=0.0), last))
+
+
 def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[tuple[float, float]] | None = None
-                 ) -> tuple[float, bool, np.ndarray]:
-    """D437: the longest time (s; 0 under NO_QRS_MIN_S) in which no lead has a wave of the size of a QRS, whether one so long
-    lasts to the end of the recording, and where it is so. ``blank_s``: where the file holds no data; nothing is known there.
+                 ) -> tuple[float, float, np.ndarray]:
+    """D437: the longest time (s; 0 under NO_QRS_MIN_S) in which no lead has a wave of the size of a QRS, the one that lasts to
+    the end of the recording, and where it is so. ``blank_s``: where the file holds no data; nothing is known there.
 
     What stands there and was taken for beats are P waves over a standstill, fine fibrillation or the broad waves of a dying
     ventricle: a calm "sinus rhythm 87/min" was said of one QRS and nine seconds of P waves."""
@@ -765,8 +778,8 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
     x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
     n = x.shape[-1]
     if n < NO_QRS_MIN_S * fs:
-        return 0.0, False, np.zeros(n, dtype=bool)
-    living = np.subtract(*np.percentile(x, [99, 1], axis=-1)) >= NO_QRS_LIVING_UV
+        return 0.0, 0.0, np.zeros(n, dtype=bool)
+    living = living_leads(x)
     chest = sum(bool(a) for a, ln in zip(living, names, strict=True) if ln.upper() in _CHEST)
     b, a = butter(2, [8.0 / (fs / 2), min(40.0, fs / 2 - 1) / (fs / 2)], btype="band")
 
@@ -781,12 +794,7 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
     quiet = steep < limit
     for t0, t1 in blank_s or []:
         quiet[max(0, int(t0 * fs)):int(np.ceil(t1 * fs))] = False
-    turns = np.flatnonzero(np.diff(np.r_[0, quiet.astype(int), 0]))
-    lengths = (turns[1::2] - turns[::2]) / fs
-    longest = float(lengths.max(initial=0.0))
-    if longest < NO_QRS_MIN_S:
-        return 0.0, False, quiet
-    return longest, bool(turns[-1] == n and lengths[-1] >= NO_QRS_MIN_S), quiet
+    return (*_silence(quiet, fs), quiet)
 
 
 _CHEST = frozenset({"V1", "V2", "V3", "V4", "V5", "V6"})
@@ -798,7 +806,8 @@ def _wide_and_fast(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> bool:
     if len(rpeaks) < count:
         return False
     rr, half = np.diff(np.sort(rpeaks)) / fs, int(0.15 * fs)
-    high = np.median([np.ptp(signal[:, max(0, r - half):r + half + 1], axis=1).max() for r in rpeaks])
+    lead = -min(2, max(1, int(living_leads(signal).sum())))          # two leads show it, if there are two: one alone may tremble
+    high = np.median([np.sort(np.ptp(signal[:, max(0, r - half):r + half + 1], axis=1))[lead] for r in rpeaks])
     return bool(60.0 / rr.mean() > bpm and rr.std() / rr.mean() < spread and high >= tall)
 
 
@@ -1309,15 +1318,20 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             m.beats_by_repeat = len(before) < VOTE_FEW      # the rate holds, the widths do not: as D435
     silence_s = 0.0
     if NO_QRS and not page_windows and not sig.provenance.digitized:
-        longest, to_the_end, quiet = _without_qrs(sig.signal, fs, sig.lead_names, blank_s)
+        longest, last, quiet = _without_qrs(sig.signal, fs, sig.lead_names, blank_s)
         if longest:
             m.no_qrs_s, near = round(longest, 1), int(NO_QRS_NEAR_S * fs)
             false = np.array([quiet[max(0, r - near):r + near + 1].all() for r in rpeaks], dtype=bool)
             if false.sum() >= NO_QRS_FALSE and _wide_and_fast(sig.signal, rpeaks, fs):
                 m.beats_by_repeat = True      # the rate and no more: the alert asks to rule a ventricular tachycardia out (D435)
                 m.notes.append(f"a fast even row of {len(rpeaks)} tall waves without the steepness of a QRS (D437)")
+                # the row may stop: what lies outside of it is a silence like any other
+                half = int(0.75 * np.median(np.diff(np.sort(rpeaks))))
+                quiet[max(0, rpeaks.min() - half):rpeaks.max() + half + 1] = False
+                silence_s, last = _silence(quiet, fs)
+                m.no_qrs_s, m.no_qrs_end_s = round(silence_s or longest, 1), round(last, 1) or None
             else:
-                m.no_qrs_open, silence_s = to_the_end, m.no_qrs_s
+                m.no_qrs_end_s, silence_s = round(last, 1) or None, m.no_qrs_s
                 if false.any():
                     # Two and more: waves that are no QRS were counted, and the beats left tell no rate either (a broad paced
                     # rhythm of 70 came out as 30, a fibrillation as 143). One: a P wave in a pause.

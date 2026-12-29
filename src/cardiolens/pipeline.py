@@ -68,7 +68,7 @@ from cardiolens.layer2_preprocess.photo_quality import (
     page_unreliable,
 )
 from cardiolens.layer3_measure import measure
-from cardiolens.layer3_measure.measure import NO_QRS, NO_QRS_MIN_S
+from cardiolens.layer3_measure.measure import NO_QRS, NO_QRS_MIN_S, living_leads
 from cardiolens.layer3_measure.pacing import (
     pacing_multilead_spike_times,
     pacing_spike_coupling,
@@ -641,8 +641,9 @@ def run_pipeline(
             evidence=[Evidence(feature="screen", value=screen)], confidence=0.9))
     if no_ecg:
         # D437: what raises the alert. Not on a photo, not where the file holds no data or ECGs a thousand times too small;
-        # one or two leads may be small in a living patient: there the silence itself must be found
-        silent_s = m.no_qrs_s or (sig.duration_s if sig.n_leads >= 6 and NO_QRS and not sig.provenance.digitized
+        # a few living leads may be small in a living patient: there the silence itself must be found
+        silent_s = m.no_qrs_s or (sig.duration_s if int(living_leads(sig.signal).sum()) not in range(1, 6) and NO_QRS
+                                  and not sig.provenance.digitized
                                   and sig.duration_s - sum(b - a for a, b in blank_s) >= NO_QRS_MIN_S else None)
         if silent_s is not None and _tiny_ecg(sig, hf_uv):
             silent_s = None
@@ -730,6 +731,17 @@ def run_pipeline(
         audit.append("[L4] a signal with hardly a beat found: the reader is told (D435)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
         findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT, POSSIBLE_JUNCTIONAL)]
+    flat_s = max((b - a for a, b in blank_s), default=0.0)
+    if NO_QRS and flat_s >= NO_QRS_MIN_S and not (no_ecg or bad_units):
+        # D437: no alert, since a buffer that was not filled looks so; but it may not pass in silence
+        findings.findings.append(Finding(
+            code="flat_part", group="quality",
+            label_ru=f"{flat_s:.0f} с записи — ровная линия во всех отведениях: в файле нет данных или сигнала не было; эта часть не "
+                     "прочитана — сверьте с пациентом",
+            label_uz=f"Yozuvning {flat_s:.0f} s qismi barcha tarmoqlarda tekis chiziq: faylda ma'lumot yo'q yoki signal bo'lmagan; bu qism "
+                     "o'qilmadi — bemor holati bilan solishtiring",
+            evidence=[Evidence(feature="flat_s", value=f"{flat_s:.1f}")], confidence=0.9))
+        audit.append(f"[L2] {flat_s:.1f} s hold one value in every lead (D437)")
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
     # a mis-read digit in the header must not withhold our numbers, so it never gates.
     dev = sig.provenance.device_measurements
@@ -1010,7 +1022,7 @@ def _blank_stretches(sig: SignalRepresentation) -> list[tuple[float, float]]:
     return [(i / fs, (j + 1) / fs) for i, j in zip(turns[::2].tolist(), turns[1::2].tolist(), strict=True) if j - i >= BLANK_MIN_S * fs]
 
 
-TINY_ECG_UV = 30.0       # D437: a file in mV read as µV: complexes a thousand times too small ...
+TINY_ECG_UV = 8.0        # D437: a file in mV read as µV: complexes a thousand times too small (real ones: 3.7 at most) ...
 TINY_ECG_SHARE = 6.0     # ... but they stand out of the rest this many times; the noise of a flat line does not (about 1.5)
 
 
@@ -1783,7 +1795,7 @@ REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the a
 _KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "paced_rhythm"})
 _MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms", "rr_cv", "hrv_sdnn_ms", "rr_mad_cv", "max_rr_ms",
                                  "pause_ratio", "qrs_template_consistency", "qrs_partner_consistency", "n_beats",
-                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "no_qrs_s", "no_qrs_open", "notes"})
+                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "no_qrs_s", "no_qrs_end_s", "notes"})
 LIMITED_READING = "limited_reading"
 
 

@@ -62,3 +62,16 @@ def test_alarms():
     assert S.score_alarms([*base, *[{"db": "c", "name": "b", "true": True, "error": f"ValueError: {S.NOTHING}"}] * 3])["accepted"]
     assert not S.score_alarms([*base, *[rec(False, True)] * 11])["accepted"]
     assert not S.score_alarms([])["accepted"]
+
+
+def test_erasing_beside_a_missing_sample():
+    import sys
+
+    import numpy as np
+    spec = importlib.util.spec_from_file_location("no_qrs_check", Path(__file__).parents[1] / "tools" / "no_qrs_check" / "check.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    x = np.random.default_rng(0).normal(0, 5, (3, 1000))
+    x[0, 100], x[1, 396:404], x[2] = np.nan, np.nan, np.nan
+    check.erase(x, 100, 400, np.random.default_rng(1))
+    assert np.isfinite(x[:2, 101:395]).all() and np.isnan(x[2]).all() and "halved_check" not in sys.modules

@@ -154,6 +154,64 @@ def test_a_tail_without_data_is_no_standstill(tail):
     sig.signal[:, k:] = 0 if tail == "zeros" else sig.signal[:, k:k + 1]
     r, alerts = _said(sig)
     assert not alerts and r.measurements.no_qrs_s is None
+    assert "ровная линия" in r.findings.by_code("flat_part").label_ru          # ... but it is said
+    assert "flat_part" not in _said(_record(qrs=BEATS))[0].findings.codes()
+
+
+def test_a_short_flat_piece_is_neither_said_nor_taken_out():
+    """Coarse steps hold one value for a moment over a true standstill."""
+    sig = _record(qrs=BEATS[:4], noise=1.0)
+    for at in np.arange(4.2, 9.9, 0.9):
+        sig.signal[:, int(at * 500):int((at + 0.5) * 500)] = sig.signal[:, int(at * 500)][:, None]
+    r, alerts = _said(sig)
+    assert "ventricular_pause" in alerts and "flat_part" not in r.findings.codes()
+
+
+def test_one_empty_lead_is_not_an_empty_recording():
+    sig = _record(qrs=BEATS[:1], p=[b - 0.16 for b in BEATS])
+    sig.signal[8] = 0
+    assert _said(sig)[1] == ["rhythm_unread"]
+
+
+@pytest.mark.parametrize("bpm", [125, 180])
+@pytest.mark.parametrize("runs", [3.0, 6.0])
+def test_a_wide_tachycardia_that_stops(bpm, runs):
+    """"Tachycardia 125/min" was all that was said of three seconds of it and seven of nothing."""
+    sig = _broad(bpm)
+    t = np.arange(5000) / 500
+    sig.signal[:, t > runs] = np.random.default_rng(4).normal(0, 4, (12, int((t > runs).sum())))
+    r, alerts = _said(sig)
+    words = " ".join(a.label_ru for a in r.safety.alerts)
+    assert set(alerts) & {"wide_complex_tachycardia", "ventricular_fibrillation"} and "Холтер" not in words
+    if "Фибрилляция" not in words:             # which asks for the pulse at once
+        assert "до конца записи — сразу проверьте пульс" in words
+        assert abs(r.measurements.no_qrs_end_s - (10 - runs)) < 1.0
+
+
+def test_the_last_silence_is_told_by_its_own_length():
+    r, _ = _said(_record(qrs=[0.6, 6.4]))
+    words = " ".join(a.label_ru for a in r.safety.alerts)
+    assert "Нет комплексов QRS 4 с до конца" in words or "Нет комплексов QRS 3 с до конца" in words
+    assert r.measurements.no_qrs_s > 5 and "Холтер" not in words
+
+
+def test_a_tremor_in_one_lead_is_no_tachycardia():
+    sig = _record(p=[b - 0.16 for b in BEATS])
+    sig.signal[1] += (350 * np.sin(2 * np.pi * 4 * np.arange(5000) / 500)).astype(np.float32)
+    assert _said(sig)[1]
+    assert not M._wide_and_fast(sig.signal, np.arange(60, 4900, 125), 500.0)
+    sig.signal[2] += (350 * np.sin(2 * np.pi * 4 * np.arange(5000) / 500)).astype(np.float32)
+    assert M._wide_and_fast(sig.signal, np.arange(60, 4900, 125), 500.0)
+
+
+@pytest.mark.parametrize("bpm, height, count, wide", [(110, 700, 99, True), (90, 700, 99, False), (150, 560, 99, True), (150, 440, 99, False),
+                                                      (150, 700, 5, True), (150, 700, 4, False)])
+def test_what_is_a_fast_row_of_tall_waves(bpm, height, count, wide):
+    sig = _broad(bpm, height=2000.0)
+    marks = np.array([round(t * 500) for t in np.arange(0.4, 9.8, 60 / bpm)])[1:-1][:count]
+    tall = np.median([np.sort(np.ptp(sig.signal[:, m - 75:m + 76], axis=1))[-2] for m in marks])
+    sig.signal *= height / tall
+    assert M._wide_and_fast(sig.signal, marks, 500.0) == wide
 
 
 def test_silence_to_the_end_asks_for_the_pulse_and_a_pause_does_not():
@@ -333,7 +391,72 @@ def test_a_missing_signal_is_critical_whatever_cuts_the_silence():
     pytest.fail("no such size: the two measures of a signal have come to agree")
 
 
+def test_p_waves_of_a_clean_file_are_not_a_tiny_ecg():
+    """0.04 mV of P waves over a line without noise stand out as an ECG does: only the size tells them from wrong units."""
+    sig = _record(p=[b - 0.16 for b in BEATS], noise=0.3)
+    sig.signal, sig.source = sig.signal * 0.3, "csv"
+    assert _said(sig)[1] == ["rhythm_unread"]
+
+
+def test_what_stands_out_little_is_noise():
+    sig = _record(p=BEATS, noise=1.0)
+    sig.signal, sig.source = (sig.signal * (7 / _steepness(sig))).astype(np.float32), "csv"
+    sig.signal += np.random.default_rng(5).normal(0, 1.2, sig.signal.shape).astype(np.float32)
+    assert _said(sig)[1] == ["rhythm_unread"]
+
+
+@pytest.mark.parametrize("chest, silent", [(2, False), (3, True)])
+def test_three_living_chest_leads_make_a_full_record(chest, silent):
+    v = _sized(_record(qrs=BEATS, noise=0.5), 200)
+    v.signal[6 + chest:] = np.random.default_rng(6).normal(0, 2, (6 - chest, 5000))
+    v = _sized(v, 200)
+    assert (M._without_qrs(v.signal, 500.0, LEADS)[0] > 0) == silent
+
+
+def test_twelve_rows_with_one_living_lead_are_one_lead():
+    """The same small lead I said nothing alone and raised the alert with eleven empty rows beside it."""
+    v = _sized(_record(qrs=BEATS, noise=0.5, leads=1), 110)
+    full = _record(noise=2.0)
+    full.signal[0] = v.signal[0]
+    assert _said(v)[1] == _said(full)[1] == []
+
+
+def test_one_false_mark_leaves_the_word_of_the_repeat(monkeypatch):
+    sig, marks = _record(qrs=BEATS[:6]), np.array([round(b * 500) for b in [*BEATS[:6], 7.0]])
+    monkeypatch.setattr(M, "_beats_by_repeat", lambda s, rp, fs: (marks, 5))
+    m = M.measure(sig)
+    assert m.n_beats == 6 and m.beats_by_repeat
+
+
 def test_a_tiny_ecg_from_a_device_has_no_wrong_units():
     small = _record(qrs=BEATS)
     small.signal = small.signal / 1000
     assert _said(small)[1] == ["rhythm_unread"]
+
+
+def test_sharper_waves_of_the_same_size_in_the_limb_leads_are_qrs():
+    v = _sized(_broad(50, width=0.018, leads=6), 200)
+    assert M._without_qrs(v.signal, 500.0, v.lead_names)[0] == 0
+
+
+def test_a_recording_of_zeros_is_empty_not_silent():
+    sig = _record()
+    sig.signal[:] = 0
+    r, alerts = _said(sig)
+    assert r.findings.codes() == {"no_ecg_signal"} and not alerts
+
+
+def test_two_seconds_without_a_beat_and_two_without_data_are_not_four():
+    sig = _record(qrs=[b for b in BEATS if b < 5.7])
+    sig.signal[:, 3900:] = 0
+    assert _said(sig)[0].measurements.no_qrs_s is None
+
+
+def test_the_silence_at_the_end():
+    quiet = np.zeros(5000, dtype=bool)
+    quiet[500:2500] = True
+    assert M._silence(quiet, 500.0) == (4.0, 0.0)
+    quiet[3400:] = True
+    assert M._silence(quiet, 500.0) == (4.0, 3.2)
+    quiet[3400:3600] = False
+    assert M._silence(quiet, 500.0) == (4.0, 0.0)
