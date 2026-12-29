@@ -602,6 +602,139 @@ def _beats_by_repeat(signal: np.ndarray, rpeaks: np.ndarray, fs: float) -> tuple
     return np.unique(np.concatenate([old, np.asarray(new, dtype=int)])), len(new)
 
 
+VOTE_LEADS = True             # D436
+VOTE_SHARE = 0.6              # of the leads with a signal show the beat, upright or inverted
+VOTE_STEEP = 0.35             # its multi-lead steepness against the beats found
+VOTE_SIZE = (0.4, 2.5)        # its height over all leads against theirs: added beats 0.65 and more, P waves and spikes under 0.2
+VOTE_NEAR_S = 0.09            # the same beat in two leads
+VOTE_GAP_S = 0.25             # no nearer than this to a beat (as RECOVER_MIN_GAP_S)
+VOTE_T_S, VOTE_T_SHARE = 0.45, 0.5   # so soon after a beat, and this much flatter: its T wave (as PAGE_BEAT_T_*)
+VOTE_EVENER = 0.03            # the spread of the RR must fall by this much: pacing spikes make an even rhythm uneven
+VOTE_EDGE_RR, VOTE_EDGE_S = 2.0, 3.0   # no longer silence than so many cycles, or seconds, before the first beat and after the last
+VOTE_LEFT_GAP_S = 0.15        # what is left is counted nearer to a beat than one is added: a torsade beats every 0.25 s
+VOTE_LEFT = 0.1               # steep waves still unexplained, of the beats: more, and only a part of a fast rhythm was found
+VOTE_FEW = 4                  # with fewer beats than this there is no rhythm to compare with ...
+VOTE_FEW_CV = 0.35            # ... what the leads show must be a rhythm itself ...
+VOTE_FEW_TIMES = 2            # ... of twice as many beats: of a rhythm that is slow indeed, three are nearly all of them
+VOTE_SPIKE_S = 0.03           # the signal so near a pacing spike is left out: a spike without a QRS after it is no beat
+VOTE_RUN_S, VOTE_RUN_SHARE = 0.6, 0.8   # three beats this near, this much nearer than the rhythm's: a run
+
+
+def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
+                   spikes_s: list[float] | None = None) -> tuple[np.ndarray, int]:
+    """D436: beats the rhythm lead does not show and most of the other leads do.
+
+    The detector reads one lead. A QRS that points down there, or is small, or stands beside an artefact, is lost: a pause, an
+    AF or half the rate came out of a regular rhythm. The same detector is asked on every lead, upright and inverted; a T wave
+    and a pacing spike are seen by most leads too, so a beat must also be steep, stand clear of the others and make the rhythm
+    more even, and nothing steep may stay unexplained. Asked only when something steep is left between the beats.
+
+    What is added takes a pause or a bradycardia away, so it is refused wherever it may be something else: steep is only what
+    is steep beside a beat found (with none found, the P waves of a standstill were compared with themselves and read as a calm
+    rate), and as high as one; the spikes are cut out first (without capture they stood in a true pause as beats, and made it
+    even); a short fast run is not hidden in a calm mean rate; and a silence at the start or the end of the strip, which no RR
+    shows, is not left without its alert."""
+    from scipy.signal import find_peaks
+
+    rows = np.flatnonzero(np.ptp(signal, axis=1) > 150.0)
+    n = signal.shape[1]
+    old = np.sort(np.asarray(rpeaks, dtype=int))
+    old = old[(old >= 0) & (old < n)]
+    if len(rows) < 3 or n < 4 * fs or not len(old):
+        return rpeaks, 0
+    whole = signal[rows].astype(np.float64)
+    x = whole.copy()
+    for s in spikes_s or []:
+        a, b = max(0, round((s - VOTE_SPIKE_S) * fs)), min(n - 1, round((s + VOTE_SPIKE_S) * fs))
+        if b > a:
+            x[:, a:b + 1] = np.linspace(x[:, a], x[:, b], b - a + 1, axis=1)
+    k = max(1, int(0.03 * fs))
+    w, gap, late = int(0.08 * fs), VOTE_GAP_S * fs, VOTE_T_S * fs
+
+    def slope(v: np.ndarray) -> np.ndarray:
+        return np.convolve(spatial_velocity(v, fs), np.ones(k) / k, mode="same")
+    env = slope(x)
+    tops, _ = find_peaks(env, distance=max(1, int(0.2 * fs)))
+
+    def steep(t: int, e: np.ndarray = env) -> float:
+        return float(e[max(0, t - w):t + w + 1].max())
+
+    def height(t: int, v: np.ndarray = x) -> float:
+        return float(np.sqrt((np.ptp(v[:, max(0, t - w):t + w + 1], axis=1) ** 2).mean()))
+    # The beats found are measured whole: a sharp QRS may itself be listed as a spike, and cut out it is no measure of a beat.
+    found = slope(whole)
+    ref = float(np.median([steep(int(t), found) for t in old]))
+    high = float(np.median([height(int(t), whole) for t in old]))
+    if not (ref > 0 and high > 0):
+        return rpeaks, 0
+
+    def room(t: int, have: list[int]) -> bool:
+        e = steep(t)
+        return e >= VOTE_STEEP * ref and all(abs(t - h) > gap for h in have) and not any(
+            0 < t - h <= late and e < VOTE_T_SHARE * steep(h, found) for h in have)
+    if not any(room(int(t), old.tolist()) for t in tops):
+        return rpeaks, 0
+    seen = []
+    for i, lead in enumerate(x):
+        for way in (1.0, -1.0):
+            try:
+                _, info = nk.ecg_peaks(way * lead, sampling_rate=fs)
+            except Exception:  # noqa: S112 - a lead the detector cannot read simply does not vote
+                continue
+            seen += [(int(t), i) for t in info["ECG_R_Peaks"]]
+    seen.sort()
+    groups: list[tuple[list[int], set[int]]] = []
+    for t, i in seen:
+        if groups and t - groups[-1][0][0] <= VOTE_NEAR_S * fs:
+            groups[-1][0].append(t)
+            groups[-1][1].add(i)
+        else:
+            groups.append(([t], {i}))
+    need, edge = max(3.0, VOTE_SHARE * len(rows)), int(0.1 * fs)
+    shown = [int(np.median(at)) for at, by in groups if len(by) >= need]
+    have, new = old.tolist(), []
+    for t in sorted((t for t in shown if edge < t < n - edge), key=steep, reverse=True):
+        if room(t, have) and height(t) >= VOTE_SIZE[0] * high:
+            if height(t) > VOTE_SIZE[1] * high:       # then it is those found that are not beats
+                return rpeaks, 0
+            have.append(t)
+            new.append(t)
+    if not new:
+        return rpeaks, 0
+    merged = np.unique(np.asarray(have, dtype=int))
+    if max(merged[0], n - 1 - merged[-1]) > min(VOTE_EDGE_S * fs, VOTE_EDGE_RR * float(np.median(np.diff(merged)))):
+        return rpeaks, 0
+
+    # A part of a tachycardia or of a fibrillation would be told as a calm rate and take the alert away: all or nothing. Beside a
+    # sharp sinus QRS the waves of a torsade are not steep, but they are as high and stand too late for a T.
+    def unexplained(e: np.ndarray, v: np.ndarray, least: float) -> int:
+        count = 0
+        for t in (int(t) for t in find_peaks(e, distance=max(1, int(0.2 * fs)))[0]):
+            if not edge < t < n - edge or any(abs(t - h) <= VOTE_LEFT_GAP_S * fs for h in have):
+                continue
+            up, big = steep(t, e), height(t, v)
+            after = [h for h in have if 0 < t - h <= late]
+            count += (up >= VOTE_STEEP * ref and big >= least * high and not any(up < VOTE_T_SHARE * steep(h, found) for h in after)
+                      or big >= VOTE_SIZE[0] * high and not after)
+        return count
+    # On the whole signal too: a QRS listed as a spike was cut out, and nobody missed it.
+    if max(unexplained(env, x, 0.0), unexplained(found, whole, VOTE_SIZE[0])) > max(1.0, VOTE_LEFT * len(merged)):
+        return rpeaks, 0
+    steps, added = np.diff(merged) / fs, set(new)
+    near = steps <= min(VOTE_RUN_S, VOTE_RUN_SHARE * float(np.percentile(steps, 75))) if len(steps) else steps
+    if any(near[i] and near[i + 1] and added & {int(t) for t in merged[i:i + 3]} for i in range(len(steps) - 1)):
+        return rpeaks, 0
+
+    def spread(beats: np.ndarray) -> float:
+        rr = np.diff(beats)
+        return float(np.std(rr) / (np.mean(rr) + 1e-9)) if len(rr) >= 2 else float("inf")
+    if len(old) < VOTE_FEW:
+        ok = len(merged) >= max(VOTE_FEW, VOTE_FEW_TIMES * len(old)) and spread(merged) <= VOTE_FEW_CV
+    else:
+        ok = spread(merged) <= spread(old) - VOTE_EVENER
+    return (merged, len(new)) if ok else (rpeaks, 0)
+
+
 DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one missed detection
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
@@ -1098,6 +1231,13 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             m.beats_by_repeat = True
             m.notes.append(f"{n_rep} beats found by the repeat of the whole signal: the detector had {len(before)} (D435)")
             m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
+    if VOTE_LEADS and not page_windows and not sig.provenance.digitized and not m.beats_by_repeat:
+        before = {int(r) for r in rpeaks}
+        rpeaks, n_vote = _beats_by_vote(sig.signal, rpeaks, fs, nk, pacing_spikes_s)
+        if n_vote:
+            m.notes.append(f"{n_vote} beats most leads show were missing in the rhythm lead, which had {len(before)} (D436)")
+            m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
+            m.beats_by_repeat = len(before) < VOTE_FEW      # the rate holds, the widths do not: as D435
     if HALVED_PAGE and page_windows:
         # D434: the same on a page: PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones
         n_s = sig.signal.shape[1]
