@@ -44,6 +44,9 @@ VF_REGULAR_ALERT = ("Правильная тахикардия — исключ�
                     "To'g'ri ritmli taxikardiya — JT / qorinchalar fibrillyatsiyasini istisno qilish")
 UNMEASURED_TACHYCARDIA_ALERT = ("Тахикардия, ширина QRS не измерена (исключить ЖТ)",
                                 "Taxikardiya, QRS kengligi o'lchanmadi (JT ni istisno qilish)")   # D435
+NO_QRS_ALERT = ("Комплексов QRS не видно — сразу проверьте пульс (исключить асистолию, ФЖ); если пациент в порядке — электроды",
+                ("QRS komplekslari ko'rinmaydi — darhol pulsni tekshiring (asistoliya, qorinchalar fibrillyatsiyasini istisno "
+                 "qilish); bemor yaxshi bo'lsa — elektrodlarni"))   # D437
 LONG_QT_CRITICAL_MS = 500.0   # D241: QTc (as the long-QT rule judged it) that raises the critical alert
 
 
@@ -111,7 +114,14 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
         if code == "wide_complex_tachycardia" and any(
                 e.feature == "beats_by_repeat" for e in findings.by_code(code).evidence):
             ru, uz = UNMEASURED_TACHYCARDIA_ALERT
+        if code == "rhythm_unread" and _evidence_float(findings.by_code(code), "no_qrs_s") is not None:
+            ru, uz = NO_QRS_ALERT
         add(code, ru, uz, reason=f"finding '{code}' present")
+    # D437: "no signal" on a recording: 17 of 18 such real ones were VF, ventricular escape or standstill (D108 had them silent).
+    unseen = findings.by_code("no_ecg_signal")
+    if _evidence_float(unseen, "no_qrs_s") is not None and "ventricular_fibrillation" not in findings.codes():
+        add("rhythm_unread", *NO_QRS_ALERT, reason=f"no QRS in {_evidence_float(unseen, 'no_qrs_s')} s")
+        unseen.critical = True
 
     # Measurement-derived critical patterns (may exist without a Layer-4 finding).
     # D327: a slow rate / long pause on one ECG cannot tell sinus node dysfunction from AV block (D326); the alert

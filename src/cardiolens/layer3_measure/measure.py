@@ -735,6 +735,37 @@ def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
     return (merged, len(new)) if ok else (rpeaks, 0)
 
 
+NO_QRS = True                 # D437
+NO_QRS_UV = 250.0             # 8-40 Hz peak to peak over NO_QRS_SPAN_S, largest of the leads: of 28,176 recordings those that stay
+#                               under it for 3 s are VF, ventricular escape, standstill or a true pause; the first other one: 274
+NO_QRS_UV_FEW = 150.0         # one to five leads: a small QRS may be all they show (monitor strips: true ones of 170-250)
+NO_QRS_FEW_LEADS = 6
+NO_QRS_SPAN_S = 0.12
+NO_QRS_MIN_S = 3.0            # as the pause that raises the alert
+NO_QRS_NEAR_S = 0.1           # such a stretch found, a mark without a wave of that size this near is no beat, wherever it stands
+NO_QRS_FALSE = 2              # so many of them: nothing is said of the rate
+
+
+def _without_qrs(signal: np.ndarray, fs: float) -> tuple[float, np.ndarray]:
+    """D437: the longest time (s; 0 under NO_QRS_MIN_S) in which no lead has a wave of the size of a QRS, and where that is so.
+
+    What stands there and was taken for beats are P waves over a standstill, fine fibrillation or the broad waves of a dying
+    ventricle: a calm "sinus rhythm 87/min" was said of one QRS and nine seconds of P waves."""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+    from scipy.signal import butter, filtfilt
+
+    x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
+    if x.shape[-1] < NO_QRS_MIN_S * fs:
+        return 0.0, np.zeros(x.shape[-1], dtype=bool)
+    b, a = butter(2, [8.0 / (fs / 2), min(40.0, fs / 2 - 1) / (fs / 2)], btype="band")
+    y, w = filtfilt(b, a, x, axis=-1), max(3, int(NO_QRS_SPAN_S * fs))
+    few = int((np.ptp(x, axis=-1) > 0).sum()) < NO_QRS_FEW_LEADS
+    quiet = (maximum_filter1d(y, w, axis=-1) - minimum_filter1d(y, w, axis=-1)).max(axis=0) < (NO_QRS_UV_FEW if few else NO_QRS_UV)
+    turns = np.flatnonzero(np.diff(np.r_[0, quiet.astype(int), 0]))
+    longest = float((turns[1::2] - turns[::2]).max(initial=0)) / fs
+    return (longest if longest >= NO_QRS_MIN_S else 0.0), quiet
+
+
 DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one missed detection
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
@@ -1238,6 +1269,18 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             m.notes.append(f"{n_vote} beats most leads show were missing in the rhythm lead, which had {len(before)} (D436)")
             m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
             m.beats_by_repeat = len(before) < VOTE_FEW      # the rate holds, the widths do not: as D435
+    if NO_QRS and not page_windows and not sig.provenance.digitized:
+        longest, quiet = _without_qrs(sig.signal, fs)
+        if longest:
+            m.no_qrs_s, near = round(longest, 1), int(NO_QRS_NEAR_S * fs)
+            false = np.array([quiet[max(0, r - near):r + near + 1].all() for r in rpeaks], dtype=bool)
+            if false.any():
+                # Two and more: waves that are no QRS were counted, and the beats left tell no rate either (a broad paced rhythm of
+                # 70 came out as 30, a fibrillation as 143). One: a P wave in a pause.
+                n_false, rpeaks = int(false.sum()), rpeaks[~false] if false.sum() < NO_QRS_FALSE else rpeaks[:0]
+                m.beats_by_repeat = False
+                m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or [])} & {int(r) for r in rpeaks}) or None
+                m.notes.append(f"{n_false} marks have no wave of the size of a QRS, no lead shows one for {m.no_qrs_s} s: no beats (D437)")
     if HALVED_PAGE and page_windows:
         # D434: the same on a page: PAGE_BEAT_ADD_MIN_RR keeps out a beat halfway between two confirmed ones
         n_s = sig.signal.shape[1]
@@ -1294,6 +1337,8 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         m.rr_mad_cv = round(1.4826 * float(np.median(np.abs(rr - med))) / (med + 1e-9), 3)
         m.max_rr_ms = round(float(np.max(rr)) * 1000.0, 1)
         m.pause_ratio = round(float(np.max(rr) / (med + 1e-9)), 2)
+        if (m.no_qrs_s or 0) * 1000.0 > m.max_rr_ms:      # D437: before the first beat or after the last one
+            m.max_rr_ms, m.pause_ratio = m.no_qrs_s * 1000.0, round(m.no_qrs_s / (med + 1e-9), 2)
         if dropped:
             m.notes.append(f"{dropped} RR interval(s) of twice the median: possible missed beat(s), "
                            "excluded from the regularity statistic")

@@ -650,7 +650,9 @@ def run_pipeline(
                       "tekshiring: asistoliya yoki mayda to'lqinli qorinchalar fibrillyatsiyasi bo'lishi mumkin; "
                       "hushida bo'lsa — elektrodlarni tekshiring")
                      + (_UNITS_HINT_UZ if sig.source in _FILE_SOURCES else ""),
-            evidence=[Evidence(feature="hf_peak_to_peak_uv", value=f"{hf_uv:.0f}")],
+            evidence=[Evidence(feature="hf_peak_to_peak_uv", value=f"{hf_uv:.0f}"),
+                      # D437: what raises the alert (safety.critical); on a photo the trace itself was not found
+                      *([Evidence(feature="no_qrs_s", value=f"{m.no_qrs_s:.1f}")] if m.no_qrs_s is not None else [])],
             confidence=0.95)]
         quality_ok = False
         audit.append("[L2] no ECG signal (8-40 Hz below threshold in every lead) — all findings and alerts withheld")
@@ -670,7 +672,7 @@ def run_pipeline(
         evidence=[Evidence(feature="vf_pattern", value="regular_harmonic")],
         confidence=0.7 if vf_on else 0.5, critical=True)
     # D435: with the beats found the quality gate, which opened this one, stays shut: the alert must not go with it
-    vf_gate = bool(findings.codes() & _VF_SOFT_GATES) or m.beats_by_repeat
+    vf_gate = bool(findings.codes() & _VF_SOFT_GATES) or m.beats_by_repeat or m.no_qrs_s is not None
     if vf_soft and vf_regular and vf_gate:
         findings.findings.insert(0, vf_regular_finding)
         audit.append("[L4] regular tachycardia with VF-like harmonic waves: VT / VF to exclude (D324, soft tier)")
@@ -707,7 +709,7 @@ def run_pipeline(
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
     elif UNREAD_ALERT and _unread(sig, m, findings, longest_page) and not (no_ecg or bad_units):
-        findings.findings.append(Finding(
+        findings.findings.append(_no_qrs_finding(m) if m.no_qrs_s is not None else Finding(
             code="rhythm_unread", group="quality",
             label_ru="Удары не распознаны, хотя сигнал есть: возможны очень частая тахикардия с широкими QRS, фибрилляция "
                      "желудочков или длинная пауза — сразу оцените пациента (сознание, пульс) и прочитайте ЭКГ сами",
@@ -1741,10 +1743,24 @@ _MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms"
 LIMITED_READING = "limited_reading"
 
 
+def _no_qrs_finding(m) -> Finding:
+    """D437: hardly a beat, and seconds in which no lead has a wave of the size of a QRS."""
+    return Finding(
+        code="rhythm_unread", group="quality",
+        label_ru=f"Комплексов QRS не видно {m.no_qrs_s:.0f} с: возможны остановка желудочков, мелковолновая ФЖ "
+                 "или редкий желудочковый ритм с низкими волнами — сразу проверьте пульс; если пациент в порядке — проверьте электроды",
+        label_uz=f"QRS komplekslari {m.no_qrs_s:.0f} s davomida ko'rinmaydi: qorinchalar to'xtashi, mayda "
+                 "to'lqinli fibrillyatsiya yoki past to'lqinli sekin qorincha ritmi bo'lishi mumkin — darhol pulsni tekshiring; "
+                 "bemor yaxshi bo'lsa — elektrodlarni tekshiring",
+        evidence=[Evidence(feature="no_qrs_s", value=f"{m.no_qrs_s:.1f}"), Evidence(feature="beats_found", value=str(len(m.r_peaks_samples or [])))],
+        confidence=0.9, critical=True)
+
+
 def _unread(sig, m, findings: FindingSet, longest_page: float) -> bool:
     """D435: a recording long enough, with a signal, in which fewer than three beats were found and nothing says so loudly."""
     slow = (m.heart_rate_bpm is not None and m.heart_rate_bpm < 40) or (m.max_rr_ms or 0) >= 3000      # these alert already
-    return (not sig.provenance.digitized and len(m.r_peaks_samples or []) < 3 and longest_page >= UNREAD_MIN_S and not slow
+    return (not sig.provenance.digitized and len(m.r_peaks_samples or []) < 3 and not slow
+            and (longest_page >= UNREAD_MIN_S or m.no_qrs_s is not None)
             and not findings.codes() & {"ventricular_fibrillation", "ventricular_tachycardia", "no_ecg_signal"})
 
 
