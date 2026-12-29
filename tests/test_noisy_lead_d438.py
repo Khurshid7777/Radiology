@@ -70,12 +70,49 @@ def _steepness(row):
     return float(np.percentile(v.max(-1) - v.min(-1), 97))
 
 
-@pytest.mark.parametrize("sizes, silent", [((400, 275, 220), False), ((400, 230, 220), True), ((400, 275, 180), True), ((900, 900, 180), True)])
+@pytest.mark.parametrize("sizes, silent", [((400, 275, 220), False), ((400, 230, 220), True), ((400, 275, 180), True), ((900, 900, 180), True),
+                                           ((400, 275, 208), False), ((400, 275, 192), True)])
 def test_a_qrs_is_seen_in_three_leads(sizes, silent):
     v = _record(qrs=BEATS, noise=0.5).signal.astype(float)
     want = [*sizes, *[90] * 9]
     v = np.array([row * (w / _steepness(row)) for row, w in zip(v, want, strict=True)])
     assert (M._without_qrs(v, 500.0, LEADS)[0] > 0) == silent
+
+
+@pytest.mark.parametrize("chest", [3, 4])
+def test_three_living_chest_leads_are_enough(chest):
+    sig = _record(p=[b - 0.16 for b in BEATS], noisy=(6,))
+    sig.signal[6 + chest:] = 0
+    assert M._without_qrs(sig.signal, 500.0, LEADS)[0] > 0
+
+
+@pytest.mark.parametrize("stay", [(1, 10), (0, 1, 2), (1, 6, 7, 10)])
+def test_leads_that_end_half_way_leave_the_rate(stay):
+    """II and V5 went on, ten rows were empty from the fifth second: "no QRS for 5 s" at 75 a minute."""
+    sig = _record(qrs=[b for b in BEATS])
+    sig.signal *= 0.35                                      # small enough that the third of the leads left is under 200
+    off = [i for i in range(12) if i not in stay]
+    sig.signal[off, 2500:] = 0
+    r, alerts = _said(sig)
+    assert r.measurements.no_qrs_s is None and "rhythm_unread" not in alerts and 70 <= r.measurements.heart_rate_bpm <= 80
+
+
+def test_a_page_of_columns_given_as_a_recording():
+    sig = _record(qrs=BEATS)
+    v = np.zeros_like(sig.signal)
+    for c in range(4):
+        v[3 * c:3 * c + 3, 1250 * c:1250 * (c + 1)] = 0.35 * sig.signal[3 * c:3 * c + 3, 1250 * c:1250 * (c + 1)]
+    v[1] = 0.35 * sig.signal[1]
+    sig.signal = v
+    assert _said(sig)[0].measurements.no_qrs_s is None
+
+
+def test_six_moving_leads_are_enough():
+    sig = _record(p=[b - 0.16 for b in BEATS], noisy=(11,))
+    sig.signal[[0, 2, 3, 4, 5, 6]] = 0                      # II and V2-V6 are left
+    assert M._without_qrs(sig.signal, 500.0, LEADS)[0] > 0
+    sig.signal[7] = 0
+    assert M._without_qrs(sig.signal, 500.0, LEADS)[0] == 0
 
 
 def test_the_limb_leads_alone_are_read_as_before(monkeypatch):
@@ -110,6 +147,12 @@ def test_the_score():
     assert not s.score_erased([], "erased")["accepted"] and not s.score_erased([good, {"db": "x", "name": "e", "error": "boom"}], "noisy")["accepted"]
     assert s.score_alarms([{"name": "a", "same": True}])["accepted"] and not s.score_alarms([{"name": "a", "same": False}])["accepted"]
     assert not s.score_alarms([])["accepted"]
+    assert not s.score_alarms([{"name": "a", "same": True}] * 8 + [{"name": "b", "error": "boom"}] * 2)["accepted"]
+    rest = [{"db": "x", "name": str(i), "spoke": False} for i in range(5000)]
+    was = {"db": "x", "spoke": True, "old": {"al": ["rhythm_unread"]}, "new": {"al": ["rhythm_unread"]}}
+    two = [{**was, "name": "a"}, {**was, "name": "b"}]
+    assert not s.score_real([*rest, *two], {"x a": ["false"], "x b": ["false"]})["accepted"]
+    assert s.score_real([*rest, *two], {"x a": ["true"], "x b": ["true"]})["accepted"]
 
 
 def test_the_artefacts_are_of_the_size_of_a_qrs():

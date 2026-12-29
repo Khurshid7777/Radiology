@@ -746,8 +746,10 @@ NO_QRS_UV_ONE = 75.0          # ... one living lead
 NO_QRS_LIVING_UV = 30.0       # a lead that moves less than this (0.1-99.9 % of its samples) is off: noise
 NO_QRS_SEVERAL = True         # D438
 NO_QRS_UV_THIRD = 200.0       # with three living chest leads a QRS shows in several leads at once: there is none where the 2nd
-#                               largest stays under 250 or the 3rd under 200 (0 of 14,000 living records for 3 s): an artefact in one
-#                               or two leads hid a standstill
+#                               largest stays under 250 or the 3rd under 200 (for 3 s: one of 14,000 living records, a broad
+#                               tachycardia): an artefact in one or two leads hid a standstill
+NO_QRS_MOVING = (6, 5.0, 1.0)   # ... where so many leads move at all just then (leads, uV, over s). On a page of columns, or with
+#                               leads that end half way, the third largest is the smallest of what is left
 NO_QRS_SPAN_S = 0.12
 NO_QRS_MIN_S = 3.0            # as the pause that raises the alert
 NO_QRS_NEAR_S = 0.1           # such a stretch found, a mark without a wave of that size this near is no beat, wherever it stands
@@ -794,7 +796,9 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
     steep = every.max(axis=0)
     if chest >= 3 and NO_QRS_SEVERAL:
         third, second = np.sort(every, axis=0)[-3:-1]
-        quiet = (second < NO_QRS_UV) | (third < NO_QRS_UV_THIRD)
+        count, least, seconds = NO_QRS_MOVING
+        many = (sizes(x, seconds) >= least).sum(axis=0) >= count
+        quiet = (steep < NO_QRS_UV) | (many & ((second < NO_QRS_UV) | (third < NO_QRS_UV_THIRD)))
     elif chest >= 3 or living.sum() > 1 and np.percentile(steep, 97) <= NO_QRS_BLUNT * np.percentile(sizes(x, 0.4).max(axis=0), 97):
         quiet = steep < NO_QRS_UV
     else:

@@ -32,10 +32,18 @@ def score_erased(rows: list[dict], what: str) -> dict:
     return {"tried": tried, "errors": bad, "records": len(rows), **out, "accepted": bool(ok)}
 
 
+def score_real(rows: list[dict], said: dict[str, list[str]]) -> dict:
+    """As D437, but a silence that is none counts whether its alert is new or not: it takes the rate from a living patient."""
+    res = S.score_real(rows, said)
+    res["conditions"]["1: ordinary beats called a silence <= 0.02 %"] = len(res["not a silence"]) <= 0.0002 * len(rows)
+    return {**res, "accepted": all(res["conditions"].values())}
+
+
 def score_alarms(rows: list[dict]) -> dict:
+    """A few strips hold no signal; more than a tenth unread is a run that failed."""
     read = [r for r in rows if "error" not in r]
     differ = [r["name"] for r in read if not r["same"]]
-    return {"records": len(rows), "read": len(read), "differ": differ, "accepted": bool(read) and not differ}
+    return {"records": len(rows), "read": len(read), "differ": differ, "accepted": bool(read) and not differ and len(read) >= 0.89 * len(rows)}
 
 
 if __name__ == "__main__":
@@ -48,7 +56,7 @@ if __name__ == "__main__":
         lines = [line.split() for line in Path(rest[0]).read_text(encoding="utf-8").splitlines() if line.strip()]
         if len({" ".join(w[:2]) for w in lines}) != len(lines):
             sys.exit("a record is named twice in the verdicts - no result")
-        res = S.score_real(S._rows(listed, rest[1:]), {" ".join(w[:2]): w[2:] for w in lines})
+        res = score_real(S._rows(listed, rest[1:]), {" ".join(w[:2]): w[2:] for w in lines})
     else:
         rows = S._rows(listed, rest)
         res = score_alarms(rows) if what == "alarms" else score_erased(rows, what)
