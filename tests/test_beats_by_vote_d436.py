@@ -16,10 +16,10 @@ NARROW = np.array([700, 1100, 500, -900, 200, 800, -600, -900, 500, 900, 1100, 9
 WIDE = np.array([500, -900, -1200, 300, 800, -1000, -900, -1300, -1100, -700, -500, -300.0])
 
 
-def _draw(beats, fs=500, seconds=10.0, extra=()):
+def _draw(beats, fs=500, seconds=10.0, extra=(), noise=5.0):
     """beats: (time, 'n' or 'w'); a T wave follows each. extra: (time, height, width) of other waves in every lead."""
     t = np.arange(int(seconds * fs)) / fs
-    v = np.random.default_rng(3).normal(0, 5, (12, len(t)))
+    v = np.random.default_rng(3).normal(0, noise, (12, len(t)))
 
     def g(at, s):
         return np.exp(-0.5 * ((t - at) / s) ** 2)
@@ -136,6 +136,72 @@ def test_with_hardly_a_beat_found_only_the_rate_is_stated(monkeypatch):
     assert "limited_reading" in r.findings.codes() and r.measurements.intervals.qrs_ms is None
 
 
+@pytest.mark.parametrize("kept", [[1, 9], [1, 2], [2], [1, 2, 9]])
+@pytest.mark.parametrize("spikes", [False, True])
+def test_the_p_waves_of_a_standstill_are_not_read_as_a_calm_rate(kept, spikes):
+    """Two beats 8 s apart, only P waves between: 7.7/min with two alerts became 76/min with none. A sharp QRS may be listed as
+    a pacing spike as well: cut out with the spikes, it was no measure of a beat any more."""
+    p = [(0.4 + 0.8 * k, 170.0, 0.022) for k in range(12)]
+    beats = [(0.4 + 0.8 * k + 0.16, "n") for k in kept]
+    v = _draw(beats, extra=p, noise=0.5)                                # the band-pass leaves little noise
+    assert M._beats_by_vote(v, _at(beats), 500.0, nk, [t for t, _ in beats] if spikes else None)[1] == 0
+
+
+def _paced(lost, spike=120.0):
+    """A paced rhythm: a spike every second, a wide beat 60 ms after it but for those lost. The band-pass leaves a spike 0.05 to
+    0.14 of the height of a QRS."""
+    beats = [(0.56 + k, "w") for k in range(10) if k not in lost]
+    return beats, _draw(beats, extra=[(0.5 + k, spike, 0.006) for k in range(10)]), [0.5 + k for k in range(10)]
+
+
+@pytest.mark.parametrize("spike", [120.0, 900.0])
+def test_spikes_without_capture_do_not_fill_a_true_pause(spike):
+    beats, v, spikes = _paced({4, 5, 6}, spike)
+    assert M._beats_by_vote(v, _at(beats), 500.0, nk, spikes)[1] == 0
+
+
+@pytest.mark.parametrize("height", [150.0, 200.0, 250.0])
+def test_nor_do_spikes_that_were_not_recognised(height):
+    beats, v, _ = _paced({4, 5, 6}, height)
+    assert M._beats_by_vote(v, _at(beats), 500.0, nk)[1] == 0
+
+
+def test_paced_beats_are_still_found_with_their_spikes():
+    beats, v, spikes = _paced(set())
+    out, n = M._beats_by_vote(v, _at([b for k, b in enumerate(beats) if k not in (4, 5, 6)]), 500.0, nk, spikes)
+    assert n == 3 and _near(out, beats)
+
+
+def test_when_the_beats_found_are_but_specks_nothing_is_done():
+    """Three spikes in a pause were the only beats found: they do not measure the seven true ones."""
+    beats, specks = [(0.6 + k, "w") for k in range(7)], [(7.6 + k, 250.0, 0.004) for k in range(3)]
+    assert M._beats_by_vote(_draw(beats, extra=specks), np.array([3800, 4300, 4800]), 500.0, nk)[1] == 0
+
+
+def test_a_rhythm_slow_indeed_keeps_what_was_said_of_it():
+    beats = [(0.6 + 2.7 * k, "n") for k in range(4)]
+    v = _draw(beats)
+    assert M._beats_by_vote(v, _at(beats)[:3], 500.0, nk)[1] == 0
+
+
+@pytest.mark.parametrize("phase,seen", [(0.0, [2, 16]), (0.0, [7]), (0.3, [2, 11]), (0.3, [6])])
+def test_a_torsade_is_not_told_as_a_calm_rate(phase, seen):
+    """Its waves are not steep beside the sinus QRS: 35/min with two alerts became 72/min with none."""
+    beats = [(0.4 + 0.8 * k, "n") for k in range(4)]
+    v, t, at = _draw(beats, noise=0.5), np.arange(5000) / 500, np.arange(3.9, 9.8, 0.33)
+    for k, a in enumerate(at):
+        v += np.outer(WIDE * 0.8 * np.sin(2 * np.pi * k / 9 + phase),
+                      np.exp(-0.5 * ((t - a) / 0.04) ** 2) - 0.6 * np.exp(-0.5 * ((t - a - 0.09) / 0.052) ** 2))
+    rp = np.sort(np.r_[_at(beats), [round(at[k] * 500) for k in seen]])
+    assert M._beats_by_vote(v, rp, 500.0, nk)[1] == 0
+
+
+def test_a_short_run_is_not_hidden_in_a_calm_mean_rate():
+    beats = [(0.4 + 0.8 * k, "n") for k in range(5)] + [(4.1 + 0.4 * k, "w") for k in range(5)] + [(6.7 + 0.8 * k, "n") for k in range(4)]
+    v = _draw(beats)
+    assert M._beats_by_vote(v, _at([b for b in beats if b[1] == "n"]), 500.0, nk)[1] == 0
+
+
 def _score():
     import importlib.util
     from pathlib import Path
@@ -155,7 +221,7 @@ def test_the_score_asks_what_was_agreed_and_fails_on_each_condition():
     s = _score()
     rows = [_row(f"r{k}") for k in range(6000)] + [_row("a", 40, 60, 5, 4, ["ventricular_pause"], []), _row("b", 60, 64, 10, 1),
                                                    _row("c", 70, 90, 10, 3, [], ["ventricular_tachycardia"])]
-    assert s.questions(rows) == {"x a": ["rate", "lost"], "x c": ["rate", "alarm"]}
+    assert s.questions(rows) == {"x a": ["rate", "lost:ventricular_pause"], "x c": ["rate", "alarm:ventricular_tachycardia"]}
     fine = {"x a": ["ok", "false"], "x c": ["ok", "due"]}
     assert s.score(rows, fine)["accepted"]
     for bad in ({"x a": ["spoilt", "false"]}, {"x a": ["wrong", "false"]}, {"x a": ["ok", "true"]}):
@@ -163,7 +229,13 @@ def test_the_score_asks_what_was_agreed_and_fails_on_each_condition():
     with pytest.raises(ValueError):
         s.score(rows, {"x a": ["ok", "false"]})
     assert not s.score([*rows, _row("p", 60, 90, 10, 1, ge=61.0, dx=[])], {**fine, "x p": ["ok"]})["accepted"]
-    assert s.score([*rows, _row("p", 60, 62, 10, 1, ge=120.0, dx=["PACE"])], fine)["accepted"]
+    paced = [*rows, _row("p", 60, 50, 10, 1, ge=120.0, dx=["PACE"])]     # GE counted the spikes - or we lost every second beat
+    assert s.questions(paced)["x p"] == ["rate", "ge"]
+    assert s.score(paced, {**fine, "x p": ["ok", "spikes"]})["accepted"]
+    assert not s.score(paced, {**fine, "x p": ["ok", "beats"]})["accepted"]
+    two = [*rows, _row("d", 20, 60, 3, 6, ["severe_bradycardia", "ventricular_pause"], [])]      # a word for each alert
+    assert len(s.questions(two)["x d"]) == 3 and not s.score(two, {**fine, "x d": ["ok", "false", "true"]})["accepted"]
+    assert s.score(two, {**fine, "x d": ["ok", "false", "false"]})["last alert gone"] == ["x a", "x d"]
     assert not s.score([*rows, _row("q", same=False)], fine)["accepted"]
     assert not s.score([*rows, _row("t", 60, 70, 10, 2, sinus=True)], {**fine, "x t": ["ok"]})["accepted"]
     many = [_row(f"m{k}", 40, 60, 5, 4) for k in range(200)]

@@ -6,10 +6,12 @@
 verdicts.txt, one line for each record of ``view``, its words in the order asked:
   rate   ok / wrong / spoilt   the added beats are QRS complexes and the rate is within 10 % of the trace; it is not; it is not,
                                and the rate before was
-  alarm  due / undue           what the new alert names is on the trace, or is not
-  lost   true / false          an alert that went was right, or was not
+  alarm:<code>  due / undue    what this new alert names is on the trace, or is not
+  lost:<code>   true / false   this alert that went was right, or was not
+  ge     spikes / beats        a paced record whose old rate was half that of GE 12SL and whose new one is farther from it: GE
+                               counted the spikes, or there are as many beats as GE says
 Asked: rate - where it moved by more than 5/min or two beats and more were added (of more than 80 such records, 80 drawn by a
-fixed seed and all those whose alerts changed). A record not looked at, or a name not asked for, stops the scoring.
+fixed seed, all those whose alerts changed and all in which fewer than four beats had been found). A record not looked at, or a name not asked for, stops the scoring.
 """
 from __future__ import annotations
 
@@ -18,7 +20,7 @@ import random
 import sys
 from pathlib import Path
 
-WORDS = {"rate": ("ok", "wrong", "spoilt"), "alarm": ("due", "undue"), "lost": ("true", "false")}
+WORDS = {"rate": ("ok", "wrong", "spoilt"), "alarm": ("due", "undue"), "lost": ("true", "false"), "ge": ("spikes", "beats")}
 LOOK_AT = 80
 
 
@@ -35,16 +37,28 @@ def _moved(r: dict) -> bool:
     return (a is None) != (b is None) or (a is not None and abs(a - b) > 5)
 
 
+def _farther(r: dict) -> bool:
+    if not r.get("ge") or r["new"]["hr"] == r["old"]["hr"]:
+        return False
+    was = abs(r["old"]["hr"] - r["ge"]) if r["old"]["hr"] else 0.1 * r["ge"]
+    return r["new"]["hr"] is None or abs(r["new"]["hr"] - r["ge"]) > was
+
+
+def _ge_doubled(r: dict) -> bool:
+    return _farther(r) and "PACE" in r["dx"] and bool(r["old"]["hr"]) and 1.8 <= r["ge"] / r["old"]["hr"] <= 2.2
+
+
 def questions(rows: list[dict]) -> dict[str, list[str]]:
     out, big = {}, []
     for r in sorted(_ok(rows), key=key):
         old, new = set(r["old"]["al"]), set(r["new"]["al"])
-        q = ["alarm"] * bool(new - old) + ["lost"] * bool(old - new)
+        q = [f"alarm:{c}" for c in sorted(new - old)] + [f"lost:{c}" for c in sorted(old - new)] + ["ge"] * _ge_doubled(r)
         if r["acted"] and (_moved(r) or r["new"]["n"] - r["old"]["n"] >= 2):
             big.append(key(r))
         if q:
             out[key(r)] = q
-    look = big if len(big) <= LOOK_AT else random.Random(436).sample(big, LOOK_AT) + [k for k in big if k in out]
+    few = {key(r) for r in _ok(rows) if r["acted"] and r["old"]["n"] < 4}
+    look = big if len(big) <= LOOK_AT else random.Random(436).sample(big, LOOK_AT) + [k for k in big if k in out or k in few]
     for k in dict.fromkeys(look):
         out[k] = ["rate", *out.get(k, [])]
     return out
@@ -52,7 +66,7 @@ def questions(rows: list[dict]) -> dict[str, list[str]]:
 
 def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     ask = questions(rows)
-    if set(said) != set(ask) or any(len(said[k]) != len(q) or any(w not in WORDS[x] for w, x in zip(said[k], q, strict=True))
+    if set(said) != set(ask) or any(len(said[k]) != len(q) or any(w not in WORDS[x.split(":")[0]] for w, x in zip(said[k], q, strict=True))
                                     for k, q in ask.items()):
         raise ValueError(f"verdicts do not fit: missing {sorted(set(ask) - set(said))[:5]}, not asked for "
                          f"{sorted(set(said) - set(ask))[:5]}, or a wrong word")
@@ -65,12 +79,10 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     sinus = [r for r in ok if r["sinus"]]
     sinus_moved = [key(r) for r in sinus if _moved(r)]
     sinus_alarm = [key(r) for r in sinus if set(r["new"]["al"]) - set(r["old"]["al"])]
-    undue = [k for k, a in v.items() if a.get("alarm") == "undue"]
-    lost = [k for k, a in v.items() if a.get("lost") == "true"]
+    undue = [k for k, a in v.items() if any(q.startswith("alarm:") and w == "undue" for q, w in a.items())]
+    lost = [f"{k} {q[5:]}" for k, a in v.items() for q, w in a.items() if q.startswith("lost:") and w == "true"]
     ptb = [r for r in ok if r.get("ge") and r["new"]["hr"] != r["old"]["hr"]]
-    worse = [key(r) for r in ptb if not (r["old"]["hr"] and 1.8 <= r["ge"] / r["old"]["hr"] <= 2.2 and "PACE" in r["dx"]) and (
-        r["new"]["hr"] is None
-        or abs(r["new"]["hr"] - r["ge"]) > (abs(r["old"]["hr"] - r["ge"]) if r["old"]["hr"] else 0.1 * r["ge"]))]
+    worse = [key(r) for r in ptb if _farther(r) and v.get(key(r), {}).get("ge") != "spikes"]
     stray = [key(r) for r in ok if r.get("same") is False and not r["acted"]]
     c = {"1: added beats real and the rate right >= 90 %": bool(rate) and len(good) >= 0.9 * len(rate),
          "2: no right rate spoilt": not spoilt,
@@ -83,7 +95,10 @@ def score(rows: list[dict], said: dict[str, list[str]]) -> dict:
     return {"records": len(rows), "errors": bad, "changed": sum(r["acted"] for r in ok), "looked at for the rate": len(rate),
             "right": len(good), "not right": {k: w for k, w in rate.items() if w != "ok"}, "sinus": len(sinus),
             "sinus rate moved": sinus_moved, "sinus new alert": sinus_alarm, "undue alerts": undue, "true alerts lost": lost,
-            "false alerts gone": sum(a.get("lost") == "false" for a in v.values()),
+            "false alerts gone": sum(q.startswith("lost:") and w == "false" for a in v.values() for q, w in a.items()),
+            "fewer than four beats had been found": [key(r) for r in ok if r["acted"] and r["old"]["n"] < 4],
+            "last alert gone": [key(r) for r in ok if r["old"]["al"] and not r["new"]["al"]],
+            "farther, GE counted the spikes": [k for k, a in v.items() if a.get("ge") == "spikes"],
             "PTB-XL rates changed": [(key(r), r["old"]["hr"], r["new"]["hr"], r["ge"]) for r in ptb], "farther from GE": worse,
             "stray": stray, "conditions": c, "accepted": all(c.values())}
 
