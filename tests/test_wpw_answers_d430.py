@@ -43,7 +43,9 @@ def test_only_the_beat_and_the_answer_are_kept(site, tmp_path):
     aid = _analyse(a)
     assert a.post(f"/api/analysis/{aid}/wpw", json={"answer": "yes"}).json() == {"status": "recorded"}
     raw = (tmp_path / "fb" / "wpw.jsonl").read_bytes()
-    assert b"beat" not in raw and b"yes" not in raw                      # encrypted on the disk
+    # Encrypted on the disk. With the quotes: the bare letters turn up in the random text of a token now and then (3 % of the
+    # runs; one of them stopped a release), a quote never does.
+    assert raw.startswith(b"gAAAA") and b'"beat"' not in raw and b'"yes"' not in raw and b'"' not in raw
     r = a.get("/api/learning/wpw")
     assert r.headers["cache-control"] == "no-store"
     rows = [json.loads(x) for x in r.text.splitlines()]
