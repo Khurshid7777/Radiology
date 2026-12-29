@@ -744,6 +744,10 @@ NO_QRS_BLUNT = 0.36           # ... but 250 still when the steep part is this sm
 #                               0.04-0.60 (44 of 50 under it), small complexes of living ones 0.29-0.88 (14 of 16 above it)
 NO_QRS_UV_ONE = 75.0          # ... one living lead
 NO_QRS_LIVING_UV = 30.0       # a lead that moves less than this (0.1-99.9 % of its samples) is off: noise
+NO_QRS_SEVERAL = True         # D438
+NO_QRS_UV_THIRD = 200.0       # with three living chest leads a QRS shows in several leads at once: there is none where the 2nd
+#                               largest stays under 250 or the 3rd under 200 (0 of 14,000 living records for 3 s): an artefact in one
+#                               or two leads hid a standstill
 NO_QRS_SPAN_S = 0.12
 NO_QRS_MIN_S = 3.0            # as the pause that raises the alert
 NO_QRS_NEAR_S = 0.1           # such a stretch found, a mark without a wave of that size this near is no beat, wherever it stands
@@ -785,13 +789,16 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
 
     def sizes(v, seconds):
         w = max(3, int(seconds * fs))
-        return (maximum_filter1d(v, w, axis=-1) - minimum_filter1d(v, w, axis=-1)).max(axis=0)
-    steep = sizes(filtfilt(b, a, x, axis=-1), NO_QRS_SPAN_S)
-    if chest >= 3 or (living.sum() > 1 and np.percentile(steep, 97) <= NO_QRS_BLUNT * np.percentile(sizes(x, 0.4), 97)):
-        limit = NO_QRS_UV
+        return maximum_filter1d(v, w, axis=-1) - minimum_filter1d(v, w, axis=-1)
+    every = sizes(filtfilt(b, a, x, axis=-1), NO_QRS_SPAN_S)
+    steep = every.max(axis=0)
+    if chest >= 3 and NO_QRS_SEVERAL:
+        third, second = np.sort(every, axis=0)[-3:-1]
+        quiet = (second < NO_QRS_UV) | (third < NO_QRS_UV_THIRD)
+    elif chest >= 3 or living.sum() > 1 and np.percentile(steep, 97) <= NO_QRS_BLUNT * np.percentile(sizes(x, 0.4).max(axis=0), 97):
+        quiet = steep < NO_QRS_UV
     else:
-        limit = NO_QRS_UV_FEW if living.sum() != 1 else NO_QRS_UV_ONE
-    quiet = steep < limit
+        quiet = steep < (NO_QRS_UV_FEW if living.sum() != 1 else NO_QRS_UV_ONE)
     for t0, t1 in blank_s or []:
         quiet[max(0, int(t0 * fs)):int(np.ceil(t1 * fs))] = False
     return (*_silence(quiet, fs), quiet)
