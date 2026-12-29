@@ -138,6 +138,8 @@ class Measurements(BaseModel):
     # envelope peak, not the rhythm lead's R, so shape comparisons must allow a shift (D87).
     r_peaks_recovered: list[int] = Field(default_factory=list)
     beats_by_repeat: bool = False      # D435: found by the repeat of the whole signal: the rate holds, widths and ST do not
+    no_qrs_s: float | None = None      # D437: the longest stretch, 3 s and more, without a wave of the size of a QRS in any lead
+    no_qrs_end_s: float | None = None  # ... the one that lasts to the end of the recording
     # Beats whose detection sat on an atrial pacing spike and was moved to its QRS (D98).
     atrial_paced_beats: int = 0
     intervals: Intervals = Field(default_factory=Intervals)

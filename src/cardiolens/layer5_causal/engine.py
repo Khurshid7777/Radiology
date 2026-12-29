@@ -145,7 +145,7 @@ def _standalone_codes() -> set[str]:
         "second_degree_av_block_mobitz1",  # D394
         "pacemaker_said",                  # D406: the doctor's word, not an artefact
         "possible_wpw",                    # D429: a hint of the network, not an artefact
-        "wide_rhythm_unclear", "rhythm_unread", "limited_reading",   # D435: what was read, and that it was not
+        "wide_rhythm_unclear", "rhythm_unread", "limited_reading", "flat_part",   # D435, D437: what was read, and that it was not
         "wide_complex_tachycardia", "wide_qrs_tachycardia", "ventricular_fibrillation",   # D435: "an artefact or swapped electrodes" beside them
         "paced_rhythm",                    # D414: likewise; mode B has its own gate for it (policy.decide_mode)
     }
