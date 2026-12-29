@@ -44,9 +44,15 @@ VF_REGULAR_ALERT = ("Правильная тахикардия — исключ�
                     "To'g'ri ritmli taxikardiya — JT / qorinchalar fibrillyatsiyasini istisno qilish")
 UNMEASURED_TACHYCARDIA_ALERT = ("Тахикардия, ширина QRS не измерена (исключить ЖТ)",
                                 "Taxikardiya, QRS kengligi o'lchanmadi (JT ni istisno qilish)")   # D435
-NO_QRS_ALERT = ("Комплексов QRS не видно — сразу проверьте пульс (исключить асистолию, ФЖ); если пациент в порядке — электроды",
-                ("QRS komplekslari ko'rinmaydi — darhol pulsni tekshiring (asistoliya, qorinchalar fibrillyatsiyasini istisno "
-                 "qilish); bemor yaxshi bo'lsa — elektrodlarni"))   # D437
+NO_QRS_ALERT = (("Комплексов QRS не видно — сразу проверьте пульс (исключить асистолию, ФЖ, ЖТ); если пациент в порядке — электроды",
+                 "; для файла — и единицы (мВ / мкВ)"),
+                (("QRS komplekslari ko'rinmaydi — darhol pulsni tekshiring (asistoliya, qorinchalar fibrillyatsiyasi va JT ni istisno "
+                 "qilish); bemor yaxshi bo'lsa — elektrodlarni"),
+                 "; fayl uchun — birliklarni ham (mV / µV)"))   # D437
+OPEN_SILENCE = (("Нет комплексов QRS {s:.0f} с до конца записи — сразу проверьте пульс (исключить остановку сердца); если пациент в "
+                 "порядке — электроды"),
+                ("Yozuv oxirigacha {s:.0f} s QRS komplekslari yo'q — darhol pulsni tekshiring (yurak to'xtashini istisno qilish); "
+                 "bemor yaxshi bo'lsa — elektrodlarni"))   # D437
 LONG_QT_CRITICAL_MS = 500.0   # D241: QTc (as the long-QT rule judged it) that raises the critical alert
 
 
@@ -82,6 +88,11 @@ class SafetyResult:
         return bool(self.alerts)
 
 
+def _no_qrs_words(f) -> tuple[str, str]:
+    file = any(e.feature == "units" for e in f.evidence)
+    return tuple(words + units * file for words, units in NO_QRS_ALERT)
+
+
 def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
     """Detect critical findings from findings + raw measurements (TZ §10)."""
     result = SafetyResult()
@@ -115,12 +126,12 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
                 e.feature == "beats_by_repeat" for e in findings.by_code(code).evidence):
             ru, uz = UNMEASURED_TACHYCARDIA_ALERT
         if code == "rhythm_unread" and _evidence_float(findings.by_code(code), "no_qrs_s") is not None:
-            ru, uz = NO_QRS_ALERT
+            ru, uz = _no_qrs_words(findings.by_code(code))
         add(code, ru, uz, reason=f"finding '{code}' present")
     # D437: "no signal" on a recording: 17 of 18 such real ones were VF, ventricular escape or standstill (D108 had them silent).
     unseen = findings.by_code("no_ecg_signal")
     if _evidence_float(unseen, "no_qrs_s") is not None and "ventricular_fibrillation" not in findings.codes():
-        add("rhythm_unread", *NO_QRS_ALERT, reason=f"no QRS in {_evidence_float(unseen, 'no_qrs_s')} s")
+        add("rhythm_unread", *_no_qrs_words(unseen), reason=f"no QRS in {_evidence_float(unseen, 'no_qrs_s')} s")
         unseen.critical = True
 
     # Measurement-derived critical patterns (may exist without a Layer-4 finding).
@@ -145,8 +156,10 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
     # Significant pause / asystole: longest RR gap >= 3 s (measured in Layer 3).
     if m.max_rr_ms is not None and m.max_rr_ms >= 3000:
         once = not any(a.code == "severe_bradycardia" for a in result.alerts)
-        add("ventricular_pause", "Значимая пауза / асистолия" + (slow_ru if once else ""),
-            "Muhim pauza / asistoliya" + (slow_uz if once else ""),
+        # D437: silence that lasts to the end of the recording is not over: the pulse, not a Holter
+        ru, uz = (words.format(s=m.no_qrs_s) for words in OPEN_SILENCE) if m.no_qrs_open else (
+            "Значимая пауза / асистолия" + (slow_ru if once else ""), "Muhim pauza / asistoliya" + (slow_uz if once else ""))
+        add("ventricular_pause", ru, uz,
             reason=f"max RR gap {m.max_rr_ms:.0f} ms >= 3000 ms")
 
     if not result.alerts:

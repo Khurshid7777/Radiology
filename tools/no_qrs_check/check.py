@@ -25,7 +25,7 @@ ECG = {"I": "I", "II": "II", "III": "III", "AVR": "aVR", "AVL": "aVL", "AVF": "a
 
 
 def run(sig, on: bool):
-    M.NO_QRS = on
+    M.NO_QRS = P.NO_QRS = on
     return P.run_pipeline(sig, mode="A")
 
 
@@ -37,9 +37,13 @@ def whole(r) -> list:
     return [[f.model_dump_json() for f in r.findings.findings], [repr(a) for a in r.safety.alerts], r.measurements.model_dump_json()]
 
 
+def spoke(r) -> bool:
+    return r.measurements.no_qrs_s is not None or any(e.feature == "no_qrs_s" for f in r.findings.findings for e in f.evidence)
+
+
 def real(i: int, q: dict) -> dict:
     on = run(H.load(q), True)
-    out = {"new": answer(on), "spoke": on.measurements.no_qrs_s is not None}
+    out = {"new": answer(on), "spoke": spoke(on)}
     if out["spoke"] or i % 10 == 0:
         off = run(H.load(q), False)
         out.update(old=answer(off), same=whole(on) == whole(off))
