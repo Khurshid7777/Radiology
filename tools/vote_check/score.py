@@ -10,18 +10,15 @@ verdicts.txt, one line for each record of ``view``, its words in the order asked
   lost:<code>   true / false   this alert that went was right, or was not
   ge     spikes / beats        a paced record whose old rate was half that of GE 12SL and whose new one is farther from it: GE
                                counted the spikes, or there are as many beats as GE says
-Asked: rate - where it moved by more than 5/min or two beats and more were added (of more than 80 such records, 80 drawn by a
-fixed seed, all those whose alerts changed and all in which fewer than four beats had been found). A record not looked at, or a name not asked for, stops the scoring.
+Asked: rate - of every record the change acted on. A record not looked at, or a name not asked for, stops the scoring.
 """
 from __future__ import annotations
 
 import json
-import random
 import sys
 from pathlib import Path
 
 WORDS = {"rate": ("ok", "wrong", "spoilt"), "alarm": ("due", "undue"), "lost": ("true", "false"), "ge": ("spikes", "beats")}
-LOOK_AT = 80
 
 
 def key(r: dict) -> str:
@@ -45,22 +42,17 @@ def _farther(r: dict) -> bool:
 
 
 def _ge_doubled(r: dict) -> bool:
-    return _farther(r) and "PACE" in r["dx"] and bool(r["old"]["hr"]) and 1.8 <= r["ge"] / r["old"]["hr"] <= 2.2
+    return _farther(r) and "PACE" in r["dx"] and bool(r["old"]["hr"]) and r["new"]["hr"] is not None and 1.8 <= r["ge"] / r["old"]["hr"] <= 2.2
 
 
 def questions(rows: list[dict]) -> dict[str, list[str]]:
-    out, big = {}, []
+    out = {}
     for r in sorted(_ok(rows), key=key):
         old, new = set(r["old"]["al"]), set(r["new"]["al"])
-        q = [f"alarm:{c}" for c in sorted(new - old)] + [f"lost:{c}" for c in sorted(old - new)] + ["ge"] * _ge_doubled(r)
-        if r["acted"] and (_moved(r) or r["new"]["n"] - r["old"]["n"] >= 2):
-            big.append(key(r))
+        q = ["rate"] * r["acted"] + [f"alarm:{c}" for c in sorted(new - old)] + [f"lost:{c}" for c in sorted(old - new)]
+        q += ["ge"] * _ge_doubled(r)
         if q:
             out[key(r)] = q
-    few = {key(r) for r in _ok(rows) if r["acted"] and r["old"]["n"] < 4}
-    look = big if len(big) <= LOOK_AT else random.Random(436).sample(big, LOOK_AT) + [k for k in big if k in out or k in few]
-    for k in dict.fromkeys(look):
-        out[k] = ["rate", *out.get(k, [])]
     return out
 
 

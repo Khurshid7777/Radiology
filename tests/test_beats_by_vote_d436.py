@@ -94,7 +94,7 @@ def test_a_part_of_a_tachycardia_is_not_told_as_a_calm_rate(monkeypatch):
 
 @pytest.mark.parametrize("v", [np.zeros((12, 5000)), np.random.default_rng(1).normal(0, 200, (12, 5000)), np.zeros((12, 500))])
 def test_nothing_comes_from_nothing(v):
-    for rp in (np.array([], dtype=int), np.array([900, 2400])):
+    for rp in (np.array([], dtype=int), np.array([900, 2400]), np.array([-3, 240, 5200])):    # and beyond the strip
         assert M._beats_by_vote(v, rp, 500.0, nk)[1] == 0
 
 
@@ -202,6 +202,108 @@ def test_a_short_run_is_not_hidden_in_a_calm_mean_rate():
     assert M._beats_by_vote(v, _at([b for b in beats if b[1] == "n"]), 500.0, nk)[1] == 0
 
 
+@pytest.mark.parametrize("quiet", ["start", "end"])
+def test_a_silence_at_the_edge_keeps_its_alert(quiet):
+    """Five seconds without a QRS, then five beats: 59/min without an alert. No RR shows such a pause."""
+    first = 5.2 if quiet == "start" else 0.6
+    beats = [(first + k, "w") for k in range(5)]
+    v = _draw(beats)
+    assert M._beats_by_vote(v, _at(beats)[[0, 4]], 500.0, nk)[1] == 0
+    whole = [(0.6 + k, "w") for k in range(10)]
+    assert M._beats_by_vote(_draw(whole), _at(whole)[[0, 4]], 500.0, nk)[1] == 8
+
+
+def test_beats_listed_as_spikes_are_missed_all_the_same(monkeypatch):
+    """Two of three beats of a tachycardia stood in the list of spikes, were cut out, and what was left was an even 67/min."""
+    beats = [(0.3 + 0.3 * k, "n") for k in range(32)]
+    v, every = _draw(beats, noise=0.5), _at(beats)
+    listed = [t for k, (t, _) in enumerate(beats) if k % 3]
+    monkeypatch.setattr(nk, "ecg_peaks", lambda x, sampling_rate: (None, {"ECG_R_Peaks": every[::3]}))
+    some = every[[0, 3, 9, 12, 18, 21, 27, 30]]
+    assert M._beats_by_vote(v, some, 500.0, nk, listed)[1] == 0
+
+
+def test_with_no_beat_found_there_is_nothing_to_compare_with():
+    p = [(0.4 + 0.8 * k, 170.0, 0.022) for k in range(12)]               # P waves of a standstill, no QRS at all
+    assert M._beats_by_vote(_draw([], extra=p, noise=0.5), np.array([], dtype=int), 500.0, nk)[1] == 0
+
+
+def drawn(seed):
+    """A random rhythm of known beats, a part of them found: (signal, beats found, spikes listed, true beats)."""
+    r, fs = np.random.default_rng(seed), 500
+    rate, t = r.uniform(40, 190), np.arange(5000) / fs
+    at = np.arange(r.uniform(0.15, 0.5), 9.85, 60 / rate)
+    at = at + r.choice([0, 0.03, 0.12]) * r.normal(0, 1, len(at)) * 60 / rate
+    at = np.sort(at[(at > 0.12) & (at < 9.88)])
+    kind = np.where(r.random(len(at)) < r.choice([0, 0.4, 1]), "w", "n")
+    keep = np.ones(len(at), bool)                                        # a pause: these did not come
+    if r.random() < 0.5:
+        a = int(r.integers(0, len(at)))
+        keep[a:a + int(r.integers(2, max(3, len(at))))] = False
+    v = np.random.default_rng(seed + 1).normal(0, r.choice([0.5, 4]), (12, 5000))
+    axis = {k: a * r.uniform(0.5, 1.5, 12) * (r.random(12) > 0.15) for k, a in (("n", NARROW), ("w", WIDE))}
+    height, late, broad = r.choice([0.05, 0.2, 0.45]), r.uniform(0.24, 0.42), r.uniform(0.03, 0.06)
+    for a, k in zip(at[keep], kind[keep], strict=True):
+        w = 0.012 if k == "n" else 0.03
+        v += np.outer(axis[k], np.exp(-0.5 * ((t - a) / w) ** 2) - height * np.exp(-0.5 * ((t - a - late) / broad) ** 2))
+    paced = r.random() < 0.4
+    lead = np.sign(axis["n"]) * (r.uniform(50, 250) if paced or r.random() < 0.7 else 0)
+    for a in at:                                                         # a spike or a P wave before each, come or not
+        v += np.outer(lead, np.exp(-0.5 * ((t - a + (0.06 if paced else 0.16)) / (0.006 if paced else 0.022)) ** 2))
+    true = np.round(at[keep] * fs).astype(int)
+    found = np.sort(r.choice(true, min(len(true), int(r.integers(0, max(1, len(true)) + 1))), replace=False))
+    listed = list(at - 0.06) if paced else []
+    listed += [a for a in at[keep] if r.random() < r.choice([0, 0, 0.5])]
+    return v, found, sorted(listed), true
+
+
+def outcome(seed, ask=None):
+    """What became of it. "danger": a pause of two seconds is covered, or more than 110/min told as 100 and less."""
+    v, found, listed, true = drawn(seed)
+    out, n = (ask or M._beats_by_vote)(v, found, 500.0, nk, listed)
+    if not n:
+        return "left alone"
+    silence = [np.diff(np.r_[0, np.sort(b), 5000]).max() / 500 for b in (true, out)]
+    rate = [30000 / np.mean(np.diff(np.sort(b))) for b in (true, out)]
+    if (silence[0] >= 2 and silence[1] < silence[0] - 0.7) or (rate[0] > 110 and rate[1] <= 100):
+        return "danger"
+    if any(np.abs(true - b).min() > 40 for b in out):
+        return "false beats"
+    return "all found" if len(out) == len(true) else "incomplete"
+
+
+@pytest.mark.parametrize("seed,what", [
+    (102762, "left alone"), (100180, "left alone"),                      # none found: nothing to compare with
+    (103963, "left alone"), (104710, "left alone"),                      # the steepness of the beats found, of the whole signal
+    (103943, "left alone"),                                              # their height, of the whole signal
+    (100495, "left alone"), (102319, "left alone"),                      # what is left on the signal without its spikes
+    (100022, "left alone"), (103854, "left alone"),                      # ... and near a beat
+    (100014, "all found"), (100385, "all found"),                        # a T is not left over
+    (100108, "left alone"), (100234, "left alone"),                      # the rhythm must be more even
+    (100562, "all found"), (104450, "all found"),                        # a T is not added
+    (100019, "all found"), (100116, "all found"),                        # one lead or two are not enough
+    (100259, "left alone"), (100763, "left alone")])                     # hardly any found, and what is shown is no rhythm
+def test_a_rhythm_on_which_one_rule_decides(seed, what):
+    """Found among 5,444 drawings: without the rule named a pause is covered, a wave added or a true beat refused."""
+    assert outcome(seed) == what
+
+
+def test_no_pause_is_covered_and_no_fast_rhythm_told_as_a_calm_one():
+    got = [outcome(seed) for seed in range(300)]
+    assert "danger" not in got and got.count("all found") >= 30 and got.count("false beats") <= 9
+
+
+def test_the_spikes_are_handed_over(monkeypatch):
+    got = {}
+
+    def ask(signal, rpeaks, fs, nk, spikes_s=None):
+        got["spikes"] = spikes_s
+        return rpeaks, 0
+    monkeypatch.setattr(M, "_beats_by_vote", ask)
+    M.measure(_record(_draw(MIXED)), pacing_spikes_s=[1.25, 2.5])
+    assert got["spikes"] == [1.25, 2.5]
+
+
 def _score():
     import importlib.util
     from pathlib import Path
@@ -221,8 +323,8 @@ def test_the_score_asks_what_was_agreed_and_fails_on_each_condition():
     s = _score()
     rows = [_row(f"r{k}") for k in range(6000)] + [_row("a", 40, 60, 5, 4, ["ventricular_pause"], []), _row("b", 60, 64, 10, 1),
                                                    _row("c", 70, 90, 10, 3, [], ["ventricular_tachycardia"])]
-    assert s.questions(rows) == {"x a": ["rate", "lost:ventricular_pause"], "x c": ["rate", "alarm:ventricular_tachycardia"]}
-    fine = {"x a": ["ok", "false"], "x c": ["ok", "due"]}
+    assert s.questions(rows) == {"x a": ["rate", "lost:ventricular_pause"], "x b": ["rate"], "x c": ["rate", "alarm:ventricular_tachycardia"]}
+    fine = {"x a": ["ok", "false"], "x b": ["ok"], "x c": ["ok", "due"]}
     assert s.score(rows, fine)["accepted"]
     for bad in ({"x a": ["spoilt", "false"]}, {"x a": ["wrong", "false"]}, {"x a": ["ok", "true"]}):
         assert not s.score(rows, {**fine, **bad})["accepted"]
@@ -239,4 +341,18 @@ def test_the_score_asks_what_was_agreed_and_fails_on_each_condition():
     assert not s.score([*rows, _row("q", same=False)], fine)["accepted"]
     assert not s.score([*rows, _row("t", 60, 70, 10, 2, sinus=True)], {**fine, "x t": ["ok"]})["accepted"]
     many = [_row(f"m{k}", 40, 60, 5, 4) for k in range(200)]
-    assert sum("rate" in q for q in s.questions([*rows, *many]).values()) in range(80, 83)
+    assert sum("rate" in q for q in s.questions([*rows, *many]).values()) == 203                 # every one, no sample
+    said = {**fine, **{f"x m{k}": ["ok"] for k in range(200)}}
+    assert s.score([*rows, *many], said)["accepted"] and s.score([*rows, *many], {**said, "x m1": ["wrong"]})["accepted"]
+    assert not s.score([*rows, *many], {**said, "x m1": ["spoilt"]})["accepted"]               # one in two hundred, but was right
+    none = _row("u", 60, 60, 10, 1, ge=120.0, dx=["PACE"])
+    none["new"]["hr"] = None                                              # a rate that went is no matter of the spikes
+    assert s.questions([*rows, none])["x u"] == ["rate"] and not s.score([*rows, none], {**fine, "x u": ["ok"]})["accepted"]
+    new = [_row(f"n{k}", 60, 62, 10, 1, [], ["ventricular_pause"]) for k in range(2)]
+    assert not s.score([*rows, *new], {**fine, "x n0": ["ok", "undue"], "x n1": ["ok", "undue"]})["accepted"]       # 2 of 6005
+    assert s.score([*rows, new[0]], {**fine, "x n0": ["ok", "undue"]})["accepted"]
+    calm = _row("s", 60, 62, 10, 1, [], ["ventricular_pause"], sinus=True)
+    assert not s.score([*rows, calm], {**fine, "x s": ["ok", "due"]})["accepted"]                # labelled sinus only
+    broken = [{"db": "x", "name": f"e{k}", "error": "ValueError: x", "only with the change": False} for k in range(40)]
+    assert s.score([*rows, *broken[:20]], fine)["accepted"] and not s.score([*rows, *broken], fine)["accepted"]
+    assert not s.score([*rows, {**broken[0], "only with the change": True}], fine)["accepted"]
