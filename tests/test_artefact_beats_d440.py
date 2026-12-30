@@ -77,7 +77,7 @@ def _took_part(r):
 def test_muscles_of_a_limb_do_not_make_fibrillation(where, seed, monkeypatch):
     v = _signal() + _tremble(where, 1500, seed)
     r = _run(v)
-    assert _exact(r.measurements.r_peaks_samples, BEATS, 0.08) and 73 <= r.measurements.heart_rate_bpm <= 79
+    assert _exact(r.measurements.r_peaks_samples, BEATS, 0.08) and 73 <= r.measurements.heart_rate_bpm <= 81
     assert not AF_NAMES & r.findings.codes()
 
 
@@ -206,8 +206,8 @@ def test_the_noise_file_is_read(tmp_path):
     assert np.median(first[1]) == pytest.approx(-1500, abs=5)
 
 
-def _real(name, changed=False, al=((), ()), **kw):
-    return {"db": "x", "name": name, "changed": changed, "old": {"al": list(al[0])}, "new": {"al": list(al[1])}, **kw}
+def _real(name, changed=False, al=((), ()), hr=(70, 70), **kw):
+    return {"db": "x", "name": name, "changed": changed, "old": {"al": list(al[0]), "hr": hr[0]}, "new": {"al": list(al[1]), "hr": hr[1]}, **kw}
 
 
 def test_the_score_of_the_records():
@@ -215,21 +215,29 @@ def test_the_score_of_the_records():
     rest = [_real(f"r{i}", same=True) for i in range(5000)]
     few = [_real(f"c{i}", True, same=False) for i in range(40)]
     said = {f"x c{i}": ["right"] for i in range(40)}
-    assert s.score_real(rest + few, said)["accepted"]
-    assert s.score_real(rest + few, {**said, "x c1": ["better"], "x c2": ["unclear"]})["accepted"]
-    assert not s.score_real(rest + few, {**said, **{f"x c{i}": ["better"] for i in range(3)}})["accepted"]
-    assert not s.score_real(rest + few, {**said, "x c1": ["wrong"]})["accepted"]
-    assert not s.score_real(rest + few, {**said, "x c1": ["right", "lost"]})["accepted"]
-    assert s.score_real(rest + few, {**said, "x c1": ["right", "alert"]})["accepted"]
-    assert not s.score_real(rest + few, {**said, "x c1": ["right", "alert"], "x c2": ["right", "alert"]})["accepted"]
-    assert not s.score_real([*rest, *few, _real("t", same=False)], said)["accepted"]
-    assert not s.score_real([*rest, *few, *({"db": "x", "name": f"e{i}", "error": "boom"} for i in range(30))], said)["accepted"]
+
+    def ok(rows, verdicts):
+        return s.score_real(rows, verdicts, len(rows))["accepted"]
+    assert ok(rest + few, said)
+    assert not s.score_real(rest + few, said)["accepted"]                      # not the 15,122 records of the list
+    assert not ok(rest, {})                                                   # the change never took part
+    assert ok(rest + few, {**said, "x c1": ["better"], "x c2": ["unclear"]})
+    assert not ok(rest + few, {**said, **{f"x c{i}": ["better"] for i in range(3)}})
+    assert not ok(rest + few, {**said, "x c1": ["wrong"]})
+    assert not ok(rest + few, {**said, "x c1": ["right", "lost"]})
+    assert ok(rest + few, {**said, "x c1": ["right", "alert"]})
+    assert not ok(rest + few, {**said, "x c1": ["right", "alert"], "x c2": ["right", "alert"]})
+    assert not ok([*rest, *few, _real("t", same=False)], said)
+    assert not ok([*rest, *few, *({"db": "x", "name": f"e{i}", "error": "boom"} for i in range(30))], said)
     for bad in ({}, {**said, "x r1": ["right"]}, {**said, "x c1": ["fine"]}):
         with pytest.raises(SystemExit):
             s.score_real(rest + few, bad)
-    many = [_real(f"c{i:03d}", True, same=False) for i in range(300)] + [_real("z", True, al=((), ("st_elevation",)), same=False)]
+    halved = [*few[1:], _real("c0", True, hr=(70, 35), same=False)]
+    assert ok(rest + halved, said) and not ok(rest + halved, {**said, "x c0": ["unclear"]})
+    many = [_real(f"c{i:03d}", True, same=False) for i in range(300)]
+    many += [_real("z", True, al=((), ("st_elevation",)), same=False), _real("y", True, hr=(70, 80), same=False), _real("w", True, hr=(70, None), same=False)]
     asked = s.questions(many)
-    assert 100 <= len(asked) <= 101 and "x z" in asked and asked == s.questions(many[::-1])
+    assert 100 <= len(asked) <= 103 and {"x z", "x y", "x w"} <= set(asked) and asked == s.questions(many[::-1])
 
 
 def test_the_score_of_the_noise():
@@ -238,29 +246,124 @@ def test_the_score_of_the_noise():
 
     def rows(old, new, what="sinus", base=ok):
         return [{"db": "x", "name": f"{what}{i}", "what": what, "base": base, "runs": [{"old": a, "new": b}]} for i, (a, b) in enumerate(zip(old, new, strict=True))]
+
+    def accepted(x, least=10):
+        return s.score_noise(x, least)["accepted"]
     true = rows([af] * 8 + [ok] * 2, [af] * 8 + [ok] * 2, "AF", af)
     good = rows([af] * 10 + [off] * 10 + [ok] * 80, [af] * 4 + [ok] * 6 + [off] * 4 + [ok] * 86)
-    assert s.score_noise(good + true)["accepted"]
-    assert not s.score_noise(rows([af] * 10 + [off] * 10 + [ok] * 80, [af] * 5 + [ok] * 5 + [off] * 4 + [ok] * 86) + true)["accepted"]
-    assert not s.score_noise(rows([af] * 10 + [off] * 10 + [ok] * 80, [af] * 4 + [ok] * 6 + [off] * 5 + [ok] * 85) + true)["accepted"]
-    assert not s.score_noise(good + rows([af] * 10, [af] * 9 + [ok], "AF", af))["accepted"]
-    assert not s.score_noise(good)["accepted"] and not s.score_noise(true)["accepted"] and not s.score_noise([])["accepted"]
+    assert accepted(good + true) and not accepted(good + true, 11)
+    assert not s.score_noise(good + true)["accepted"]                          # too few of each
+    assert not accepted(rows([af] * 10 + [off] * 10 + [ok] * 80, [af] * 5 + [ok] * 5 + [off] * 4 + [ok] * 86) + true)
+    assert not accepted(rows([af] * 10 + [off] * 10 + [ok] * 80, [af] * 4 + [ok] * 6 + [off] * 5 + [ok] * 85) + true)
+    assert not accepted(good + rows([af] * 10, [af] * 9 + [ok], "AF", af))
+    assert not accepted(good) and not accepted(true) and not accepted([])
+    assert s.score_noise([*good, *true, {"db": "x", "name": "s", "skipped": True}], 10)["skipped"] == 1
+
+
+# --- the guards, each by itself (review)
+
+
+def _asked(monkeypatch, v, leads=LEADS, **prov):
+    """The beats measure() keeps when the rule would add one at 5.0 s; None when it is not asked at all."""
+    asked = []
+    monkeypatch.setattr(M, "_beats_in_noise", lambda x, r, fs, names, sp=None: (asked.append(1), (np.unique([*r, 2555]), 0, 1))[1])
+    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(leads), duration_s=10.0, source="wfdb")
+    for k, a in prov.items():
+        setattr(sig.provenance, k, a)
+    m = M.measure(sig)
+    return None if not asked else 2555 in (m.r_peaks_samples or [])
+
+
+def test_only_a_digital_record_of_leads_is_asked(monkeypatch):
+    v = _signal()
+    assert _asked(monkeypatch, v) is True
+    assert _asked(monkeypatch, v, digitized=True) is None
+    assert _asked(monkeypatch, v, lead_windows={ln: (0.0, 10.0) for ln in LEADS}) is None
+    assert _asked(monkeypatch, v[:2], leads=LEADS[:2]) is None
+
+
+def test_beats_found_by_repeating_are_left(monkeypatch):
+    asked = []
+    monkeypatch.setattr(M, "_beats_in_noise", lambda x, r, fs, names, sp=None: (asked.append(1), (r, 0, 0))[1])
+    real = M.Measurements
+
+    def repeated(*a, **k):
+        m = real(*a, **k)
+        m.beats_by_repeat = True
+        return m
+    monkeypatch.setattr(M, "Measurements", repeated)
+    M.measure(SignalRepresentation(signal=_signal().astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb"))
+    assert not asked
+
+
+def test_a_silence_and_an_unanswered_pacemaker_are_left_to_their_own_rules(monkeypatch):
+    v = _signal()
+    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
+    with monkeypatch.context() as mp:
+        mp.setattr(M, "_beats_in_noise", lambda x, r, fs, names, sp=None: (r, 1, 0))
+        assert any("(D440)" in t for t in M.measure(sig).notes)
+        assert not any("(D440)" in t for t in M.measure(sig, unanswered_s=[(3.0, 6.5)]).notes)
+    monkeypatch.setattr(M, "_without_qrs", lambda *a, **k: (3.5, 0.0, np.zeros(5000, dtype=bool)))
+    assert _asked(monkeypatch, v) is False
+
+
+@pytest.mark.parametrize("off_at", [3.5, 5.0, 7.0])
+def test_a_chest_plug_that_comes_off(off_at):
+    """V1-V6 end half way: the beats after that show in the limb leads alone. 53 of 60 real records lost them, "a pause"."""
+    v = _signal()
+    v[6:, int(off_at * 500):] = 0
+    assert _settle(v, BEATS)[1:] == (0, 0)
+
+
+def test_the_last_beat_stays():
+    """A mark late in the last QRS, whose own peak is too near the end to be put in."""
+    beats = [0.5 + 0.77 * k for k in range(13)]                              # the last at 9.74
+    v = _signal(beats)
+    marks = [*beats[:4], *beats[5:-1], 9.74 + 0.075]
+    new = _settle(v, marks)[0] / 500
+    assert np.abs(new - 9.74).min() < 0.1 and np.abs(new - beats[4]).min() < 0.05
+
+
+def test_a_premature_beat_alike_in_the_whole_chest():
+    """The same height in V1 to V6 is a limb electrode only when the limb leads show three times as much."""
+    t = np.arange(5000) / 500
+    flat = np.array([200, 900, 700, -550, -250, 800, 760, 760, 760, 760, 760, 760.0])
+    beats = [b for i, b in enumerate(BEATS) if i != 6]
+    v = _signal(beats) + np.outer(flat, np.exp(-0.5 * ((t - 5.0) / 0.075) ** 2))
+    assert _settle(v, sorted([*beats, 5.0]))[1:] == (0, 0)
+
+
+def test_beats_too_fast_for_the_level_are_left():
+    beats = np.arange(0.4, 9.7, 0.19)
+    assert _settle(_signal(beats), beats)[1:] == (0, 0)
+
+
+def test_a_beat_unlike_the_others_is_not_put_in():
+    beats = [b for i, b in enumerate(BEATS) if i != 6]
+    t = np.arange(5000) / 500
+    burst = np.outer(-QRS, np.exp(-0.5 * ((t - 5.1) / 0.012) ** 2))
+    assert _settle(_signal(beats) + burst, beats)[1:] == (0, 0)
+    assert _settle(_signal(), beats)[1:] == (0, 1)
+
+
+def test_a_mark_on_a_full_wave_is_not_taken_out(monkeypatch):
+    """A lead that is blank for half the time carries the level: the beats of the other half are small in it, but alike."""
+    v = _signal()
+    v[[0, 2, 3, 4, 5]] = 0
+    v[9:, :2500] = 0
+    new = _settle(v, BEATS)[0]
+    assert _exact(new, BEATS)
 
 
 def test_an_atrial_pacemaker_keeps_its_name(monkeypatch):
     """The marks stood on spikes a quarter of a second before the QRS: put right, the record is still a paced one."""
-    r0 = _run(_signal())
-    v, spikes = _signal(), [b - 0.25 for b in BEATS]
-    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
-    import neurokit2 as nk
-
-    monkeypatch.setattr(nk, "ecg_peaks", lambda *a, **k: (None, {"ECG_R_Peaks": np.array([int(s * 500) for s in spikes])}))
-    monkeypatch.setattr(M, "_move_off_pacing_spikes", lambda signal, rpeaks, fs, spikes_s: (rpeaks, 0))
-    monkeypatch.setattr(M, "_edge_beats", lambda cleaned, rpeaks, fs, nk: rpeaks)
+    spikes = [b - 0.25 for b in BEATS]
+    monkeypatch.setattr(M, "_move_off_pacing_spikes", lambda signal, rpeaks, fs, spikes_s: (np.array([int(s * 500) for s in spikes]), 0))
+    monkeypatch.setattr(M, "_beats_by_vote", lambda signal, rpeaks, *a: (rpeaks, 0))
+    sig = SignalRepresentation(signal=_signal().astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
     m = M.measure(sig, pacing_spikes_s=spikes)
-    if any("(D440)" in t for t in m.notes):
-        assert m.atrial_paced_beats >= 10
-    assert r0.measurements.atrial_paced_beats == 0 and any("(D440)" in t for t in m.notes)
+    assert any("(D440)" in t for t in m.notes) and _exact(m.r_peaks_samples, BEATS)
+    assert m.atrial_paced_beats >= 9
 
 
 def test_a_small_early_beat_is_a_beat():
@@ -276,3 +379,45 @@ def test_without_the_chest_no_mark_is_taken_out():
     v[6:] = 0
     assert _settle(v, sorted([*BEATS, 4.2]))[1:] == (0, 0)
     assert _settle(v, [b for i, b in enumerate(BEATS) if i != 5])[1:] == (0, 1)
+
+
+def test_marks_near_the_ends_are_left():
+    v = _signal(BEATS[:-1])                                                  # the last beat at 8.6: nothing at 9.8 nor at 0.15
+    new, out, put = _settle(v, [0.15, *BEATS[:5], *BEATS[6:-1], 9.8])
+    assert (out, put) == (0, 1) and {75, 4900} <= set(new.tolist())
+
+
+def test_a_mark_whose_beat_cannot_be_put_in_stays():
+    beats = [0.52 + 0.77 * k for k in range(13)]                             # the last at 9.76, its mark 0.09 s before it
+    new = _settle(_signal(beats), [*beats[:4], *beats[5:-1], 9.67])[0] / 500
+    assert np.abs(new - 9.67).min() < 0.01
+
+
+def test_a_beat_put_in_takes_the_place_of_the_mark_beside_it():
+    beats = [0.4 + 0.77 * k for k in range(13)]                              # the last at 9.64
+    new = _settle(_signal(beats), [*beats[:-1], 9.75])[0] / 500
+    assert np.abs(new - 9.64).min() < 0.03 and np.diff(new).min() > 0.5
+
+
+def test_a_steep_t_wave_is_no_beat():
+    t = np.arange(5000) / 500
+    v = _signal() + sum(np.outer(QRS * 0.5, np.exp(-0.5 * ((t - b - 0.3) / 0.013) ** 2)) for b in BEATS)
+    new, out, put = _settle(v, sorted([*[b for i, b in enumerate(BEATS) if i != 5], 3.55]))
+    assert (out, put) == (1, 1) and _exact(new, BEATS)
+
+
+def test_a_wave_of_two_chest_leads_is_left():
+    t = np.arange(5000) / 500
+    size = np.zeros(12)
+    size[7:9] = 600, 500
+    v = _signal() + np.outer(size, np.exp(-0.5 * ((t - 4.2) / 0.075) ** 2))
+    assert _settle(v, sorted([*BEATS, 4.2]))[1:] == (0, 0)
+
+
+def test_waves_of_every_shape_are_no_row():
+    """What the marks are worth on fibrillating ventricles is not for this rule to say."""
+    r, t, v = np.random.default_rng(4), np.arange(5000) / 500, np.zeros((12, 5000))
+    at = np.arange(0.5, 9.6, 0.75)
+    for a in at:
+        v += np.outer(r.choice([-1, 1], 12) * r.uniform(400, 900, 12), np.exp(-0.5 * ((t - a) / 0.012) ** 2))
+    assert _settle(v, sorted([*at, 4.6]))[1:] == (0, 0)

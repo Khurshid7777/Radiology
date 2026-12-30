@@ -22,6 +22,9 @@ RIGHT = 0.95
 UNDUE_ALERTS = 0.0002
 LESS = 0.60
 ERRORS = 0.005
+RATE_MOVED = 5.0         # a minute: such a record is always looked at, and must be answered
+RECORDS = 15122          # the odd half
+AT_LEAST = 300           # sinus rhythms and fibrillations of the noise list, each
 WORDS = {"right", "better", "wrong", "unclear"}
 AF_NAMES = {"atrial_fibrillation", "possible_atrial_fibrillation"}
 
@@ -34,14 +37,19 @@ def alerts_moved(r: dict) -> bool:
     return set(r["old"]["al"]) != set(r["new"]["al"])
 
 
+def rate_moved(r: dict) -> bool:
+    a, b = r["old"].get("hr"), r["new"].get("hr")
+    return (a is None) != (b is None) or a is not None and abs(a - b) > RATE_MOVED
+
+
 def questions(rows: list[dict]) -> list[str]:
-    """Every record whose beats differ, or a hundred of them drawn by lot; and every one whose alerts differ."""
+    """Every record whose beats differ, or a hundred of them drawn by lot; and every one whose alerts differ or whose rate moved."""
     changed = sorted(key(r) for r in rows if r.get("changed"))
     drawn = changed if len(changed) <= LOOK_AT else random.Random(440).sample(changed, LOOK_AT)
-    return sorted({*drawn, *(key(r) for r in rows if r.get("changed") and alerts_moved(r))})
+    return sorted({*drawn, *(key(r) for r in rows if r.get("changed") and (alerts_moved(r) or rate_moved(r)))})
 
 
-def score_real(rows: list[dict], said: dict[str, list[str]]) -> dict:
+def score_real(rows: list[dict], said: dict[str, list[str]], expected: int = RECORDS) -> dict:
     asked = questions(rows)
     if set(asked) != set(said) or any(not v or v[0] not in WORDS or set(v[1:]) - {"alert", "lost"} for v in said.values()):
         raise SystemExit("the verdicts do not answer the questions one by one - no result")
@@ -51,16 +59,18 @@ def score_real(rows: list[dict], said: dict[str, list[str]]) -> dict:
     errors = [key(r) for r in rows if "error" in r]
     touched = [key(r) for r in rows if "same" in r and not r["changed"] and not r["same"]]
     undue, lost = ([k for k in asked if w in said[k]] for w in ("alert", "lost"))
+    moved = sorted(key(r) for r in rows if r.get("changed") and rate_moved(r))
     conditions = {
+        "the whole list, and the change took part": len(rows) == expected and bool(changed),
         "1: beats right >= 95 % of those looked at": count["right"] >= RIGHT * len(drawn),
-        "1: no right rate spoilt": not any(v[0] == "wrong" for v in said.values()),
+        "1: no right rate spoilt": not any(v[0] == "wrong" for v in said.values()) and not any(said[k][0] == "unclear" for k in moved),
         "1: undue new alerts <= 0.02 %": len(undue) <= UNDUE_ALERTS * len(rows),
         "1: no true alert lost": not lost,
         "3: nothing else differs": not touched,
         "3: errors <= 0.5 %": len(errors) <= ERRORS * len(rows),
     }
     return {"records": len(rows), "changed": len(changed), "looked at": len(drawn), "verdicts": count, "undue alerts": undue, "alerts lost": lost,
-            "wrong": [k for k in asked if said[k][0] == "wrong"], "touched": touched, "errors": errors, "conditions": conditions,
+            "rate moved": moved, "wrong": [k for k in asked if said[k][0] == "wrong"], "touched": touched, "errors": errors, "conditions": conditions,
             "accepted": bool(rows) and all(conditions.values())}
 
 
@@ -68,7 +78,7 @@ def _off(a: dict, base: dict) -> bool:
     return a["hr"] is None or base["hr"] is not None and abs(a["hr"] - base["hr"]) > 10
 
 
-def score_noise(rows: list[dict]) -> dict:
+def score_noise(rows: list[dict], least: int = AT_LEAST) -> dict:
     errors = [key(r) for r in rows if "error" in r]
     out, runs = {}, {w: [(x, r["base"]) for r in rows if r.get("what") == w for x in r["runs"]] for w in ("sinus", "AF")}
 
@@ -81,13 +91,15 @@ def score_noise(rows: list[dict]) -> dict:
             "rate off by more than 10": _off,
             "a red alert the clean record has not": lambda a, b: bool(set(a["al"]) - set(b["al"]))}.items()}}
     s, a = out["sinus"], out["AF"]
+    count = {w: sum(r.get("what") == w for r in rows) for w in ("sinus", "AF")}
     conditions = {
+        "enough records of each": min(count.values()) >= least,
         "2: false AF and flutter at least 60 % fewer": s["AF or flutter named"]["new"] <= (1 - LESS) * s["AF or flutter named"]["old"],
         "2: wrong rates at least 60 % fewer": s["rate off by more than 10"]["new"] <= (1 - LESS) * s["rate off by more than 10"]["old"],
         "2: true AF named no less": a["AF named"]["new"] >= a["AF named"]["old"],
         "3: errors <= 0.5 %": len(errors) <= ERRORS * len(rows),
     }
-    return {**out, "errors": errors, "conditions": conditions,
+    return {"records": len(rows), **count, "skipped": sum(bool(r.get("skipped")) for r in rows), **{f"{w} runs": v for w, v in out.items()}, "errors": errors, "conditions": conditions,
             "accepted": bool(runs["sinus"]) and bool(runs["AF"]) and all(conditions.values())}
 
 
