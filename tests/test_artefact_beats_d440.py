@@ -387,10 +387,46 @@ def test_marks_near_the_ends_are_left():
     assert (out, put) == (0, 1) and {75, 4900} <= set(new.tolist())
 
 
-def test_a_mark_whose_beat_cannot_be_put_in_stays():
-    beats = [0.52 + 0.77 * k for k in range(13)]                             # the last at 9.76, its mark 0.09 s before it
-    new = _settle(_signal(beats), [*beats[:4], *beats[5:-1], 9.67])[0] / 500
-    assert np.abs(new - 9.67).min() < 0.01
+def test_near_the_end_a_mark_gives_its_place_to_the_beat_beside_it():
+    beats = [0.52 + 0.77 * k for k in range(13)]                             # the last at 9.76, its mark 0.12 s before it
+    new = _settle(_signal(beats), [*beats[:4], *beats[5:-1], 9.64])[0] / 500
+    assert np.abs(new - 9.76).min() < 0.03 and np.abs(new - 9.64).min() > 0.08 and len(new) == len(beats)
+
+
+def test_a_mark_on_a_beat_that_is_cut_off_stays():
+    """The record ends in the upstroke of a broad QRS: its mark has no peak beside it (PTB-XL 07603)."""
+    beats = [0.43 + 0.8 * k for k in range(12)]
+    v = _signal([], [*beats, 10.03])
+    new = _settle(v, [*beats[:4], *beats[5:], 9.96])[0] / 500
+    assert np.abs(new - 9.96).min() < 0.01
+
+
+@pytest.mark.parametrize("before", [0.16, 0.25])
+def test_p_waves_marked_for_beats_go_to_the_last(before):
+    """The recording ends after the last P wave: with the others moved to their beats, that mark was left as a beat."""
+    beats = [0.7 + 0.8 * k for k in range(12)]                               # the next would be at 10.3 (its P wave at 9.9 is drawn)
+    t = np.arange(5000) / 500
+    v = _signal(beats) + np.outer(P_WAVE, np.exp(-0.5 * ((t - 9.86) / 0.025) ** 2))
+    new = _settle(v, [*[b - before for b in beats], 9.86])[0]
+    assert _exact(new, beats) and new.max() < 9.7 * 500
+    kept = _settle(v, [*beats[:3], *beats[4:], 9.86])[0] / 500               # no such row: the mark stays
+    assert np.abs(kept - 9.86).min() < 0.01
+
+
+def test_two_beats_very_close_are_two_beats():
+    """A broad tachycardia with beats 0.25 s apart: the beat put in drove out the mark of the next one (PTB-XL 20877)."""
+    beats = [0.5, 1.0, 1.5, 2.1, 2.7, 3.2, 3.65, 3.9, 4.5, 5.0, 5.6, 6.2, 6.7, 7.3, 8.0, 8.6, 9.2]
+    marks = [b - 0.045 for b in beats if b != 3.65]
+    new, out, put = _settle(_signal(beats), marks)
+    assert (out, put) == (0, 1) and all(np.abs(new / 500 - b).min() < 0.06 for b in beats)
+
+
+def test_beside_an_artefact_like_a_beat_nothing_is_put_in():
+    """A jump in all leads was marked, the beat 0.3 s after it was not: with both, the rate went from 59 to 65."""
+    t = np.arange(5000) / 500
+    jump = np.outer(np.r_[QRS[:6] * -0.6, np.full(6, 700)], np.exp(-0.5 * ((t - 5.08) / 0.012) ** 2))
+    marks = [b for i, b in enumerate(BEATS) if i != 6]
+    assert _settle(_signal() + jump, sorted([*marks, 5.08]))[1:] == (0, 0)
 
 
 def test_a_beat_put_in_takes_the_place_of_the_mark_beside_it():
@@ -421,3 +457,30 @@ def test_waves_of_every_shape_are_no_row():
     for a in at:
         v += np.outer(r.choice([-1, 1], 12) * r.uniform(400, 900, 12), np.exp(-0.5 * ((t - a) / 0.012) ** 2))
     assert _settle(v, sorted([*at, 4.6]))[1:] == (0, 0)
+
+
+@pytest.mark.parametrize("kind", ["noise", "alike", "drift"])
+def test_a_chest_plug_that_comes_off_and_leaves_noise(kind):
+    """The leads that are off carry noise, not zeros: 20 of 25 real records lost half of their beats."""
+    r, v, n = np.random.default_rng(2), _signal(), 2500
+    v[6:, n:] = {"noise": r.normal(0, 30, (6, n)), "alike": np.tile(r.normal(0, 60, n), (6, 1)),
+                 "drift": 200 * np.sin(2 * np.pi * np.outer(np.linspace(0.3, 0.8, 6), np.arange(n) / 500))}[kind]
+    assert _settle(v, BEATS)[1:] == (0, 0)
+
+
+def test_alternating_small_beats_are_beats():
+    """Every second beat a third as high (120 a minute): they were taken out, "sinus rhythm 60"."""
+    v = _signal(BEATS) + 0.3 * _signal([b + 0.4 for b in BEATS[:-1]], noise=0.0)
+    marks = sorted([*BEATS, *(b + 0.4 for b in BEATS[:-1])])
+    assert _settle(v, marks)[1:] == (0, 0)
+
+
+def test_an_outflow_premature_beat_is_no_leg_artefact():
+    """Tall in II, III and aVF and the same in the whole chest: the leg would show in the chest with the other sign."""
+    t = np.arange(5000) / 500
+    wave = np.exp(-0.5 * ((t - 5.0) / 0.075) ** 2)
+    beats = [b for i, b in enumerate(BEATS) if i != 6]
+    pvc = np.r_[100, 1700, 1600, -900, -750, 1650, np.full(6, 750)]
+    leg = np.r_[0, 1700, 1700, -850, -850, 1700, np.full(6, -1700 / 3)]
+    assert _settle(_signal(beats) + np.outer(pvc, wave), sorted([*beats, 5.0]))[1:] == (0, 0)
+    assert _settle(_signal(beats) + np.outer(leg, wave), sorted([*beats, 5.0]))[1:] == (1, 0)

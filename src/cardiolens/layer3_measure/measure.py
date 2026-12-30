@@ -742,17 +742,21 @@ NOISE_FLOOR_UV = 30.0         # a lead whose QRS band never rises above this has
 NOISE_PEAK = (0.15, 0.4)      # a beat: so much above its surroundings, and this share of the usual beat
 NOISE_T = (0.36, 0.6)         # a T wave: so soon after a beat (s) and under this share of it
 NOISE_NEAR_S = 0.06           # the same beat in two lists
-NOISE_EDGE_S = 0.3            # so near the ends of the recording no mark is taken out, none is put in: a beat may be cut there
+NOISE_EDGE_S = (0.3, 0.05)    # so near the ends of the recording no mark is taken out, none is put in: a beat may be cut there; only
+#                               a mark beside a beat gives its place to it (a P wave marked in every beat, in the last one too),
+#                               and that up to the second limit
+NOISE_P_MARKS = (3, 0.3)      # so many marks that stand the same time (s, at most) before their beats: P waves or their spikes
+NOISE_SECOND_S = 0.1          # beside a beat, but so far from it and with a level of its own: the next beat, very soon
 NOISE_ALIVE_S = 1.0           # no mark is taken out where fewer than three chest leads live so near it (s): a chest plug that
 #                               came off at the fifth second left a sinus rhythm of 81 as "44, a pause"
 NOISE_FASTEST_S = 0.24        # the level cannot part beats that follow each other faster
 NOISE_FALSE = 0.35            # a mark at which all leads together show less than this share of a beat is an artefact ...
 NOISE_BESIDE_S = 0.2          # ... or that stands so near a beat of all leads that it can only be the same one, misplaced ...
-NOISE_UNLIKE = (0.85, 0.4)    # ... and it does not look like the beats that stand (a lead blank for half the time lowers the level)
-NOISE_REAL = (0.2, 2.0, 2, 3)  # ... and no wave stands there of this share of a beat's height, so many times the unrest of its own
-#                               lead between the beats, in so many chest leads, or in so many of any with a chest lead among them
-#                               a broad or a small beat is not steep, but it stands on a calm line. Without three living chest
-#                               leads no mark is taken out: an arm that moves and a small beat look the same in the limb leads
+NOISE_UNLIKE = (0.85, 0.2)    # ... and it does not look like the beats that stand (a lead blank for half the time lowers the level)
+NOISE_REAL = (2.0, 2, 3)      # ... and no wave stands there so many times the unrest of its own lead between the beats, in so many
+#                               chest leads, or in so many of any with a chest lead among them: a broad or a small beat is not
+#                               steep, but it stands on a calm line. Without three living chest leads no mark is taken out: an arm
+#                               that moves and a small beat look the same in the limb leads
 NOISE_REAL_S = 0.1
 NOISE_ONE_LIMB = 0.5          # an electrode of a limb enters every chest lead alike, with a third of its size in the limb leads:
 #                               up to this share what the chest leads have in common is taken off, a beat may have more
@@ -808,8 +812,10 @@ def _beats_in_noise(signal: np.ndarray, rpeaks: np.ndarray, fs: float, names: li
         return b - a <= near or broad and b - a <= NOISE_SAME[0] * fs and level[a:b + 1].min() >= NOISE_SAME[1] * usual
 
     def apart(one, other):
-        edge = NOISE_EDGE_S
-        return np.array([i for i in one if edge * fs < i < n - edge * fs and not same(i, other[np.abs(other - i).argmin()])], dtype=int)
+        def looked_at(i, nearest) -> bool:
+            edge = NOISE_EDGE_S[int(abs(nearest - i) <= NOISE_BESIDE_S * fs)]
+            return edge * fs < i < n - edge * fs and not same(i, nearest)
+        return np.array([i for i in one if looked_at(i, other[np.abs(other - i).argmin()])], dtype=int)
     old = np.asarray(rpeaks, dtype=int)
     extra, missed = apart(old, beats), apart(beats, old)
     # a mark beside a beat goes when that beat has a mark of its own or gets one
@@ -843,29 +849,59 @@ def _beats_in_noise(signal: np.ndarray, rpeaks: np.ndarray, fs: float, names: li
     for i in np.concatenate([beats, old]):
         calm[max(0, int(i) - int(NOISE_CALM_S * fs)):int(i) + int(NOISE_CALM_S * fs) + 1] = False
     between = np.flatnonzero(calm)[::max(1, int(0.02 * fs))]
-    share, times, in_chest, in_any = NOISE_REAL
+    times, in_chest, in_any = NOISE_REAL
 
     def least(v) -> np.ndarray:
-        unrest = np.percentile([height(v, i) for i in between], 75, axis=0) if len(between) >= 10 else np.zeros(len(x))
-        return np.maximum(share * np.median([height(v, i) for i in beats], axis=0), times * unrest)
+        return times * np.percentile([height(v, i) for i in between], 75, axis=0) if len(between) >= 10 else np.zeros(len(x))
     whole, parts = (x, least(x)), (own_of_chest, least(own_of_chest))
+    # where the chest plug came off the chest leads may carry noise and look alive: a beat still looks like a beat in the limb leads
+    in_limbs = _beat_likeness(x[limb], np.setdiff1d(beats, missed) if len(beats) - len(missed) >= 3 else beats, fs) if limb.any() else None
+
+    def one_limb(i) -> bool:
+        """What the chest has in common there may be a third of an arm or of the leg, with the other sign."""
+        if height(common, i) > NOISE_ONE_LIMB * (height(x[limb], i).max() if limb.any() else 0.0):
+            return False
+        at = {ln.upper(): k for k, ln in enumerate(names)}
+        if not {"I", "II", "III"} <= set(at):
+            return True
+        part = slice(max(0, int(i) - half), int(i) + half + 1)
+        one, two, three = (x[at[ln], part] - x[at[ln], part].mean() for ln in ("I", "II", "III"))
+        electrode = min(((np.abs(one).max(), two + three), (np.abs(two).max(), one - three), (np.abs(three).max(), -one - two)), key=lambda t: t[0])[1]
+        return float((electrode * (common[part] - common[part].mean())).sum()) <= 0
 
     def real(i) -> bool:
         near_s = slice(max(0, int(i - NOISE_ALIVE_S * fs)), int(i + NOISE_ALIVE_S * fs) + 1)
         if (chest & living_leads(x[:, near_s])).sum() < 3:
             return True
-        in_limbs = height(x[limb], i).max() if limb.any() else 0.0
-        v, floor = parts if height(common, i) <= NOISE_ONE_LIMB * in_limbs else whole
+        if in_limbs is not None and any(c >= NOISE_UNLIKE[0] and size >= NOISE_UNLIKE[1] for c, size, _ in (in_limbs(int(i) + d) for d in around)):
+            return True
+        v, floor = parts if one_limb(i) else whole
         stands_out = (height(v, i) >= floor) & living
         in_v = int((stands_out & chest).sum())
         return in_v >= in_chest or in_v > 0 and stands_out.sum() >= in_any
     alone = [i for i in extra if np.abs(beats - i).min() > NOISE_BESIDE_S * fs]
+    half_beat, soon_s = int(HALVED_HALF_S * fs), NOISE_T[0] * fs
+
+    def settled(i) -> bool:          # a beat to put in
+        whole_beat = half_beat <= i < n - half_beat
+        # beside a wave unlike the beats, an artefact or a premature beat: two of them there, or one? not known
+        by = [j for j in np.setdiff1d(old, extra) if abs(j - i) < soon_s and level[j] > NOISE_FALSE * usual and half_beat <= j < n - half_beat]
+        return level[i] >= NOISE_MISSED[0] * usual and (not whole_beat or alike(i) >= NOISE_MISSED[1]) and all(alike(j) >= NOISE_MISSED[1] for j in by)
+    if any(NOISE_SECOND_S * fs < np.abs(beats - i).min() <= NOISE_BESIDE_S * fs and level[i] > NOISE_FALSE * usual for i in extra):
+        return rpeaks, 0, 0
     if any(level[max(0, i - w):i + w + 1].max() > NOISE_FALSE * usual or alike(i, NOISE_UNLIKE[1]) >= NOISE_UNLIKE[0] or real(i)
-           for i in alone) or any(level[i] < NOISE_MISSED[0] * usual or alike(i) < NOISE_MISSED[1] for i in missed):
+           for i in alone) or not all(settled(i) for i in missed):
         return rpeaks, 0, 0
     kept = np.setdiff1d(old, extra)
     if len(missed):                  # at the ends the old marks stand, but not a second one beside a beat put in
-        kept = np.array([i for i in kept if np.abs(missed - i).min() > NOISE_BESIDE_S * fs], dtype=int)
+        kept = np.array([i for i in kept if np.abs(missed - i).min() > NOISE_BESIDE_S * fs or any(same(b, i) for b in beats)], dtype=int)
+    # P waves were marked in place of the beats: the last one, whose beat the recording no longer holds, goes with them
+    lags = [int(beats[beats > i].min() - i) for i in extra if (beats > i).any()]
+    if len(lags) >= NOISE_P_MARKS[0] and max(lags) <= NOISE_P_MARKS[1] * fs and min(lags) > near and max(lags) - min(lags) <= near and len(kept):
+        last = kept.max()
+        if last > beats.max() + NOISE_BESIDE_S * fs and last + min(lags) >= n - NOISE_EDGE_S[1] * fs and level[last] <= NOISE_FALSE * usual:
+            kept = kept[kept != last]
+            extra = np.append(extra, last)
     return np.unique(np.concatenate([kept, missed])), len(extra), len(missed)
 
 
