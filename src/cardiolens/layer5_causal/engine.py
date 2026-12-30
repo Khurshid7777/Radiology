@@ -147,7 +147,7 @@ def _standalone_codes() -> set[str]:
         "possible_wpw",                    # D429: a hint of the network, not an artefact
         "possible_svt",                    # D431: likewise
         "possible_junctional_rhythm",      # D433: likewise
-        "wide_rhythm_unclear", "rhythm_unread", "limited_reading", "flat_part",   # D435, D437: what was read, and that it was not
+        "wide_rhythm_unclear", "rhythm_unread", "limited_reading", "flat_part", "pacing_without_answer",   # D435, D437, D439: what was read, and that it was not
         "wide_complex_tachycardia", "wide_qrs_tachycardia", "ventricular_fibrillation",   # D435: "an artefact or swapped electrodes" beside them
         "paced_rhythm",                    # D414: likewise; mode B has its own gate for it (policy.decide_mode)
     }

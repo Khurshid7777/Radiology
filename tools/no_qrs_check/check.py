@@ -86,11 +86,11 @@ def erased(i: int, q: dict) -> dict:
     return out
 
 
-def strip(q: dict):
+def strip(q: dict, at: float = 290.0):
     import wfdb
 
     fs = wfdb.rdheader(q["path"]).fs
-    r = wfdb.rdrecord(q["path"], sampfrom=int(290 * fs), sampto=int(300 * fs))
+    r = wfdb.rdrecord(q["path"], sampfrom=int(at * fs), sampto=int((at + 10) * fs))
     c = [i for i, s in enumerate(r.sig_name) if s.upper() in ECG]
     x = np.stack([r.p_signal[:, i] * (1000.0 if r.units[i].lower() == "mv" else 1.0) for i in c])
     sig = SignalRepresentation(signal=x.astype(np.float32), sampling_rate_hz=float(fs), lead_names=[ECG[r.sig_name[i].upper()] for i in c],

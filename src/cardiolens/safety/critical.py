@@ -28,6 +28,8 @@ CRITICAL_CODES = {
                                 "Keng komplekslar yugurishi (JT ni istisno qilish)"),
     "wide_complex_tachycardia": ("Тахикардия с широкими комплексами (исключить ЖТ)",
                                  "Keng kompleksli taxikardiya (JT ni istisno qilish)"),
+    "pacing_without_answer": ("Импульсы стимулятора без ответа сердца — сразу проверьте пульс",
+                              "Stimulyator impulslariga yurak javobi yo'q — darhol pulsni tekshiring"),   # D439
     "rhythm_unread": ("Удары не распознаны — сразу оцените пациента (исключить тахикардию с широкими QRS, ФЖ, асистолию)",
                       ("Zarbalar aniqlanmadi — bemorni darhol baholang (keng QRS li taxikardiya, qorinchalar "
                        "fibrillyatsiyasi, asistoliyani istisno qilish)")),   # D435

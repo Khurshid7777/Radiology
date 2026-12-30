@@ -68,7 +68,13 @@ from cardiolens.layer2_preprocess.photo_quality import (
     page_unreliable,
 )
 from cardiolens.layer3_measure import measure
-from cardiolens.layer3_measure.measure import NO_QRS, NO_QRS_MIN_S, living_leads
+from cardiolens.layer3_measure.measure import (
+    NO_QRS,
+    NO_QRS_MIN_S,
+    UNANSWERED,
+    living_leads,
+    unanswered_spikes,
+)
 from cardiolens.layer3_measure.pacing import (
     pacing_multilead_spike_times,
     pacing_spike_coupling,
@@ -216,7 +222,9 @@ def run_pipeline(
     # Layer 3 — measurements (TZ §6).
     blank_s = [] if raw.provenance.digitized else _blank_stretches(raw)
     m = measure(sig, pacing_spikes_s=sorted(set(spike_times) | set(ml_spike_times)), amplitude_sig=amp_sig,
-                blank_s=blank_s)
+                blank_s=blank_s,
+                unanswered_s=unanswered_spikes(raw.signal, raw.sampling_rate_hz, raw.lead_names)
+                if UNANSWERED and not raw.provenance.digitized else [])
     audit.append(
         f"[L3] HR={m.heart_rate_bpm} PR={m.intervals.pr_ms} "
         f"QRS={m.intervals.qrs_ms} QTcB={m.intervals.qtc_bazett_ms}"
@@ -731,6 +739,19 @@ def run_pipeline(
         audit.append("[L4] a signal with hardly a beat found: the reader is told (D435)")
     if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
         findings.findings = [f for f in findings.findings if f.code not in (POSSIBLE_WPW, POSSIBLE_SVT, POSSIBLE_JUNCTIONAL)]
+    if m.unanswered_spikes_s is not None and not (no_ecg or bad_units):
+        # what was named by the intervals between beats: the pauses are the pacemaker's, not a rhythm of the atria
+        withheld = findings.codes() & _BY_INTERVALS
+        findings.findings = [f for f in findings.findings if f.code not in withheld]
+        findings.findings.append(Finding(
+            code="pacing_without_answer", group="rhythm",
+            label_ru=f"Импульсы стимулятора без ответа сердца {m.unanswered_spikes_s:.0f} с: после них нет комплексов QRS — возможна потеря "
+                     "захвата; сразу проверьте пульс, затем работу стимулятора; если пациент в порядке — проверьте электроды",
+            label_uz=f"{m.unanswered_spikes_s:.0f} s davomida stimulyator impulslariga yurak javobi yo'q: ulardan keyin QRS komplekslari yo'q — "
+                     "qamrab olish yo'qolgan bo'lishi mumkin; darhol pulsni, keyin stimulyator ishini tekshiring; bemor yaxshi bo'lsa — "
+                     "elektrodlarni tekshiring",
+            evidence=[Evidence(feature="unanswered_spikes_s", value=f"{m.unanswered_spikes_s:.1f}")], confidence=0.7, critical=True))
+        audit.append(f"[L4] pacing spikes without an answer for {m.unanswered_spikes_s} s (D439); withheld {sorted(withheld)}")
     flat_s = max((b - a for a, b in blank_s), default=0.0)
     if NO_QRS and flat_s >= NO_QRS_MIN_S and not (no_ecg or bad_units):
         # D437: no alert, since a buffer that was not filled looks so; but it may not pass in silence
@@ -1795,8 +1816,14 @@ REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the a
 _KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "paced_rhythm"})
 _MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms", "rr_cv", "hrv_sdnn_ms", "rr_mad_cv", "max_rr_ms",
                                  "pause_ratio", "qrs_template_consistency", "qrs_partner_consistency", "n_beats",
-                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "no_qrs_s", "no_qrs_end_s", "notes"})
+                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "no_qrs_s", "no_qrs_end_s", "unanswered_spikes_s",
+                                 "notes"})
 LIMITED_READING = "limited_reading"
+
+
+_BY_INTERVALS = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "irregular_rhythm", "rr_pause_af",
+                           "qtc_unreliable_af", "sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "sinus_arrhythmia",
+                           "first_degree_av_block", "slow_wide_escape_rhythm"})   # D439
 
 
 def _no_qrs_evidence(sig, seconds: float) -> list[Evidence]:

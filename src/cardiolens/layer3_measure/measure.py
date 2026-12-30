@@ -808,6 +808,106 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
     return (*_silence(quiet, fs), quiet)
 
 
+UNANSWERED = True             # D439
+SPIKE_MEDIAN_S = 0.020        # a running median this long takes a pacing spike away, a QRS not; at 250 Hz a spike is three samples
+SPIKE_MEDIAN_N = 7            # wide at its foot and more: so many samples at least
+SPIKE_REST = 0.4              # what the median leaves within 15 ms, in any lead, of its size: a QRS as narrow as 10 ms in one lead
+#                               has a broad part in another, and a spike that falls into a QRS belongs to a beat
+SPIKE_LEAST = (150.0, 0.85)   # ... at least so much of it (uV), and this share of its height
+SPIKE_WIDTH_S = 0.012         # at half its height: 2-8 ms, a monitor draws it 8 ms wide; a narrow QRS 20 ms and more
+SPIKE_ALONE = 0.6             # what else is as narrow 18-45 ms beside it, of its size: hum and tremor 0.8-1, the ringing of a filter 0.45
+SPIKE_CUT_S = 0.06            # what a filter leaves on both sides of it goes too
+ANSWER_S = (0.18, 0.48)       # the T wave (and the end of a broad QRS) of an answered spike ...
+ANSWER_UV = 90.0              # ... in the second largest lead, straightened, the mean of three spikes in a row: P waves that fall
+#                               there by chance are not in all three
+SLOW_UV = 300.0               # a beat of the heart's own, too blunt for a QRS: a slow wave this high over 0.4 s
+
+
+def _spikes(x: np.ndarray, fs: float) -> tuple[np.ndarray, np.ndarray]:
+    """D439: (the signal without the narrowest waves, the samples of the pacing spikes)."""
+    from scipy.ndimage import maximum_filter1d, median_filter
+
+    least, share = SPIKE_LEAST
+    smooth = median_filter(x, size=(1, max(SPIKE_MEDIAN_N, int(round(SPIKE_MEDIAN_S * fs)) | 1)))
+    gone = np.abs(x - smooth)
+    top, w = gone.max(axis=0), int(0.04 * fs)
+    tops = np.flatnonzero((top >= least) & (top == maximum_filter1d(top, 2 * w + 1)))
+    near, far, out = int(0.018 * fs), int(0.045 * fs) + 1, []
+    for i in tops if len(tops) >= 2 else []:
+        if out and i - out[-1] <= w:                     # a flat top: one spike
+            continue
+        row = int(gone[:, i].argmax())
+        beside = max(gone[row, max(0, i - far):max(0, i - near)].max(initial=0.0), gone[row, i + near:i + far].max(initial=0.0))
+        if beside > SPIKE_ALONE * gone[row, i]:
+            continue
+        mid = int(0.015 * fs)
+        level = np.median(x[:, max(0, i - int(0.1 * fs)):max(1, i - near)], axis=1, keepdims=True)
+        if np.abs(smooth[:, max(0, i - mid):i + mid + 1] - level).max() > SPIKE_REST * gone[row, i]:
+            continue
+        a = max(0, i - w)
+        v = np.abs(x[row, a:i + w + 1] - level[row])
+        half = v >= v[i - a] / 2
+        left, right = i - a, i - a
+        while left > 0 and half[left - 1]:
+            left -= 1
+        while right < len(v) - 1 and half[right + 1]:
+            right += 1
+        if gone[row, i] >= share * v.max() and (right - left + 1) / fs <= SPIKE_WIDTH_S:
+            out.append(int(i))
+    return smooth, np.array(out, dtype=int)
+
+
+def _answered(y: np.ndarray, spikes: np.ndarray, fs: float) -> np.ndarray:
+    """Which spikes a slow wave follows. ``y``: the signal with the spikes cut out."""
+    a, b = (int(t * fs) for t in ANSWER_S)
+    t = np.linspace(-1.0, 1.0, b - a)
+    after = []
+    for i in spikes:
+        if i + b >= y.shape[1]:
+            break
+        v = y[:, i + a:i + b] - y[:, i + a:i + b].mean(axis=1, keepdims=True)
+        after.append(v - (v @ t / (t @ t))[:, None] * t)
+    if not after:
+        return np.zeros(len(spikes), dtype=bool)
+    k = min(3, len(after))
+    size = [np.sort(np.ptp(np.mean(after[i:i + k], axis=0), axis=1))[-2 if len(y) >= NO_QRS_MOVING[0] else -1]
+            for i in range(len(after) - k + 1)]
+    # the smallest of the means it is part of: the first spike without an answer still has two answered ones before it
+    out = [min(size[max(0, i - k + 1):i + 1]) >= ANSWER_UV for i in range(len(after))]
+    return np.array(out + [out[-1]] * (len(spikes) - len(out)), dtype=bool)
+
+
+def unanswered_spikes(signal: np.ndarray, fs: float, names: list[str]) -> list[tuple[float, float]]:
+    """D439: the stretches (s) of NO_QRS_MIN_S and more in which a pacemaker fires (two spikes at least) and the heart does not
+    answer: with the spikes cut out there is neither a wave of the size of a QRS nor a slow one after them. On the RAW signal: the
+    band-pass makes a spike as broad as a narrow QRS. Four spikes without an answer were "sinus rhythm 70/min"."""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+
+    x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
+    n = x.shape[-1]
+    if n < NO_QRS_MIN_S * fs:
+        return []
+    y, spikes = _spikes(x, fs)
+    if len(spikes) < 2:
+        return []
+    hole, w = np.zeros(n, dtype=bool), int(SPIKE_CUT_S * fs)
+    for i in spikes:
+        hole[max(0, i - w):i + w + 1] = True
+    left = np.flatnonzero(~hole)
+    if len(left) < fs:
+        return []
+    for row in y:
+        row[hole] = np.interp(np.flatnonzero(hole), left, row[left])
+    quiet, w = _without_qrs(y, fs, names)[2].copy(), int(0.4 * fs)
+    slow = np.sort(maximum_filter1d(y, w, axis=-1) - minimum_filter1d(y, w, axis=-1), axis=0)
+    quiet &= slow[-2 if len(y) >= NO_QRS_MOVING[0] else -1] < SLOW_UV
+    for i in spikes[_answered(y, spikes, fs)]:
+        quiet[i:i + int(ANSWER_S[1] * fs)] = False
+    turns = np.flatnonzero(np.diff(np.r_[0, quiet.astype(int), 0]))
+    return [(a / fs, b / fs) for a, b in zip(turns[::2].tolist(), turns[1::2].tolist(), strict=True)
+            if b - a >= NO_QRS_MIN_S * fs and ((spikes >= a) & (spikes < b)).sum() >= 2]
+
+
 _CHEST = frozenset({"V1", "V2", "V3", "V4", "V5", "V6"})
 
 
@@ -1196,14 +1296,16 @@ def pr_alternatives(source, **measure_kwargs) -> dict:
 def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = None, *,
             qrs_hump_fraction: float | None = None,
             amplitude_sig: SignalRepresentation | None = None,
-            blank_s: list[tuple[float, float]] | None = None) -> Measurements:
+            blank_s: list[tuple[float, float]] | None = None,
+            unanswered_s: list[tuple[float, float]] | None = None) -> Measurements:
     """Full Layer-3 measurement pass (TZ §6). ``pacing_spikes_s``: raw-signal pacing
     spike times (the band-pass erases them), used to keep R off atrial pacing spikes.
     ``qrs_hump_fraction`` overrides the QRS-end terminal-hump threshold for this call
     only (D93 of the scanner branch, now D131: the scanner's stability check).
     ``amplitude_sig``: the same record on a wider band, sample-aligned with ``sig``; the
     limb QRS amplitude (low voltage) is measured on it when given (D148).
-    ``blank_s``: stretches in which the file holds no data (D437)."""
+    ``blank_s``: stretches in which the file holds no data (D437). ``unanswered_s``: stretches of pacing spikes without an
+    answer, read off the raw signal (D439)."""
     import neurokit2 as nk
 
     fs = sig.sampling_rate_hz
@@ -1330,10 +1432,18 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
     silence_s = 0.0
     if NO_QRS and not page_windows and not sig.provenance.digitized:
         longest, last, quiet = _without_qrs(sig.signal, fs, sig.lead_names, blank_s)
+        spiked = np.zeros(len(quiet), dtype=bool)
+        for t0, t1 in unanswered_s or []:
+            spiked[int(t0 * fs):int(np.ceil(t1 * fs))] = True
+        if spiked.any():
+            quiet = quiet | spiked
+            longest, last = _silence(quiet, fs)
+            m.unanswered_spikes_s = round(max(t1 - t0 for t0, t1 in unanswered_s), 1)
         if longest:
             m.no_qrs_s, near = round(longest, 1), int(NO_QRS_NEAR_S * fs)
             false = np.array([quiet[max(0, r - near):r + near + 1].all() for r in rpeaks], dtype=bool)
-            if false.sum() >= NO_QRS_FALSE and _wide_and_fast(sig.signal, rpeaks, fs):
+            on_spikes = np.array([spiked[r] for r in rpeaks], dtype=bool)
+            if (false & ~on_spikes).sum() >= NO_QRS_FALSE and _wide_and_fast(sig.signal, rpeaks, fs):
                 m.beats_by_repeat = True      # the rate and no more: the alert asks to rule a ventricular tachycardia out (D435)
                 m.notes.append(f"a fast even row of {len(rpeaks)} tall waves without the steepness of a QRS (D437)")
                 # the row may stop: what lies outside of it is a silence like any other
@@ -1346,7 +1456,9 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                 if false.any():
                     # Two and more: waves that are no QRS were counted, and the beats left tell no rate either (a broad paced
                     # rhythm of 70 came out as 30, a fibrillation as 143). One: a P wave in a pause.
-                    n_false, rpeaks = int(false.sum()), rpeaks[~false] if false.sum() < NO_QRS_FALSE else rpeaks[:0]
+                    # A mark on a spike without an answer (D439) says nothing against the beats that were answered.
+                    n_false = int(false.sum())
+                    rpeaks = rpeaks[~false] if (false & ~on_spikes).sum() < NO_QRS_FALSE else rpeaks[:0]
                     m.beats_by_repeat = m.beats_by_repeat and len(rpeaks) > 0
                     m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or [])} & {int(r) for r in rpeaks})
                     m.notes.append(f"{n_false} marks have no wave of the size of a QRS, no lead shows one for {m.no_qrs_s} s: "
