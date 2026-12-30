@@ -102,5 +102,6 @@ pr_approximate:             {aha: technical, snomed: [], scp: [], code15: []}   
 rate_unmeasurable_short:    {aha: technical, snomed: [], scp: [], code15: []}
 poor_quality_signal:        {aha: technical, snomed: [], scp: [], code15: []}
 limited_reading:            {aha: technical, snomed: [], scp: [], code15: []}   # D435: only the rate was read
+pacing_without_answer:      {aha: rhythm, snomed: [], scp: [], code15: []}   # D439: spikes, no QRS and no T after them
 flat_part:                  {aha: technical, snomed: [], scp: [], code15: []}   # D437: seconds of the file without data
 rhythm_unread:              {aha: technical, snomed: [], scp: [], code15: []}   # D435: a signal, hardly a beat found
