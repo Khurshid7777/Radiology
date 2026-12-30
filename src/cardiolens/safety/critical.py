@@ -141,7 +141,7 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
     # names both and the next step. Not under pacing: there a pause is a question of the device.
     # Not where an AV block is already named (review D327: "possible ... Holter" next to a named complete AV block at
     # HR 27 understates it). Said once: the pause alert carries it only when the bradycardia alert does not.
-    named = findings.codes() & ({"paced_rhythm"} | _AV_BLOCK_NAMED)
+    named = findings.codes() & ({"paced_rhythm", "pacing_without_answer"} | _AV_BLOCK_NAMED)
     slow_ru, slow_uz = ("", "") if named or m.no_qrs_end_s else SLOW_HINT
     hr = m.heart_rate_bpm
     if hr is not None and hr < 40:

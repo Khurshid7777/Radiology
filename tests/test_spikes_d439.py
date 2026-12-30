@@ -131,6 +131,31 @@ def test_a_photo_is_not_asked(monkeypatch):
     assert _said(_record(spikes=AT, digitized=True))[0].measurements.unanswered_spikes_s is None
 
 
+@pytest.mark.parametrize("wander", [600, 1500])
+def test_a_wandering_baseline_is_no_beat(wander):
+    sig, t = _record(spikes=AT), np.arange(5000) / 500
+    sig.signal += np.outer(np.linspace(0.5, 1, 12), wander / 2 * np.sin(2 * np.pi * 0.3 * t)).astype(np.float32)
+    assert _stretches(sig)
+
+
+def test_no_holter_and_no_doubt_beside_a_pacemaker_without_an_answer():
+    r, alerts = _said(_record(spikes=AT, answered=[*AT[:4], *AT[9:]]))
+    words = " ".join(a.label_ru for a in r.safety.alerts)
+    assert "ventricular_pause" in alerts and "Холтер" not in words and "short_qt" not in r.findings.codes()
+    two = _said(_record(spikes=AT, answered=AT[:2]))[0]
+    label = next(a.label_ru for a in two.safety.alerts if a.code == "pacing_without_answer")
+    assert "низкого качества" not in label
+
+
+def test_a_spike_at_the_edge_of_what_is_cut():
+    """The ringing of a filter lasts 50 ms: a cut of 30 ms would leave it."""
+    sig, t = _record(spikes=AT), np.arange(5000) / 500
+    for a in AT:
+        late = (t > a + 0.045) & (t < a + 0.055)
+        sig.signal += np.outer(np.sign(SPIKE) * 420, late * np.sin(2 * np.pi * 25 * (t - a - 0.045))).astype(np.float32)
+    assert _stretches(sig)
+
+
 def test_the_measurements_can_be_read_back():
     m = _said(_record(spikes=AT))[0].measurements
     assert type(m).model_validate_json(m.model_dump_json()) == m
@@ -277,3 +302,20 @@ def test_the_score():
     assert not s.score_monitor(mon, {**good, "c a@5": ["false"], "c b@5": ["false"]})["accepted"]
     with pytest.raises(ValueError):
         s.score_monitor(mon, {})
+    assert not s.score_monitor([*mon, {"db": "c", "name": "z", "error": "boom"}], good)["accepted"]
+    assert s.score_monitor([{"db": "c", "name": "a", "windows": []}], {})["result"].startswith("not tested")
+    one = {"at": 290, "spoke": True, "old": {"al": []}, "new": {"al": ["pacing_without_answer"]}}
+    assert s.score_known([{"db": "ch15", "name": "a670s", "windows": [one]}])["accepted"]
+    assert not s.score_known([{"db": "ch15", "name": "a670s", "windows": []}])["accepted"]
+    assert not s.score_known([{"db": "ch15", "name": "a670s", "windows": [{**one, "new": {"al": ["rhythm_unread"]}}]}])["accepted"]
+
+
+def test_a_failure_of_the_pipeline_is_told(monkeypatch):
+    """It was swallowed as "no signal in this window", and the record counted as silent."""
+    c = _load("check")
+    monkeypatch.setattr(c.N, "strip", lambda q, at=290.0: _record(spikes=AT))
+    monkeypatch.setattr(c.P, "run_pipeline", lambda *a, **k: (_ for _ in ()).throw(ValueError("boom")))
+    import wfdb
+    monkeypatch.setattr(wfdb, "rdheader", lambda p: type("H", (), {"sig_len": 5000, "fs": 250})())
+    with pytest.raises(ValueError):
+        c.monitor(0, {"path": "x"})

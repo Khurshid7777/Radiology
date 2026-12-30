@@ -4,6 +4,7 @@
     python tools/spike_check/score.py real    <list.json> <verdicts.txt> <real.0.jsonl> ...
     python tools/spike_check/score.py monitor <list.json> <verdicts.txt> <monitor.0.jsonl> ...
     python tools/spike_check/score.py erased  <list.json> <erased.0.jsonl> ...
+    python tools/spike_check/score.py known   <list.json> <monitor.0.jsonl> ...       a670s, the one real example
 
 verdicts.txt: ``<db> <name> <words>`` (monitor: ``ch15 <name>@<second> <word>``), in the order asked:
   quiet         true / false            for as long as the rule says spikes (or artefacts as narrow) stand and no beat follows them
@@ -59,9 +60,16 @@ def score_monitor(rows: list[dict], said: dict[str, list[str]]) -> dict:
     bad = [(r["name"], r["error"]) for r in rows if "error" in r]
     names = {k.split("@")[0] for k in ask}
     wrong = {k.split("@")[0] for k, v in said.items() if v[0] == "false"}
-    return {"records": len(rows), "errors": bad, "windows": len(ask), "spoke": sorted(names), "wrong": sorted(wrong),
-            "no red alert": [k for k, w in ask.items() if not w["new"]["al"]],
-            "accepted": len(bad) <= 0.05 * len(rows) and len(wrong) <= 0.2 * len(names) and all(w["new"]["al"] for w in ask.values())}
+    return {"records": len(rows), "errors": bad, "windows seen": sum(r.get("seen", 0) for r in rows), "windows": len(ask),
+            "spoke": sorted(names), "wrong": sorted(wrong), "no red alert": [k for k, w in ask.items() if not w["new"]["al"]],
+            "result": "not tested: the rule never spoke" if not ask else "tested",
+            "accepted": len(bad) <= 0.005 * len(rows) and len(wrong) <= 0.2 * len(names) and all(w["new"]["al"] for w in ask.values())}
+
+
+def score_known(rows: list[dict]) -> dict:
+    """a670s of the Challenge 2015, the one real record of failed capture: the window of its alarm must be red, and was not."""
+    w = {k: v for k, v in windows(rows).items() if k.endswith(" a670s@290")}
+    return {"a670s": w, "accepted": len(w) == 1 and all("pacing_without_answer" in v["new"]["al"] and not v["old"]["al"] for v in w.values())}
 
 
 def _said(name: str) -> dict[str, list[str]]:
@@ -78,8 +86,8 @@ if __name__ == "__main__":
         for k, q in (S.questions(rows) if rest[0] == "real" else {k: ["quiet"] for k in windows(rows)}).items():
             print(k, *q)
         sys.exit()
-    if what == "erased":
-        res = score_erased(S._rows(rest[0], rest[1:]))
+    if what in ("erased", "known"):
+        res = {"erased": score_erased, "known": score_known}[what](S._rows(rest[0], rest[1:]))
     else:
         res = {"real": score_real, "monitor": score_monitor}[what](S._rows(rest[0], rest[2:]), _said(rest[1]))
     print(json.dumps(res, ensure_ascii=False, indent=1))

@@ -13,12 +13,15 @@ from pathlib import Path
 
 import numpy as np
 
+from cardiolens.config import load_app_config
+from cardiolens.layer1_ingestion.checks import check_record
 from cardiolens.layer3_measure.pacing import pacing_multilead_spike_times
 
 _spec = importlib.util.spec_from_file_location("no_qrs_check", Path(__file__).resolve().parents[1] / "no_qrs_check" / "check.py")
 N = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(N)
 M, H, P = N.M, N.H, N.P
+LIMITS = load_app_config().ingestion
 
 
 def run(sig, on: bool):
@@ -79,15 +82,17 @@ def monitor(i: int, q: dict) -> dict:
     import wfdb
 
     head = wfdb.rdheader(q["path"])
-    windows = []
+    windows, seen = [], 0
     for t in range(0, int(head.sig_len / head.fs) - 9, 5):
+        sig = N.strip(q, t)
         try:
-            sig = N.strip(q, t)
-            if M.unanswered_spikes(sig.signal, sig.sampling_rate_hz, sig.lead_names):
-                windows.append({"at": t, **pair(lambda t=t: N.strip(q, t), True)})
-        except ValueError:                       # no signal in this window
+            check_record(sig, LIMITS)
+        except ValueError:                       # a window the site refuses: no signal, too many missing samples
             continue
-    return {"windows": windows}
+        seen += 1
+        if M.unanswered_spikes(sig.signal, sig.sampling_rate_hz, sig.lead_names):
+            windows.append({"at": t, **pair(lambda t=t: N.strip(q, t), True)})         # a failure here is the record's error
+    return {"seen": seen, "windows": windows}
 
 
 if __name__ == "__main__":

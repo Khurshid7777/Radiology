@@ -821,7 +821,7 @@ def run_pipeline(
     safety = scan_critical(findings, Measurements() if hard_gate else m)
     if not quality_ok and not hard_gate:
         for a in safety.alerts:
-            if a.code == "rhythm_unread":        # its own words say what was not read
+            if a.code in ("rhythm_unread", "pacing_without_answer"):      # their own words say what was not read
                 continue
             a.unverified = True
             # D330: the quality caveat goes right after the alert's name, before a D327 hint
@@ -1823,7 +1823,7 @@ LIMITED_READING = "limited_reading"
 
 _BY_INTERVALS = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "irregular_rhythm", "rr_pause_af",
                            "qtc_unreliable_af", "sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "sinus_arrhythmia",
-                           "first_degree_av_block", "slow_wide_escape_rhythm"})   # D439
+                           "first_degree_av_block", "slow_wide_escape_rhythm", "short_qt"})   # D439
 
 
 def _no_qrs_evidence(sig, seconds: float) -> list[Evidence]:

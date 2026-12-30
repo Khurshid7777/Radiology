@@ -820,7 +820,8 @@ SPIKE_CUT_S = 0.06            # what a filter leaves on both sides of it goes to
 ANSWER_S = (0.18, 0.48)       # the T wave (and the end of a broad QRS) of an answered spike ...
 ANSWER_UV = 90.0              # ... in the second largest lead, straightened, the mean of three spikes in a row: P waves that fall
 #                               there by chance are not in all three
-SLOW_UV = 300.0               # a beat of the heart's own, too blunt for a QRS: a slow wave this high over 0.4 s
+SLOW_UV = 300.0               # a beat of the heart's own, too blunt for a QRS: a slow wave this high over 0.4 s ...
+SLOW_MEAN_S = 0.8             # ... above the mean of so long around it: a wandering baseline is no beat
 
 
 def _spikes(x: np.ndarray, fs: float) -> tuple[np.ndarray, np.ndarray]:
@@ -881,7 +882,7 @@ def unanswered_spikes(signal: np.ndarray, fs: float, names: list[str]) -> list[t
     """D439: the stretches (s) of NO_QRS_MIN_S and more in which a pacemaker fires (two spikes at least) and the heart does not
     answer: with the spikes cut out there is neither a wave of the size of a QRS nor a slow one after them. On the RAW signal: the
     band-pass makes a spike as broad as a narrow QRS. Four spikes without an answer were "sinus rhythm 70/min"."""
-    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
 
     x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
     n = x.shape[-1]
@@ -899,7 +900,8 @@ def unanswered_spikes(signal: np.ndarray, fs: float, names: list[str]) -> list[t
     for row in y:
         row[hole] = np.interp(np.flatnonzero(hole), left, row[left])
     quiet, w = _without_qrs(y, fs, names)[2].copy(), int(0.4 * fs)
-    slow = np.sort(maximum_filter1d(y, w, axis=-1) - minimum_filter1d(y, w, axis=-1), axis=0)
+    level = y - uniform_filter1d(y, int(SLOW_MEAN_S * fs), axis=-1)
+    slow = np.sort(maximum_filter1d(level, w, axis=-1) - minimum_filter1d(level, w, axis=-1), axis=0)
     quiet &= slow[-2 if len(y) >= NO_QRS_MOVING[0] else -1] < SLOW_UV
     for i in spikes[_answered(y, spikes, fs)]:
         quiet[i:i + int(ANSWER_S[1] * fs)] = False
