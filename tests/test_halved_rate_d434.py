@@ -41,6 +41,7 @@ def test_the_lost_half_comes_back_and_the_tachycardia_is_named(monkeypatch, rate
     v, out = _draw(_peaks(rate)), {}
     for on in (False, True):
         monkeypatch.setattr(M, "HALVED_RATE", on)
+        monkeypatch.setattr(M, "NOISY_BEATS", on)                                           # D440 finds these beats too
         out[on] = P.run_pipeline(_record(v), mode="A")
     assert out[False].measurements.heart_rate_bpm == pytest.approx(rate / 2, abs=3)          # the fault itself
     assert out[True].measurements.heart_rate_bpm == pytest.approx(rate, abs=4)
