@@ -442,6 +442,17 @@ def test_a_steep_t_wave_is_no_beat():
     assert (out, put) == (1, 1) and _exact(new, BEATS)
 
 
+@pytest.mark.parametrize("v1, left", [(2000, True), (60, False)])
+def test_a_wave_of_the_limbs_and_one_chest_lead(v1, left):
+    """A premature beat that only V1 shows is a beat (Chapman JS14390); a tremor of V1 beside an arm that moves is none."""
+    r, t = np.random.default_rng(3), np.arange(5000) / 500
+    arm = np.r_[-900, -900, 0, 900, -450, -450, np.full(6, -300)]
+    size = arm + np.r_[np.zeros(6), v1, np.zeros(5)]
+    v = _signal() + np.outer(size, np.exp(-0.5 * ((t - 4.2) / 0.075) ** 2))
+    v[6] += r.normal(0, 5, 5000)
+    assert (_settle(v, sorted([*BEATS, 4.2]))[1:] == (0, 0)) == left
+
+
 def test_a_wave_of_two_chest_leads_is_left():
     t = np.arange(5000) / 500
     size = np.zeros(12)
@@ -484,3 +495,13 @@ def test_an_outflow_premature_beat_is_no_leg_artefact():
     leg = np.r_[0, 1700, 1700, -850, -850, 1700, np.full(6, -1700 / 3)]
     assert _settle(_signal(beats) + np.outer(pvc, wave), sorted([*beats, 5.0]))[1:] == (0, 0)
     assert _settle(_signal(beats) + np.outer(leg, wave), sorted([*beats, 5.0]))[1:] == (1, 0)
+
+
+def test_a_run_of_ventricular_beats_is_not_its_own_unrest():
+    """A fast even rhythm leaves few calm places, and the run fills them: its one mark was taken out (Chapman JS15015)."""
+    t, beats = np.arange(5000) / 500, [0.4 + 0.42 * k for k in range(23)]
+    row = [b for b in beats if not 6.9 < b < 8.3]
+    v = _signal(row)
+    for k, at in enumerate((7.25, 7.55, 7.85, 8.15)):
+        v += np.outer(WIDE * 1.3 * (-1) ** k, np.exp(-0.5 * ((t - at) / 0.075) ** 2))
+    assert _settle(v, sorted([*row, 7.55]))[1:] == (0, 0)

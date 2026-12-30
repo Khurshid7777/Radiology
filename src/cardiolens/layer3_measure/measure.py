@@ -753,11 +753,14 @@ NOISE_FASTEST_S = 0.24        # the level cannot part beats that follow each oth
 NOISE_FALSE = 0.35            # a mark at which all leads together show less than this share of a beat is an artefact ...
 NOISE_BESIDE_S = 0.2          # ... or that stands so near a beat of all leads that it can only be the same one, misplaced ...
 NOISE_UNLIKE = (0.85, 0.2)    # ... and it does not look like the beats that stand (a lead blank for half the time lowers the level)
-NOISE_REAL = (2.0, 2, 3)      # ... and no wave stands there so many times the unrest of its own lead between the beats, in so many
-#                               chest leads, or in so many of any with a chest lead among them: a broad or a small beat is not
+NOISE_REAL = (2.0, 2, 3, 4.0)   # ... and no wave stands there so many times the unrest of its own lead between the beats, in so many
+#                               chest leads, or in so many of any with a chest lead among them that shows it so many times: a broad or a small beat is not
 #                               steep, but it stands on a calm line. Without three living chest leads no mark is taken out: an arm
 #                               that moves and a small beat look the same in the limb leads
+NOISE_TALL = (1.2, 3)         # ... nor one so much taller than the usual QRS in so many chest leads: a run of ventricular beats is its own
+#                               unrest (Chapman JS15015)
 NOISE_REAL_S = 0.1
+NOISE_IN_LIMBS_S = 0.12       # a mark stands so far, at most, from the steepest part of its own broad QRS
 NOISE_ONE_LIMB = 0.5          # an electrode of a limb enters every chest lead alike, with a third of its size in the limb leads:
 #                               up to this share what the chest leads have in common is taken off, a beat may have more
 NOISE_ROW = 0.8               # the beats of all leads look alike (median correlation), or there are none: fibrillating ventricles
@@ -849,11 +852,12 @@ def _beats_in_noise(signal: np.ndarray, rpeaks: np.ndarray, fs: float, names: li
     for i in np.concatenate([beats, old]):
         calm[max(0, int(i) - int(NOISE_CALM_S * fs)):int(i) + int(NOISE_CALM_S * fs) + 1] = False
     between = np.flatnonzero(calm)[::max(1, int(0.02 * fs))]
-    times, in_chest, in_any = NOISE_REAL
+    times, in_chest, in_any, alone_times = NOISE_REAL
 
     def least(v) -> np.ndarray:
         return times * np.percentile([height(v, i) for i in between], 75, axis=0) if len(between) >= 10 else np.zeros(len(x))
     whole, parts = (x, least(x)), (own_of_chest, least(own_of_chest))
+    tall = NOISE_TALL[0] * np.median([height(own_of_chest, i) for i in beats], axis=0)
     # where the chest plug came off the chest leads may carry noise and look alive: a beat still looks like a beat in the limb leads
     in_limbs = _beat_likeness(x[limb], np.setdiff1d(beats, missed) if len(beats) - len(missed) >= 3 else beats, fs) if limb.any() else None
 
@@ -873,12 +877,17 @@ def _beats_in_noise(signal: np.ndarray, rpeaks: np.ndarray, fs: float, names: li
         near_s = slice(max(0, int(i - NOISE_ALIVE_S * fs)), int(i + NOISE_ALIVE_S * fs) + 1)
         if (chest & living_leads(x[:, near_s])).sum() < 3:
             return True
-        if in_limbs is not None and any(c >= NOISE_UNLIKE[0] and size >= NOISE_UNLIKE[1] for c, size, _ in (in_limbs(int(i) + d) for d in around)):
+        reach = int(NOISE_IN_LIMBS_S * fs)
+        if in_limbs is not None and any(c >= NOISE_UNLIKE[0] and size >= NOISE_UNLIKE[1] for c, size, _ in
+                                        (in_limbs(int(i) + d) for d in range(-reach, reach + 1, max(1, int(0.004 * fs))))):
+            return True
+        if ((height(own_of_chest, i) >= tall) & chest).sum() >= NOISE_TALL[1]:
             return True
         v, floor = parts if one_limb(i) else whole
-        stands_out = (height(v, i) >= floor) & living
+        size = height(v, i)
+        stands_out = (size >= floor) & living
         in_v = int((stands_out & chest).sum())
-        return in_v >= in_chest or in_v > 0 and stands_out.sum() >= in_any
+        return in_v >= in_chest or stands_out.sum() >= in_any and bool(((size >= alone_times / times * floor) & chest).any())
     alone = [i for i in extra if np.abs(beats - i).min() > NOISE_BESIDE_S * fs]
     half_beat, soon_s = int(HALVED_HALF_S * fs), NOISE_T[0] * fs
 
