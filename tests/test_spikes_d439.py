@@ -62,10 +62,9 @@ def test_spikes_alone_are_a_standstill(fs, width):
     assert not r.findings.codes() & BY_INTERVALS
 
 
-@pytest.mark.parametrize("leads", [None, ["II", "V1"]])
-def test_four_spikes_without_an_answer_among_answered_ones(leads):
-    """a670s of the Challenge 2015: "sinus rhythm 70/min" over a pause of four seconds."""
-    r, alerts = _said(_record(spikes=AT, answered=[*AT[:4], *AT[9:]], leads=leads))
+def test_four_spikes_without_an_answer_among_answered_ones():
+    """As a670s of the Challenge 2015: "sinus rhythm 70/min" over a pause of four seconds."""
+    r, alerts = _said(_record(spikes=AT, answered=[*AT[:4], *AT[9:]]))
     assert {"pacing_without_answer", "ventricular_pause"} <= set(alerts)
     assert 3.5 <= r.measurements.unanswered_spikes_s <= 5 and r.measurements.max_rr_ms >= 4000
     assert not r.findings.codes() & BY_INTERVALS
@@ -81,6 +80,19 @@ def test_a_pacemaker_that_works_is_left_alone(kw, monkeypatch):
     off = _said(_record(spikes=AT, **kw))[0]
     assert on.measurements.unanswered_spikes_s is None and on.measurements.model_dump_json() == off.measurements.model_dump_json()
     assert [f.model_dump_json() for f in on.findings.findings] == [f.model_dump_json() for f in off.findings.findings]
+
+
+@pytest.mark.parametrize("leads, asked", [(["II", "V1"], False), (LEADS[:6], False), ([*LEADS[:6], "V1", "V2"], False),
+                                          ([*LEADS[:6], "V1", "V2", "V3"], True)])
+def test_without_three_chest_leads_nothing_is_said(leads, asked):
+    """a429l of the Challenge 2015: two leads, the small QRS lies in the spikes, and the arterial pressure beats on."""
+    assert bool(_stretches(_record(spikes=AT, leads=leads))) == asked
+
+
+def test_chest_leads_that_are_off_do_not_count():
+    sig = _record(spikes=AT)
+    sig.signal[8:] = 0
+    assert not _stretches(sig)
 
 
 def test_p_waves_between_the_spikes_are_no_answer():
@@ -109,7 +121,7 @@ def test_hum_is_no_spike():
 
 def test_a_spike_with_the_ringing_of_a_monitor_filter():
     """1 mV, 8 ms at half its height, waves of 0.35 mV for 60 ms on both sides: as a670s."""
-    fs, sig = 250, _record(fs=250, leads=["II", "V1"])
+    fs, sig = 250, _record(fs=250)
     shape = np.array([0, -.1, .15, -.2, .3, -.35, -.05, .75, 1, .3, -.35, -.3, .25, -.2, .15, -.1, 0]) * 1000
     for a in AT:
         i = int(a * fs)

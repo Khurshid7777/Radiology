@@ -809,6 +809,8 @@ def _without_qrs(signal: np.ndarray, fs: float, names: list[str], blank_s: list[
 
 
 UNANSWERED = True             # D439
+UNANSWERED_CHEST = 3          # living chest leads it needs. On the two leads of a monitor a living patient whose small QRS lies in
+#                               the spikes was called unanswered (a429l of the Challenge 2015: the arterial pressure beats on)
 SPIKE_MEDIAN_S = 0.020        # a running median this long takes a pacing spike away, a QRS not; at 250 Hz a spike is three samples
 SPIKE_MEDIAN_N = 7            # wide at its foot and more: so many samples at least
 SPIKE_REST = 0.4              # what the median leaves within 15 ms, in any lead, of its size: a QRS as narrow as 10 ms in one lead
@@ -887,6 +889,9 @@ def unanswered_spikes(signal: np.ndarray, fs: float, names: list[str]) -> list[t
     x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
     n = x.shape[-1]
     if n < NO_QRS_MIN_S * fs:
+        return []
+    chest = sum(bool(a) for a, ln in zip(living_leads(x), names, strict=True) if ln.upper() in _CHEST)
+    if chest < UNANSWERED_CHEST:
         return []
     y, spikes = _spikes(x, fs)
     if len(spikes) < 2:
