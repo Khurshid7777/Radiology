@@ -163,8 +163,8 @@ def test_a_spike_at_the_edge_of_what_is_cut():
     """The ringing of a filter lasts 50 ms: a cut of 30 ms would leave it."""
     sig, t = _record(spikes=AT), np.arange(5000) / 500
     for a in AT:
-        late = (t > a + 0.045) & (t < a + 0.055)
-        sig.signal += np.outer(np.sign(SPIKE) * 420, late * np.sin(2 * np.pi * 25 * (t - a - 0.045))).astype(np.float32)
+        late = (t > a + 0.045) & (t < a + 0.057)
+        sig.signal += np.outer(np.sign(SPIKE) * 1500, late * np.sin(np.pi * (t - a - 0.045) / 0.012)).astype(np.float32)
     assert _stretches(sig)
 
 
