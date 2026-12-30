@@ -735,6 +735,122 @@ def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
     return (merged, len(new)) if ok else (rpeaks, 0)
 
 
+NOISY_BEATS = True            # D440
+NOISE_BAND_HZ = (8.0, 25.0)   # the QRS band, and its level over NOISE_LEVEL_S
+NOISE_LEVEL_S = 0.08
+NOISE_FLOOR_UV = 30.0         # a lead whose QRS band never rises above this has no say
+NOISE_PEAK = (0.15, 0.4)      # a beat: so much above its surroundings, and this share of the usual beat
+NOISE_T = (0.36, 0.6)         # a T wave: so soon after a beat (s) and under this share of it
+NOISE_NEAR_S = 0.06           # the same beat in two lists
+NOISE_EDGE_S = (0.1, 0.3)     # so near the ends of the recording no mark is taken out, none is put in
+NOISE_FALSE = 0.35            # a mark at which all leads together show less than this share of a beat is an artefact ...
+NOISE_BESIDE_S = 0.2          # ... or that stands so near a beat of all leads that it can only be the same one, misplaced ...
+NOISE_UNLIKE = (0.85, 0.4)    # ... and it does not look like the beats that stand (a lead blank for half the time lowers the level)
+NOISE_REAL = (0.3, 2.0, 2, 3)  # ... and no wave stands there of this share of a beat's height, so many times the unrest of its own
+#                               lead between the beats, in so many chest leads, or in so many of any with a chest lead among them
+#                               a broad or a small beat is not steep, but it stands on a calm line. Without three living chest
+#                               leads no mark is taken out: an arm that moves and a small beat look the same in the limb leads
+NOISE_REAL_S = 0.1
+NOISE_ROW = 0.8               # the beats of all leads look alike (median correlation), or there are none: fibrillating ventricles
+NOISE_CALM_S = 0.2            # between the beats: so far from any mark
+NOISE_SAME = (0.15, 0.2, 0.15)   # where the usual beat is so broad (s, at 0.3 of its height; of 40 sinus rhythms the broadest: 0.148),
+#                               two marks so near, the level between never under this share of a beat, are of one beat
+NOISE_PACED = 0.3             # spikes before this share of the beats: a pacemaker, the marks may stand on spikes, nothing is changed
+NOISE_MISSED = (0.5, 0.7)     # ... and a beat missed shows this much, and looks like the others (correlation, the clean leads)
+NOISE_CLEAN = 0.5             # a clean lead: at least this share of the best one's height above its own noise
+
+
+def _level_of_all_leads(signal: np.ndarray, fs: float) -> tuple[np.ndarray, np.ndarray]:
+    """D440: (the QRS band of all leads together, each weighed by how far its beats stand out of its own noise; those heights)."""
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import butter, filtfilt
+
+    x = np.nan_to_num(np.asarray(signal, dtype=np.float64))
+    b, a = butter(2, [f / (fs / 2) for f in NOISE_BAND_HZ], btype="band")
+    e = np.sqrt(np.maximum(uniform_filter1d(filtfilt(b, a, x, axis=-1) ** 2, max(1, int(NOISE_LEVEL_S * fs)), axis=-1), 0.0))
+    floor, top = np.percentile(e, 50, axis=-1), np.percentile(e, 96, axis=-1)
+    stands = np.where(top > NOISE_FLOOR_UV, top / np.maximum(floor, 2.0), 0.0)
+    w = np.maximum(stands - 1.5, 0.0) ** 2
+    if w.sum() <= 0:
+        return np.zeros(x.shape[-1]), stands
+    each = np.clip((e - floor[:, None]) / np.maximum(top - floor, 1.0)[:, None], 0.0, 1.5)
+    return (w[:, None] * each).sum(axis=0) / w.sum(), stands
+
+
+def _beats_in_noise(signal: np.ndarray, rpeaks: np.ndarray, fs: float, names: list[str], spikes_s: list[float] | None = None
+                    ) -> tuple[np.ndarray, int, int]:
+    """D440: (beats, artefacts taken out, beats put in). The detector reads one lead, and an electrode of a limb that moves or a
+    muscle that trembles spoils just that one: a sinus rhythm became an uneven row of marks and was called atrial fibrillation.
+    A QRS stands in many leads at once. The list is changed only when every mark in dispute is settled by them."""
+    from scipy.signal import find_peaks, peak_widths
+
+    level, stands = _level_of_all_leads(signal, fs)
+    peaks = find_peaks(level, distance=max(1, int(0.24 * fs)), prominence=NOISE_PEAK[0])[0]
+    if len(peaks) < 4 or len(rpeaks) < 2:
+        return rpeaks, 0, 0
+    usual = float(np.median(np.sort(level[peaks])[-max(3, len(peaks) // 2):]))
+    peaks = peaks[level[peaks] >= NOISE_PEAK[1] * usual]
+    soon, share = NOISE_T
+    beats = np.array([i for i in peaks if not any(0 < i - j < soon * fs and level[i] < share * level[j] for j in peaks)], dtype=int)
+    near, n = NOISE_NEAR_S * fs, len(level)
+    if len(beats) < 4:
+        return rpeaks, 0, 0
+
+    broad = float(np.median(peak_widths(level, beats, rel_height=0.7)[0])) >= NOISE_SAME[2] * fs
+
+    def same(i, j) -> bool:
+        a, b = sorted((int(i), int(j)))
+        return b - a <= near or broad and b - a <= NOISE_SAME[0] * fs and level[a:b + 1].min() >= NOISE_SAME[1] * usual
+
+    def apart(one, other, edge):
+        return np.array([i for i in one if edge * fs < i < n - edge * fs and not same(i, other[np.abs(other - i).argmin()])], dtype=int)
+    old = np.asarray(rpeaks, dtype=int)
+    extra, missed = apart(old, beats, NOISE_EDGE_S[0]), apart(beats, old, NOISE_EDGE_S[1])
+    if not len(extra) and not len(missed):
+        return rpeaks, 0, 0
+    if spikes_s and pacing_spike_coupling(list(spikes_s), [i / fs for i in beats]) >= NOISE_PACED:
+        return rpeaks, 0, 0
+    w = int(0.04 * fs)
+    clean = signal[stands >= NOISE_CLEAN * stands.max()].astype(np.float64)
+    like = _beat_likeness(clean, np.setdiff1d(beats, missed) if len(beats) - len(missed) >= 3 else beats, fs)
+    if like is None:
+        return rpeaks, 0, 0
+    around = range(-w, w + 1, max(1, int(0.004 * fs)))
+
+    def alike(i, least_size=0.0) -> float:
+        return max((c for c, size, _ in (like(int(i) + d) for d in around) if size >= least_size), default=-1.0)
+    if float(np.median([alike(i) for i in beats])) < NOISE_ROW:
+        return rpeaks, 0, 0
+    x, half = np.nan_to_num(signal.astype(np.float64)), int(NOISE_REAL_S * fs)
+    living = living_leads(x)
+    chest = living & np.array([ln.upper() in _CHEST for ln in names])
+    if chest.sum() >= 3:             # an arm or the leg enters every chest lead alike (a third of it), a beat does not
+        x[chest] -= np.median(x[chest], axis=0)
+
+    def height(i) -> np.ndarray:
+        return np.ptp(x[:, max(0, int(i) - half):int(i) + half + 1], axis=1)
+    calm = np.ones(n, dtype=bool)
+    for i in np.concatenate([beats, old]):
+        calm[max(0, int(i) - int(NOISE_CALM_S * fs)):int(i) + int(NOISE_CALM_S * fs) + 1] = False
+    between = np.flatnonzero(calm)[::max(1, int(0.02 * fs))]
+    unrest = np.percentile([height(i) for i in between], 75, axis=0) if len(between) >= 10 else np.zeros(len(x))
+    share, times, in_chest, in_any = NOISE_REAL
+    least = np.maximum(share * np.median([height(i) for i in beats], axis=0), times * unrest)
+
+    def real(i) -> bool:
+        stands_out = (height(i) >= least) & living
+        in_v = int((stands_out & chest).sum())
+        return chest.sum() < 3 or in_v >= in_chest or in_v > 0 and stands_out.sum() >= in_any
+    alone = [i for i in extra if np.abs(beats - i).min() > NOISE_BESIDE_S * fs]
+    if any(level[max(0, i - w):i + w + 1].max() > NOISE_FALSE * usual or alike(i, NOISE_UNLIKE[1]) >= NOISE_UNLIKE[0] or real(i)
+           for i in alone) or any(level[i] < NOISE_MISSED[0] * usual or alike(i) < NOISE_MISSED[1] for i in missed):
+        return rpeaks, 0, 0
+    kept = np.setdiff1d(old, extra)
+    if len(missed):                  # at the ends the old marks stand, but not a second one beside a beat put in
+        kept = np.array([i for i in kept if np.abs(missed - i).min() > NOISE_BESIDE_S * fs], dtype=int)
+    return np.unique(np.concatenate([kept, missed])), len(extra), len(missed)
+
+
 NO_QRS = True                 # D437
 NO_QRS_UV = 250.0             # 8-40 Hz peak to peak over NO_QRS_SPAN_S, largest of the leads: of 28,176 recordings those that stay
 #                               under it for 3 s are VF, ventricular escape, standstill or a true pause; the first other one: 274
@@ -1436,6 +1552,18 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             m.notes.append(f"{n_vote} beats most leads show were missing in the rhythm lead, which had {len(before)} (D436)")
             m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *(int(r) for r in rpeaks if int(r) not in before)})
             m.beats_by_repeat = len(before) < VOTE_FEW      # the rate holds, the widths do not: as D435
+    if NOISY_BEATS and not page_windows and not sig.provenance.digitized and not m.beats_by_repeat and len(sig.lead_names) >= 3:
+        before = {int(r) for r in rpeaks}
+        settled, n_out, n_in = _beats_in_noise(sig.signal, rpeaks, fs, list(sig.lead_names), pacing_spikes_s)
+        # where no lead shows a QRS for 3 s the marks themselves are the evidence of it (D437): left as they are
+        if (n_out or n_in) and not unanswered_s and not _without_qrs(sig.signal, fs, sig.lead_names, blank_s)[0]:
+            taken = np.setdiff1d(rpeaks, settled) / fs
+            off_spikes = sum(bool(np.abs(np.asarray(pacing_spikes_s) - t).min() <= NOISE_NEAR_S) for t in taken) if pacing_spikes_s else 0
+            m.atrial_paced_beats += off_spikes            # as D98: the marks stood on the spikes of an atrial pacemaker
+            rpeaks = settled
+            m.notes.append(f"beats by all leads: {n_out} artefacts taken out, {n_in} beats put in (D440)")
+            now = {int(r) for r in rpeaks}
+            m.r_peaks_recovered = sorted(({*(m.r_peaks_recovered or [])} | (now - before)) & now)
     silence_s = 0.0
     if NO_QRS and not page_windows and not sig.provenance.digitized:
         longest, last, quiet = _without_qrs(sig.signal, fs, sig.lead_names, blank_s)
