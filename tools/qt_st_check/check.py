@@ -84,9 +84,15 @@ if __name__ == "__main__":
     with open(f"{sys.argv[4]}.{k}.jsonl", "w", encoding="utf-8") as f:
         for i, q in todo[k::n]:
             row = {a: b for a, b in q.items() if a != "path"}
+            row["artefacts"] = sys.argv[6] if sys.argv[2] != "plain" else None
             try:
                 row.update(one(sys.argv[2], i, q))
             except Exception as e:
                 row["error"] = f"{type(e).__name__}: {str(e)[:90]}"
+                try:                                     # an answer the program gave before the change?
+                    run(q, False)
+                    row["answered before"] = True
+                except Exception:
+                    row["answered before"] = False
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()

@@ -395,6 +395,10 @@ QT_AVERAGED_BIAS_MS = 15.0    # one curve of all leads ends with the middle one,
 QT_AVERAGED_MIN_BEATS = 5
 QT_AVERAGED_MIN_QTC = 350.0   # ms, Fridericia: a shorter one is not a T wave but a saw tooth of a flutter (Georgia E02423): not used
 QT_LEAST_NOISE_UV = 3.0
+QT_T_SEEN = (5.0, 2)          # the T wave stands so many times over the error of the averaged beat in so many leads
+QT_ONE_KIND = 0.8             # premature beats are left out: the QRS of a beat averaged correlates so far with the usual one
+QT_T_OVER_TAIL = 2.0          # the T of the joined curve stands so many times over what follows it (0.04-0.22 s later), or no T is seen
+#                               in the noise and the QT stays as it was: true long QT were lost there
 QT_AVERAGED_LONGER_MS = 80.0  # it may not be longer than the beat-by-beat one by more: one spoilt lead (Chapman JS28776: 383 -> 626)
 
 
@@ -417,6 +421,14 @@ def qt_of_averaged_beat(signal: np.ndarray, qrs_on: np.ndarray, qrs_off: np.ndar
     x = x - PchipInterpolator(middle, level, axis=1)(np.clip(np.arange(x.shape[1]), middle[0], middle[-1]))
     beats = np.stack([x[:, o - before:o + after] for o in whole])
     beat = np.median(beats, axis=0)
+    qrs = slice(before - hi, before + int(np.median(off - on)) + hi)
+    usual = beat[:, qrs] - beat[:, qrs].mean(axis=1, keepdims=True)
+    each = beats[:, :, qrs] - beats[:, :, qrs].mean(axis=2, keepdims=True)
+    alike = (each * usual).sum(axis=(1, 2)) / (np.sqrt((each ** 2).sum(axis=(1, 2)) * (usual ** 2).sum()) + 1e-9)
+    beats = beats[alike >= QT_ONE_KIND]
+    if len(beats) < QT_AVERAGED_MIN_BEATS:
+        return None, None
+    beat = np.median(beats, axis=0)
     error = 1.2533 * 1.4826 * np.median(np.abs(beats - beat), axis=0) / np.sqrt(len(beats))
     end = before + float(np.median(off - on))
     st_t = slice(int(end + 0.04 * fs), beat.shape[1])
@@ -424,7 +436,7 @@ def qt_of_averaged_beat(signal: np.ndarray, qrs_on: np.ndarray, qrs_off: np.ndar
         return None, None
     height, noise = np.abs(beat[:, st_t]).max(axis=1), np.median(error[:, st_t], axis=1)
     seen = height >= T_MIN_AMP_UV
-    if not seen.any():
+    if (seen & (height >= QT_T_SEEN[0] * noise)).sum() < QT_T_SEEN[1]:
         return None, None
     beat = beat - np.median(beat[:, before - lo:before - hi], axis=1, keepdims=True)
     curve = np.sqrt((beat ** 2 / np.maximum(noise, QT_LEAST_NOISE_UV)[:, None] ** 2).sum(axis=0))
@@ -432,6 +444,10 @@ def qt_of_averaged_beat(signal: np.ndarray, qrs_on: np.ndarray, qrs_off: np.ndar
     curve *= 10 * T_MIN_AMP_UV / max(float(np.abs(curve[st_t]).max()), 1e-9)          # of no unit: its height is not judged
     t = t_offset_tangent(np.concatenate([curve, np.zeros(int(0.3 * fs))]), before, end, rr_s, fs)
     qt = None if t is None else round((t - before) / fs * 1000.0 + QT_AVERAGED_BIAS_MS, 1)
+    if qt is not None:
+        tail = np.abs(curve[int(t + 0.04 * fs):int(t + 0.22 * fs)])
+        if len(tail) > 0.02 * fs and curve[st_t.start:int(t)].max(initial=0.0) < QT_T_OVER_TAIL * np.percentile(tail, 80):
+            qt = None
     if qt is not None and qt / rr_s ** (1 / 3) < QT_AVERAGED_MIN_QTC:
         qt = None
     return qt, float(np.median(noise[seen] / height[seen]))

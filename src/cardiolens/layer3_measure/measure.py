@@ -1501,6 +1501,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
 
     fs = sig.sampling_rate_hz
     m = Measurements()
+    qt_averaged = None                # D440: set where the QT is read off the averaged beat
     lead_idx = _pick_rhythm_lead(sig)
     cleaned = sig.signal[lead_idx].astype(np.float64)
 
@@ -1826,14 +1827,14 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                         and np.isfinite(qrs_off[i]) and qrs_off[i] > qrs_on[i]]
         # QT: tangent-method T offset per lead, measured in the lead with the longest
         # QT (guideline practice); the single-lead dwt offset is only a fallback.
-        qt_averaged = None
         qt_tan, qt_lead, t_off_tan = qt_multilead(
             sig.signal, sig.lead_names, rpeaks, qrs_on, qrs_off, fs,
             masks={ln: _lead_mask(sig, ln, rpeaks, fs) for ln in sig.lead_names})
         if qt_tan is not None:
             qt_ms, qt_source = qt_tan, "tangent"
             t_off = t_off_tan
-            if QT_AVERAGED and not digitised and not page_windows:
+            paced = bool(pacing_spikes_s) and pacing_spike_coupling(list(pacing_spikes_s), [r / fs for r in rpeaks]) >= NOISE_PACED
+            if QT_AVERAGED and not digitised and not page_windows and not paced:
                 averaged, noise = qt_of_averaged_beat(sig.signal, qrs_on, qrs_off, float(np.median(np.diff(rpeaks))) / fs, fs)
                 if averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS:
                     m.notes.append(f"QT {averaged:g} ms from the averaged beat, {qt_tan:g} beat by beat: noise {noise:.2f} of the T wave (D440)")

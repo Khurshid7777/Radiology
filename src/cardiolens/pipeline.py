@@ -1759,7 +1759,7 @@ ST_NOISE_SHARE = 0.2            # seen records: 54 of 60 STEMI alerts raised by 
 
 
 def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
-    """D440 C: the STEMI alert stays, but where the ST level jumps from beat to beat it says so and asks for another ECG at once. An
+    """D440 C: the STEMI alert stays, but where the ST level jumps from beat to beat it says so and asks for another ECG at once, treatment not delayed. An
     artefact raises false ones and hides true ones alike; the level cannot be measured better there, and to drop the alert would
     lose one true alert in four."""
     from statistics import median
@@ -1772,10 +1772,13 @@ def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
     share = median(shares) if shares else 0.0
     if share <= ST_NOISE_SHARE:
         return
-    st.label_ru += "; запись с помехами, элевация может быть ложной — сразу повторите ЭКГ"
-    st.label_uz += "; yozuvda shovqin bor, elevatsiya soxta bo'lishi mumkin — EKGni darhol takrorlang"
+    st.label_ru += ("; уровень ST меняется от удара к удару (помехи или экстрасистолы): элевация может быть и истинной, и ложной — сразу "
+                    "повторите ЭКГ; при боли в груди или других признаках инфаркта действуйте как при STEMI, не дожидаясь повтора")
+    st.label_uz += ("; ST darajasi zarbadan zarbaga o'zgaradi (shovqin yoki ekstrasistolalar): elevatsiya haqiqiy ham, soxta ham bo'lishi "
+                    "mumkin — EKGni darhol takrorlang; ko'krak og'rig'i yoki infarktning boshqa belgilari bo'lsa, takrorni kutmasdan "
+                    "STEMI kabi harakat qiling")
     st.evidence.append(Evidence(feature="st_noise", value=f"{share:.2f}"))
-    audit.append(f"[L4] ST elevation on a noisy recording: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
+    audit.append(f"[L4] ST elevation, its level jumps from beat to beat: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
 
 
 FLUTTER_NET_DOUBT = False       # D440 B: not accepted (20 of 41 false ones, 21 were needed; "sinus rather" said of 4 true flutters of 121)

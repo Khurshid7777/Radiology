@@ -112,6 +112,27 @@ def test_what_cannot_be_averaged():
     assert short is None
 
 
+def test_a_t_wave_lost_in_the_noise_is_not_measured(monkeypatch):
+    """The joined curve goes on after its "T" as high as before it: nothing to measure there."""
+    t = np.arange(5000) / 500
+    v = _signal(noise=2.0)
+    for b in BEATS:                                                              # a second wave as high, 0.12 s after the T
+        v += np.outer(np.abs(QRS) * 0.3, np.exp(-0.5 * ((t - b - 0.47) / 0.03) ** 2))
+    assert _averaged(v)[0] is None or _averaged(v)[0] > 500                       # never the end of the first of the two
+    assert _averaged(_signal(noise=2.0))[0] is not None
+    monkeypatch.setattr(DL, "QT_T_OVER_TAIL", 1e6)
+    assert _averaged(_signal(noise=2.0))[0] is None
+
+
+@pytest.mark.parametrize("n", [1, 2, 3])
+def test_a_record_without_bounds_of_beats_is_no_failure(n):
+    """No QRS bounds: the averaged QT was asked of a name never set, the whole analysis failed (seen in the rehearsal)."""
+    t = np.arange(5000) / 500
+    v = np.random.default_rng(1).normal(0, 4, (12, 5000)) + sum(np.outer(QRS, np.exp(-0.5 * ((t - b) / 0.012) ** 2)) for b in BEATS[:n])
+    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
+    assert M.measure(sig).intervals.qt_beats_ms is None
+
+
 def _st(errors, j=200.0, leads="II,III,aVF", ev=(), digitized=False):
     fs = FindingSet(findings=[Finding(code="st_elevation", group="ischemia", label_ru="Элевация ST", label_uz="ST", confidence=0.8,
                                       evidence=[Evidence(feature="leads", value=leads), *ev])])
@@ -132,6 +153,9 @@ def test_the_words_come_with_the_scatter(errors, said):
     alert = scan_critical(fs, m).alerts
     assert [a.code for a in alert] == ["st_elevation"] and ("сразу повторите ЭКГ" in alert[0].label_ru) == said
     assert ("darhol takrorlang" in alert[0].label_uz) == said
+    if said:                     # it must not invite to wait (review): the elevation may be true, and the program says "do not wait" elsewhere
+        assert "и истинной, и ложной" in f.label_ru and "не дожидаясь повтора" in f.label_ru and "лечение не откладывать" in alert[0].label_ru
+        assert "takrorni kutmasdan" in f.label_uz and "kechiktirmang" in alert[0].label_uz
 
 
 def test_no_words_on_photos_without_an_elevation_or_switched_off(monkeypatch):
@@ -140,6 +164,72 @@ def test_no_words_on_photos_without_an_elevation_or_switched_off(monkeypatch):
     P._st_noise_words(None, None, fs, [])
     monkeypatch.setattr(P, "ST_NOISE_WORDS", False)
     assert not _st((60, 60, 60))[2]
+
+
+def test_the_words_reach_the_doctor():
+    """The whole analysis: an inferior elevation on a leg electrode that moves."""
+    r = _run(_signal(st=260.0, wander=170.0, seed=3))
+    f, a = r.findings.by_code("st_elevation"), [x for x in r.safety.alerts if x.code == "st_elevation"]
+    assert f is not None and a and "сразу повторите ЭКГ" in f.label_ru and "сразу повторите ЭКГ" in a[0].label_ru
+    r = _run(_signal(st=260.0))
+    assert "повторите" not in r.findings.by_code("st_elevation").label_ru and "st_elevation" in [x.code for x in r.safety.alerts]
+
+
+def _bare(beats=(), noise=4.0, seconds=10.0, vf=False):
+    n = int(seconds * 500)
+    t, r = np.arange(n) / 500, np.random.default_rng(1)
+    v = r.normal(0, noise, (12, n)) if noise else np.zeros((12, n))
+    for b in beats:
+        v += np.outer(QRS, np.exp(-0.5 * ((t - b) / 0.012) ** 2)) + np.outer(np.abs(QRS) * 0.3, np.exp(-0.5 * ((t - b - 0.27) / 0.035) ** 2))
+    if vf:
+        phase = 2 * np.pi * np.cumsum(5 + 0.8 * np.sin(2 * np.pi * 0.3 * t)) / 500
+        v += np.outer(QRS * 0.6, np.sin(phase) * (1 + 0.4 * np.sin(2 * np.pi * 0.2 * t)))
+    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=seconds, source="wfdb")
+    sig.patient.age_years = 60
+    return P.run_pipeline(sig, mode="A")
+
+
+@pytest.mark.parametrize("kw", [{"noise": 0.0}, {}, {"beats": (1.0,)}, {"beats": (1.0, 2.0)}, {"beats": (0.5, 2.0), "seconds": 3.0}, {"vf": True}])
+def test_the_gravest_records_get_an_answer(kw):
+    """Asystole, VF, two beats and a standstill: the first version failed on all of them, no answer and no alert (review)."""
+    r = _bare(**kw)
+    assert r.measurements.intervals.qt_beats_ms is None
+    if kw.get("seconds") is None:
+        assert r.safety.alerts or "no_ecg_signal" in r.findings.codes()          # a file of zeros holds no ECG: said, not alarmed
+
+
+def test_a_t_wave_of_one_lead_is_not_enough():
+    v = _signal(noise=2.0)
+    one = _signal(noise=2.0)
+    t = np.arange(5000) / 500
+    for b in BEATS:                                            # the T wave taken off everywhere but in II
+        w = np.outer(np.abs(QRS) * 0.35, np.exp(-0.5 * ((t - b - 0.27) / 0.035) ** 2))
+        w[1] = 0
+        one -= w
+    assert _averaged(v)[0] is not None and _averaged(one)[0] is None
+
+
+def test_premature_beats_are_left_out():
+    """Every third beat broad with a late T: the QT is that of the usual beats."""
+    t, v = np.arange(5000) / 500, _signal(noise=2.0)
+    for b in BEATS[2::3]:
+        v -= np.outer(QRS, np.exp(-0.5 * ((t - b) / 0.012) ** 2)) + np.outer(np.abs(QRS) * 0.35, np.exp(-0.5 * ((t - b - 0.27) / 0.035) ** 2))
+        v += np.outer(-QRS * 1.3, np.exp(-0.5 * ((t - b) / 0.04) ** 2)) + np.outer(QRS * 0.6, np.exp(-0.5 * ((t - b - 0.38) / 0.05) ** 2))
+    usual, _ = _averaged(_signal(noise=2.0))
+    mixed, noise = _averaged(v)
+    assert abs(mixed - usual) <= 8 and noise < 0.03                              # with them among the averaged: well over 0.1
+    few = BEATS[:6] * 500
+    w = _signal(noise=2.0)
+    for b in BEATS[2:4]:                                       # four usual beats of six are too few
+        w[:, int((b - 0.05) * 500):int((b + 0.05) * 500)] *= -1
+    assert _averaged(w, on=few - 20, off=few + 20) == (None, None)
+
+
+def test_a_pacemaker_keeps_the_qt_beat_by_beat(monkeypatch):
+    monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a: pytest.fail("asked"))
+    sig = SignalRepresentation(signal=_signal().astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
+    monkeypatch.setattr(M, "_move_off_pacing_spikes", lambda signal, rpeaks, fs, spikes: (rpeaks, 0))
+    assert M.measure(sig, pacing_spikes_s=[float(b - 0.06) for b in BEATS]).intervals.qt_source == "tangent"
 
 
 def test_the_error_is_measured():
@@ -185,7 +275,7 @@ def test_the_score():
         return {"kind": "em", "old": old, "new": new, "same": same}
 
     def rows(n, old, new, base=(), dx=(), name="r", same=True):
-        return [{"db": "x", "name": f"{name}{i}", "dx": list(dx), "base": list(base), "runs": [run(old, new, same)]} for i in range(n)]
+        return [{"db": "x", "name": f"{name}{i}", "dx": list(dx), "base": list(base), "runs": [run(old, new, same)], "artefacts": "last"} for i in range(n)]
 
     def rec(n, old, new, dx=(), name="p", same=True):
         return [{"db": "x", "name": f"{name}{i}", "dx": list(dx), "old": old, "new": new, "same": same} for i in range(n)]
@@ -195,7 +285,7 @@ def test_the_score():
     long = rows(5, a(q), a(q), [q], ["LNGQT"], "t") + rows(1, a(), a(q), [q], ["LNGQT"], "u")
 
     def ok(p=plain, n=sinus, t=long):
-        return s.score(p, n, t, len(p), len(n))["accepted"]
+        return s.score(p, n, t, len(p), len(n), 6)["accepted"]
     assert ok() and not s.score(plain, sinus, long)["accepted"]
     assert ok(n=sinus[2:] + rows(2, a(q), a(q), name="k"))                                       # 11 of 20 stay: 45 % fewer
     assert not ok(n=sinus[3:] + rows(3, a(q), a(q), name="k"))                                   # 12 of 20
@@ -205,4 +295,8 @@ def test_the_score():
     assert not ok(p=plain + rec(1, a(st), a(), name="o")) and not ok(n=sinus + rows(1, a(st), a(), name="o"))
     assert not ok(n=sinus + rows(5, a(st), a(st), name="w")) and not ok(p=plain + rec(2, a(st), a(st, words=True), name="w"))
     assert not ok(p=plain + rec(1, a(), a(), name="d", same=False)) and not ok(n=sinus + rows(1, a(), a(), name="d", same=False))
-    assert not ok(p=plain + [{"db": "x", "name": f"e{i}", "dx": [], "error": "boom"} for i in range(3)])
+    bad = {"db": "x", "dx": [], "error": "boom"}
+    assert ok(p=plain + [{**bad, "name": "e", "answered before": False}]) and not ok(p=plain + [{**bad, "name": "e", "answered before": True}])
+    assert not ok(p=plain + [{**bad, "name": f"e{i}", "answered before": False} for i in range(3)]) and not ok(p=plain + [{**bad, "name": "e"}])
+    assert not ok(t=long[1:]) and not ok(n=[{**r, "artefacts": "first"} for r in sinus])
+    assert not ok(n=sinus + [{"db": "x", "name": f"z{i}", "dx": [], "skipped": True, "artefacts": "last"} for i in range(2)])

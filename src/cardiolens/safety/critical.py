@@ -121,8 +121,8 @@ def scan_critical(findings: FindingSet, m: Measurements) -> SafetyResult:
             add(code, ru, uz, reason=f"finding '{code}' present, QTc {qtc} ms >= {LONG_QT_CRITICAL_MS:g}")
             continue
         if code == "st_elevation" and _evidence_float(findings.by_code(code), "st_noise") is not None:     # D440
-            ru += "; запись с помехами — сразу повторите ЭКГ"
-            uz += "; yozuvda shovqin bor — EKGni darhol takrorlang"
+            ru += "; уровень ST непостоянен — сразу повторите ЭКГ, лечение не откладывать"
+            uz += "; ST darajasi o'zgaruvchan — EKGni darhol takrorlang, davolashni kechiktirmang"
         if code == "ventricular_fibrillation" and any(
                 e.feature == "vf_pattern" and e.value == "regular_harmonic" for e in findings.by_code(code).evidence):
             # D324: VF-like waves at a harmonic of a regular R train — the alarm stays, the wording says what is seen

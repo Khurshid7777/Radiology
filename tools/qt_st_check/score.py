@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 RECORDS, SINUS = 15122, 600
+LONG_RUNS = 150           # at least so many runs of labelled long QT
+SKIPPED = 0.02            # of the sinus records (other leads or sampling rate)
 LONG_QT = {"111975006", "LNGQT", "146"}
 QT, ST = "long_qt", "st_elevation"
 
@@ -20,7 +22,8 @@ def has(a: dict, code: str) -> bool:
     return code in a["al"]
 
 
-def score(plain: list[dict], sinus: list[dict], long: list[dict], records: int = RECORDS, n_sinus: int = SINUS) -> dict:
+def score(plain: list[dict], sinus: list[dict], long: list[dict], records: int = RECORDS, n_sinus: int = SINUS, n_long: int = LONG_RUNS,
+          half: str = "last") -> dict:
     read = [r for r in plain if "error" not in r]
     both = [r for r in read if "old" in r]
     runs = [(r, x) for r in sinus for x in r.get("runs", [])]
@@ -37,8 +40,12 @@ def score(plain: list[dict], sinus: list[dict], long: list[dict], records: int =
     differ = [key(r) for r in both if not r["same"]]
     noisy_differ = sum(not x["same"] for x in every)
     errors = [sum("error" in r for r in v) for v in (plain, sinus, long)]
+    broken = [f"{key(r)} {r['error']}" for v in (plain, sinus, long) for r in v if "error" in r and r.get("answered before", True)]
     conditions = {
-        "the lists are whole": len(plain) == records and len(sinus) == n_sinus and bool(true),
+        "the lists are whole": len(plain) == records and len(sinus) == n_sinus and len(true) >= n_long,
+        "the artefacts are of the half kept for the acceptance": all(r.get("artefacts") == half for r in sinus + long),
+        "few sinus records skipped": sum(bool(r.get("skipped")) for r in sinus) <= SKIPPED * len(sinus),
+        "no record that was answered before fails": not broken,
         "1: false long QT under an artefact at least 45 % fewer": bool(false_old) and len(false_new) <= 0.55 * len(false_old),
         "2: true long QT under an artefact no fewer": bool(true) and kept_new >= kept_old,
         "3: labelled long QT alerts lost <= 3 %": bool(labelled) and len(gone) <= 0.03 * len(labelled),
@@ -53,6 +60,8 @@ def score(plain: list[dict], sinus: list[dict], long: list[dict], records: int =
     return {"records": len(plain), "QT taken anew": sum(r["new"]["source"] == "averaged" for r in read), "errors": errors,
             "skipped": [sum(bool(r.get("skipped")) for r in v) for v in (sinus, long)],
             "false long QT": f"{len(false_old)} -> {len(false_new)} of {len(runs)}", "true long QT": f"{kept_old} -> {kept_new} of {len(true)}",
+            "true long QT lost, won": [sum(has(x[a], QT) and not has(x[b], QT) for _, x in true) for a, b in (("old", "new"), ("new", "old"))],
+            "failed, answered before": broken,
             "labelled, as they are": f"{len(labelled)}, gone {gone}", "to look at": moved,
             "STEMI alerts lost or new": st_lost, "false STEMI with words": f"{sum(x['new']['words'] for x in st_false)} of {len(st_false)}",
             "STEMI as they are with words": f"{sum(r['new']['words'] for r in st_plain)} of {len(st_plain)}",
