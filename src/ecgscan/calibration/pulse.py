@@ -208,6 +208,60 @@ def find_pulses(mask: np.ndarray, px_per_mm: float, *, min_h_mm: float = 3.0, ma
                                       and p.bottom <= q.bottom + tol for q in out)]
 
 
+def find_topless_pulses(mask: np.ndarray, gray: np.ndarray, px_per_mm: float, *, min_stack: int = 3, min_h_mm: float = 4.0,
+                        max_h_mm: float = 25.0, min_w_mm: float = 2.0, max_w_mm: float = 15.0, tol_mm: float = 0.8,
+                        top_coverage: float = 0.85, agree: float = 0.08, same_x_mm: float = 3.0) -> list[Pulse]:
+    """SD-207: pulses whose legs are in the ink ``mask`` and whose flat top is not (the segmenter drops a thin horizontal
+    line lying on the grid). The top is looked for on the page itself (``gray``): a line between the legs' tops darker than
+    the paper above and below it by at least half of the legs' own darkness. Two legs and a line are weak evidence, so a
+    pulse counts only in a stack: ``min_stack`` or more of the same height and width, one above another."""
+    ppm = float(px_per_mm)
+    tol, band = max(2, int(round(tol_mm * ppm))), max(1, int(round(0.4 * ppm)))
+    strokes = _vertical_strokes(mask, int(min_h_mm * ppm), int(max_h_mm * ppm))
+    lattice = _grid_lattice(mask, ppm, gray=gray)
+    h, w = mask.shape
+    g = gray.astype(np.float32)
+    found: list[Pulse] = []
+    for i, (xa, ta, ba) in enumerate(strokes):
+        for xb, tb, bb in strokes[i + 1:]:
+            dx = xb - xa
+            if dx > max_w_mm * ppm:
+                break
+            if dx < min_w_mm * ppm or abs(ta - tb) > tol or abs(ba - bb) > tol:
+                continue
+            top, bottom = min(ta, tb), max(ba, bb)
+            if lattice is not None and lattice(xa, xb, top, bottom):
+                continue
+            x0, x1 = xa + band, xb - band
+            y0, y1 = max(0, top - 2 * band), min(h, top + 2 * band + 1)
+            up, down = g[max(0, y0 - 2 * band):y0, x0:x1], g[y1:min(h, y1 + 2 * band), x0:x1]
+            if x1 - x0 < 3 or up.size == 0 or down.size == 0:
+                continue
+            paper = np.minimum(np.median(up, axis=0), np.median(down, axis=0))
+            mid = slice(top + 3 * band, bottom - 3 * band)
+            legs = float(np.median(np.minimum(g[mid, max(0, xa - band):xa + band + 1].min(axis=1),
+                                              g[mid, max(0, xb - band):min(w, xb + band + 1)].min(axis=1))))
+            deep = paper - g[y0:y1, x0:x1].min(axis=0) >= 0.5 * (float(np.median(paper)) - legs)
+            if float(np.median(paper)) - legs < 20 or deep.mean() < top_coverage:
+                continue
+            inner = mask[top + 3 * band:bottom - 3 * band, xa + 2 * band:xb - 2 * band]
+            if inner.size and (inner.mean(axis=0) > 0.8).any():
+                continue
+            found.append(Pulse(xa, xb, top, bottom, round((bottom - top) / ppm, 3), round(dx / ppm, 3)))
+    # One pulse per place (a slanted leg is several strokes): the tallest.
+    kept: list[Pulse] = []
+    for p in sorted(found, key=lambda q: -q.height_mm):
+        if all(p.bottom <= q.top or p.top >= q.bottom or p.x_right < q.x_left or p.x_left > q.x_right for q in kept):
+            kept.append(p)
+    best: list[Pulse] = []
+    for p in kept:
+        near = [q for q in kept if abs(q.x_left - p.x_left) <= same_x_mm * ppm
+                and abs(q.height_mm - p.height_mm) <= agree * p.height_mm and abs(q.width_mm - p.width_mm) <= 2 * tol_mm]
+        if len(near) > len(best):
+            best = near
+    return sorted(best, key=lambda q: q.top) if len(best) >= min_stack else []
+
+
 def summarize_pulses(pulses: list[Pulse], *, agree: float = 0.08) -> dict | None:
     """Largest group of pulses whose heights agree: median height / width and count."""
     if not pulses:

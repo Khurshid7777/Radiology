@@ -1015,6 +1015,7 @@
         "MIXED_GAIN",
         "SPEED_HR_MISMATCH",
         "GRID_FROM_NET",
+        "GRID_FROM_MAJOR",
         "ST_UNRELIABLE",
         "ECG_WANDER",
         "ECG_NOISE",
