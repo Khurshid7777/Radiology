@@ -29,7 +29,7 @@ def rate(x: np.ndarray, fs: float) -> float | None:
     return None if len(pk) < 3 else 60.0 * fs / float(np.mean(np.diff(pk)))
 
 
-def make(out: Path, n: int, SEED: int) -> None:  # noqa: N803
+def make(out: Path, n: int, SEED: int) -> None:
     from ecgscan.bench.cases import _source, bench_config
     from ecgscan.bench.degrade import DegradeSpec, degrade
     from ecgscan.bench.render import RenderSpec, render_page

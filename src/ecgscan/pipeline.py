@@ -958,11 +958,18 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             tile_threads=int(o_cfg.get("tile_threads", 1)))
         reading = read_bands(rect.bgr, header_frac=top / h_img, footer_frac=(h_img - bottom) / h_img, **ocr_kw)
         close = int(frame.baselines[-1] + near * frame.pitch_px)
-        if o_cfg.get("footer_retry") and reading.available and not reading.speeds and close < bottom:
+        if (o_cfg.get("footer_retry") and hints.paper_speed_mm_s is None and reading.available and not reading.speeds
+                and close < bottom):
             # SD-207: the settings printed right under the last row were cut by the band's upper edge.
-            again = read_bands(rect.bgr, header_frac=0.0, footer_frac=(h_img - close) / h_img, **ocr_kw)
+            # Blank paper is added below a low band up to a third of a tile: the detector enlarges a band's short side to
+            # 736 px, and a 5-mm band as wide as a tile took it over the scan's deadline.
+            strip = rect.bgr[close:]
+            low = max(0, ocr_kw["min_tile_px"] // 3 - strip.shape[0])
+            strip = cv2.copyMakeBorder(strip, 0, low, 0, 0, cv2.BORDER_REPLICATE)
+            again = read_bands(strip, header_frac=0.0, footer_frac=1.0, **ocr_kw)
             if again.speeds:
-                reading = dataclasses.replace(reading, texts=[*reading.texts, *again.texts], boxes=[*reading.boxes, *again.boxes],
+                boxes = [dataclasses.replace(b, y0=b.y0 + close, y1=b.y1 + close) for b in again.boxes]
+                reading = dataclasses.replace(reading, texts=[*reading.texts, *again.texts], boxes=[*reading.boxes, *boxes],
                                               speeds=again.speeds, gains=reading.gains or again.gains)
         dbg.ocr_texts = reading.texts            # in-process only: may hold a name; never stored or logged
         ocr_speeds, ocr_gains = reading.speeds, reading.gains
@@ -1053,6 +1060,9 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         return result("rejected", calibration=decision.calibration, ppm=raw_ppm, contrast=contrast,
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     cons = limb_consistency([(r.panel.lead, r.trace) for r in readings], fs_out)
+    if one_column and val.get("limb_drift_s") and cons.score is not None and cons.score < val.get("limb_warn", 0.7):
+        # SD-207: rows as wide as the sheet: its bend, not the leads, may be what differs.
+        cons = limb_consistency([(r.panel.lead, r.trace) for r in readings], fs_out, drift_s=float(val["limb_drift_s"]))
     dbg.consistency = cons
     if cons.score is not None and cons.score < val.get("limb_warn", 0.7):
         warnings.append("LIMB_LEADS_INCONSISTENT")
