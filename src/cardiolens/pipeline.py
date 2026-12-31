@@ -1892,7 +1892,7 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
 
 
-CHILD_SVT = True                # D441
+CHILD_SVT = False               # D441: two of the conditions of the acceptance were not met; on only by the owner's word
 CHILD_SVT_RATE = (220.0, 180.0)      # under a year and older: from here an even tachycardia is a probable SVT (AHA PALS)
 CHILD_SVT_SCORE = (-0.5, 0.7)        # log-odds of the two networks from that rate on and below it. Children they had not seen (tuning
 #                                      half of ZZU-pECG): 27 of 38 SVT, 10 of 12 of the fast ones, 10 of 1435 sinus tachycardias
