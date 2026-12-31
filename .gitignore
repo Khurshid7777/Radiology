@@ -36,6 +36,10 @@ data/svdb/
 data/edb/
 data/mimic-iv-ecg/
 data/georgia/
+data/sph/
+data/avb_d392/
+data/at_d393/
+data/ptbxl_d392/
 # Telegram collector: photos, signals, session file, dataset (never committed)
 data/telegram/
 # scripts/run_local.sh: background Ollama log
@@ -86,3 +90,11 @@ data/untaken_bench/
 data/junctional_bench/
 data/af_bench/
 data/af_bench2/
+data/ptbxl_d370/
+data/ptbxl_d388/
+data/ltdb/
+data/sddb/
+data/avb_d395/
+data/bpac_d397/
+# D430: patients' beats, never in git
+wpw_examples*.jsonl

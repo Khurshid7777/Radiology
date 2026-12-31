@@ -29,12 +29,15 @@ ventricular_trigeminy:      {aha: rhythm, snomed: ["251180001"], scp: [TRIGU], c
 sinus_arrhythmia:           {aha: rhythm, snomed: ["427393009"], scp: [SARRH], code15: []}
 supraventricular_tachycardia: {aha: rhythm, snomed: ["426761007", "67198005", "713422000"], scp: [SVTAC, PSVT], code15: []}
 paced_rhythm:               {aha: pacemaker, snomed: ["10370003"], scp: [PACE], code15: []}
+# D406: the doctor said a pacemaker is implanted, the beats were taken as the patient's own — no pacing label counts.
+pacemaker_said:             {aha: pacemaker, snomed: [], scp: [], code15: []}
 ventricular_ectopy:         {aha: rhythm, snomed: ["427172004", "17338001"], scp: [PVC], code15: []}
 ventricular_bigeminy:       {aha: rhythm, snomed: ["11157007"], scp: [BIGU], code15: []}
 ventricular_tachycardia:    {aha: rhythm, snomed: ["164895002"], scp: [], code15: []}
 ventricular_fibrillation:   {aha: rhythm, snomed: ["164896001", "111288001"], scp: [], code15: []}
 wide_complex_tachycardia:   {aha: rhythm, snomed: [], scp: [], code15: []}
 wide_qrs_tachycardia:       {aha: rhythm, snomed: [], scp: [], code15: []}   # D252
+wide_rhythm_unclear:        {aha: rhythm, snomed: [], scp: [], code15: []}   # D435: paced or ventricular, to be told by eye
 ventricular_couplets:       {aha: rhythm, snomed: [], scp: [], code15: []}   # D254 (finding defined, not wired yet)
 sinus_pause:                {aha: rhythm, snomed: [], scp: [], code15: []}
 rr_pause_af:                {aha: rhythm, snomed: [], scp: [], code15: []}   # D258: a long RR in AF / flutter
@@ -42,12 +45,15 @@ irregular_rhythm:           {aha: rhythm, snomed: [], scp: [], code15: []}
 electrical_alternans:       {aha: rhythm, snomed: [], scp: [], code15: []}   # D282; no scored label in our sets
 ectopic_atrial_rhythm:      {aha: rhythm, snomed: [], scp: [], code15: []}   # D284; no scored label in our sets
 probable_av_block_2to1:     {aha: av_conduction, snomed: [], scp: [], code15: []}   # D292; PTB-XL 2AVB mixes Mobitz I / 2:1
+irregular_rhythm_p_before_qrs: {aha: rhythm, snomed: [], scp: [], code15: []}   # D393; no scored label in our sets
 first_degree_av_block:      {aha: av_conduction, snomed: ["270492004"], scp: [1AVB, LPR], code15: ["1dAVb"]}   # LPR = prolonged PR, the same statement (D150)
 pr_borderline:              {aha: av_conduction, snomed: [], scp: [], code15: []}   # PR 200-210 ms: named, not a block (D150)
 short_pr:                   {aha: av_conduction, snomed: [], scp: [], code15: []}   # D283: rule kept, not wired
 slow_wide_escape_rhythm:    {aha: av_conduction, snomed: [], scp: [], code15: []}   # D206: a warning, not a block
 complete_av_block:          {aha: av_conduction, snomed: ["27885002"], scp: [3AVB], code15: []}
+second_degree_av_block_mobitz1: {aha: av_conduction, snomed: ["54016002"], scp: [], code15: []}   # D394
 wpw_preexcitation:          {aha: av_conduction, snomed: ["74390002"], scp: [WPW], code15: []}
+possible_wpw:               {aha: av_conduction, snomed: ["74390002", "195060002"], scp: [WPW], code15: []}   # D429: a hint, the delta rule stays silent
 lbbb:                       {aha: intraventricular_conduction, snomed: ["164909002", "733534002"], scp: [CLBBB], code15: ["LBBB"]}
 rbbb:                       {aha: intraventricular_conduction, snomed: ["59118001", "713427006"], scp: [CRBBB], code15: ["RBBB"]}
 wide_qrs_nonspecific:       {aha: intraventricular_conduction, snomed: ["698252002"], scp: [IVCD], code15: []}
@@ -95,3 +101,7 @@ photo_coarse:               {aha: technical, snomed: [], scp: [], code15: []}
 pr_approximate:             {aha: technical, snomed: [], scp: [], code15: []}   # D263
 rate_unmeasurable_short:    {aha: technical, snomed: [], scp: [], code15: []}
 poor_quality_signal:        {aha: technical, snomed: [], scp: [], code15: []}
+limited_reading:            {aha: technical, snomed: [], scp: [], code15: []}   # D435: only the rate was read
+pacing_without_answer:      {aha: rhythm, snomed: [], scp: [], code15: []}   # D439: spikes, no QRS and no T after them
+flat_part:                  {aha: technical, snomed: [], scp: [], code15: []}   # D437: seconds of the file without data
+rhythm_unread:              {aha: technical, snomed: [], scp: [], code15: []}   # D435: a signal, hardly a beat found

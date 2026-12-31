@@ -1,5 +1,6 @@
-# Three rows x four 2.5-s columns and three full-width rhythm strips (V1, II, V5) below (S2, TZ 18.5).
-# Six trace rows like 6x2: told apart by the rhythm strips repeating their panel cells (layout.detect).
+# Three rows x four 2.5-s columns and three full-width rhythm strips below (S2, TZ 18.5).
+# Six trace rows like 6x2: told apart by the leads' own equalities (layout.six_rows, D423), which also say
+# whether the strips are V1, II, V5 or II, V1, V5 (the order on the real sheets of PM-ECG-ID).
 name: "3x4+3rhythm"
 registry_version: "1"
 confidence: medium        # TODO(real devices): which leads a machine puts in the rhythm strips varies

@@ -34,8 +34,10 @@ from ecgscan_bot.logic import (
     apply_choice,
     clean_comment,
     command_list,
+    confirm_buttons,
     feedback_buttons,
     first_question,
+    found_scale,
     group_head,
     handle_file,
     intake,
@@ -46,21 +48,28 @@ from ecgscan_bot.logic import (
     miniapp_capture,
     miniapp_take,
     miniapp_url,
+    needs_scale_confirm,
     next_weekly,
     parse_caption,
     parse_feedback,
     parse_scale,
     parse_symptoms,
+    parse_wpw,
     patient_answer,
     photo_name,
     recalc_of,
     render,
     report_text,
+    reuse_result,
     scale_buttons,
+    scale_question,
+    scale_ready,
     site_url,
     symptom_buttons,
     toggle_symptom,
     watched_group,
+    wpw_buttons,
+    wpw_reply,
 )
 from ecgscan_bot.texts import tr
 from ecgscan_service.agent import issue_agent_key, new_agent_id
@@ -135,14 +144,19 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
     # The last records' files, in memory only, for re-running with another speed / gain.
     recent: dict[str, dict] = {}     # token -> {"files", "caption", "scale", "lang", "chat", "at"}
     wrong: dict[int, dict] = {}      # SD-108: chat -> {"aid", "at"}: "wrong" was pressed, the next text says why
+    answered: set[str] = set()       # D404: tokens of scale questions already answered (a second tap stays quiet)
     waiting: dict[int, list[asyncio.Task]] = {}   # SD-137: chat -> the tasks waiting for a photo from the capture page
 
     def keep(rec: dict) -> str:
         now = asyncio.get_running_loop().time()
         for k in [k for k, v in recent.items() if now - v["at"] > RECALC_KEEP_S]:
             del recent[k]
+        # D404 (review): a held result (the scale question) is its only way out — the re-run records go first.
         while len(recent) >= RECALC_MAX:
-            del recent[min(recent, key=lambda k: recent[k]["at"])]
+            others = [k for k, v in recent.items() if v.get("kind") != "confirm"]
+            if not others:
+                break
+            del recent[min(others, key=lambda k: recent[k]["at"])]
         token = os.urandom(6).hex()
         recent[token] = {**rec, "at": now}
         return token
@@ -154,12 +168,20 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         if rec.get("aid") and cfg.mode == "analyze":
             rows.append([InlineKeyboardButton(text=label, callback_data=data)
                          for label, data in feedback_buttons(rec["aid"], lang, bool(rec.get("group")))])
+            wpw = wpw_buttons(rec["aid"], rec.get("body"), lang)             # D430
+            if wpw:
+                rows.append([InlineKeyboardButton(text=label, callback_data=data) for label, data in wpw])
         rows += [[InlineKeyboardButton(text=label, callback_data=f"re:{token}:{choice}") for label, choice in row]
                  for row in scale_buttons(rec["scale"], lang)]
         rows.append([InlineKeyboardButton(text=tr("btn_symptoms", lang), callback_data=f"sy:{token}"),
                      InlineKeyboardButton(text=tr("btn_share", lang), callback_data=f"sh:{token}")])
         rows.append([InlineKeyboardButton(text=tr("btn_lang", lang), callback_data=f"lg:{token}")])
         return InlineKeyboardMarkup(inline_keyboard=rows)
+
+    def confirm_keyboard(token: str, rec: dict) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=label, callback_data=f"cf:{token}:{choice}") for label, choice in row]
+            for row in confirm_buttons(rec["chosen"], rec["found"], rec["lang"], rec.get("ask_pace", False))])
 
     def symptom_keyboard(token: str, rec: dict, lang: str) -> InlineKeyboardMarkup:
         return InlineKeyboardMarkup(inline_keyboard=[
@@ -192,10 +214,23 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                           files: list[tuple[str, bytes]], caption: str | None, lang: str, scale: PaperScale,
                           symptoms: list[str] | None, onset: str | None, note: str | None,
                           head: str | None = None, overlay: bytes | None = None, pdf: bytes | None = None,
-                          capture: dict | None = None) -> None:
+                          confirmed: bool = False, capture: dict | None = None) -> None:
         """The reply to one chat: the conclusion, what was read drawn over the page (D163 — the doctor
         checks that the coloured lines lie on the curves before trusting it), the PDF, the buttons.
-        ``head`` names the group a photo came from (SD-107)."""
+        ``head`` names the group a photo came from (SD-107). D404: a photo's result waits until the
+        user gave or confirmed the paper speed and gain."""
+        if aid and not confirmed and needs_scale_confirm(body):
+            found = found_scale(body)
+            rec = {"kind": "confirm", "files": files, "caption": caption, "lang": lang, "chat": chat_id,
+                   "aid": aid, "body": body, "text": text, "symptoms": symptoms, "onset": onset, "note": note,
+                   "head": head, "overlay": overlay, "pdf": pdf, "found": found, "scale": scale,
+                   "chosen": PaperScale(found[0], found[1], scale.gain_chest_mm_mv, scale.pacemaker),
+                   "ask_pace": "pacemaker" in (body.get("scale") or {}),     # D406: a server that asks it
+                   "capture": capture}                                         # SD-173: kept for the re-read
+            token = keep(rec)
+            await bot.send_message(chat_id, (f"{head}\n\n" if head else "") + scale_question(body, lang),
+                                   reply_markup=confirm_keyboard(token, rec))
+            return
         await bot.send_message(chat_id, f"{head}\n\n{text}" if head else text)
         if not aid:
             return
@@ -218,8 +253,8 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
 
     async def answer_analysis(message: Message, files: list[tuple[str, bytes]], caption: str | None,
                               lang: str, scale: PaperScale | None = None, symptoms: list[str] | None = None,
-                              onset: str | None = None, note: str | None = None, capture: dict | None = None,
-                              recalc: dict | None = None) -> None:
+                              onset: str | None = None, note: str | None = None, head: str | None = None,
+                              capture: dict | None = None, recalc: dict | None = None) -> None:
         busy = asyncio.create_task(keep_busy(message.chat.id))
         scale = scale if scale is not None else parse_scale(caption)
         try:
@@ -227,7 +262,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                                                       symptoms, onset, note, capture=capture, recalc=recalc)
             log.info("analysis %s answered (%d file(s))", aid, len(files))
             await send_result(message.chat.id, text, aid, body, files, caption, lang, scale, symptoms, onset, note,
-                              capture=capture)
+                              head=head, capture=capture)
             # SD-176: a refusal to read the photo: the capture page with live hints is one tap away (not when the
             # server was down: there is nothing to retake)
             if aid is None and body is None and text != t("bot.server_error", lang) and cfg.mode == "analyze":
@@ -297,13 +332,22 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                         capture={"via": album.get("via") or "telegram_file", "parts": len(album["files"])})
 
     async def begin(message: Message, files: list[tuple[str, bytes]], caption: str | None, lang: str,
-                    capture: dict | None = None) -> None:
+                    capture: dict | None = None, agent: tuple | None = None) -> None:
         """D209: before the analysis, ask what the caption did not say — sex and age, then the
-        doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken."""
+        doctor's diagnosis or description (both optional: "skip" / "no"). ``capture`` (SD-173): how it was taken.
+        ``agent`` (D412): the desk agent's record (id, kind, bytes) this question is about."""
         now = asyncio.get_running_loop().time()
         stage = first_question(caption)
-        pending[message.chat.id] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
-                                    "at": now, "message": message, "capture": capture}
+        chat = message.chat.id
+        before = live_pending(chat)
+        # D412: the doctor's own photo over an agent record's question: the record waits, first in line. The new
+        # question is set BEFORE any await, so a second photo at the same moment never puts the record back twice.
+        back = before.get("agent") if before is not None and agent is None else None
+        pending[chat] = {"files": files, "caption": caption, "lang": lang, "stage": stage,
+                         "at": now, "message": message, "capture": capture, "agent": agent}
+        if back and store.agent_chat(back[0]) == chat:       # an agent switched off meanwhile: nothing to come back to
+            held.setdefault(chat, []).insert(0, back)
+            await message.answer(tr("agent_later", lang))
         await ask(message, stage, lang)
 
     async def ask(message: Message, stage: str, lang: str, again: bool = False) -> None:
@@ -495,13 +539,18 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                 queue.append((aid, kind, data))
             else:
                 log.warning("agent: too many records held for a busy chat, one dropped")
+                await _Chat(chat).answer(tr("agent_dropped", store.lang(chat) or "ru", n=AGENT_HOLD_MAX))  # D412
             return False
         lang = store.lang(chat) or "ru"
         log.info("agent: a %s record of %d bytes", kind, len(data))
         shim = _Chat(chat)
         await shim.answer(tr("agent_got", lang))
+        if live_pending(chat) is not None:
+            # D412 (review): the doctor's photo came while "agent_got" was being sent: never over it - wait first in line
+            held.setdefault(chat, []).insert(0, (aid, kind, data))
+            return False
         if cfg.mode == "analyze":
-            await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang)
+            await begin(shim, [(AGENT_NAMES.get(kind, "ecg.bin"), data)], None, lang, agent=(aid, kind, data))
         return True
 
     async def agent_pull() -> bool:
@@ -522,7 +571,7 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         return True
 
     dp["agent_pull"] = agent_pull
-    dp["agent_held"], dp["pending"] = held, pending
+    dp["agent_held"], dp["pending"], dp["begin"] = held, pending, begin     # D412: begin for tests
 
     async def agent_loop() -> None:
         cycle = 0
@@ -841,6 +890,49 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
                               rec["symptoms"], rec["onset"], rec.get("note"), capture=rec.get("capture"),
                               recalc=recalc_of(rec["scale"], scale))
 
+    @dp.callback_query(F.data.startswith("cf:"))
+    async def scale_confirm(query: CallbackQuery) -> None:
+        """D404: the speed / gain buttons under the question, then "correct" (the result already read
+        at these values is shown) or "analyse" (read again at the user's values)."""
+        rec, token, choice = own(query)
+        if rec is None and token in answered:      # a second tap on a question already answered: quiet
+            await query.answer()
+            return
+        if rec is None or rec.get("kind") != "confirm":
+            await expired(query)
+            return
+        lang = rec["lang"]
+        if choice != "go":
+            await query.answer()
+            chosen = apply_choice(rec["chosen"], choice)
+            if chosen != rec["chosen"]:
+                rec["chosen"] = chosen
+                with contextlib.suppress(Exception):
+                    await query.message.edit_reply_markup(reply_markup=confirm_keyboard(token, rec))
+            return
+        chosen = rec["chosen"]
+        if not scale_ready(chosen, rec.get("ask_pace", False)):
+            await query.answer(tr("scale_pick_all" if rec.get("ask_pace") else "scale_pick_both", lang),
+                               show_alert=True)
+            return
+        del recent[token]
+        if len(answered) > 500:
+            answered.clear()
+        answered.add(token)
+        await query.answer()
+        with contextlib.suppress(Exception):
+            await query.message.edit_reply_markup(reply_markup=None)
+        if reuse_result(chosen, rec["found"]):
+            # The result already read at these values, as it was (its own scale line, its own buttons).
+            await send_result(rec["chat"], rec["text"], rec["aid"], rec["body"], rec["files"], rec["caption"], lang,
+                              rec["scale"], rec["symptoms"], rec["onset"], rec["note"], head=rec["head"],
+                              overlay=rec["overlay"], pdf=rec["pdf"], confirmed=True, capture=rec.get("capture"))
+            return
+        await query.message.answer(tr("analysing", lang))
+        await answer_analysis(query.message, rec["files"], rec["caption"], lang, chosen,
+                              rec["symptoms"], rec["onset"], rec["note"], head=rec["head"], capture=rec.get("capture"),
+                              recalc=recalc_of(rec["scale"], chosen))
+
     @dp.callback_query(F.data.startswith("sy:"))
     async def symptoms_open(query: CallbackQuery) -> None:
         rec, token, _ = own(query)
@@ -915,6 +1007,23 @@ def build(cfg: BotConfig, bot, api, store: AccessStore):
         else:
             wrong[msg.chat.id] = {"aid": aid, "source": source, "at": asyncio.get_running_loop().time()}
             await msg.answer(tr("fb_no", lang))
+
+    @dp.callback_query(F.data.startswith("wp:"))
+    async def wpw_button(query: CallbackQuery) -> None:
+        """D430: the doctor's answer on WPW, kept by the server with the median beat only."""
+        await query.answer()
+        user, msg = query.from_user, query.message
+        if msg is None or not allowed(cfg, user.id, msg.chat.type, store):
+            return
+        parsed = parse_wpw(query.data)
+        if parsed is None or cfg.mode != "analyze":
+            return
+        why = await asyncio.to_thread(api.wpw, *parsed)
+        log.info("wpw answer: %s (%s)", parsed[1], why or "recorded")
+        lang = user_lang(user)
+        undo = None if why or parsed[1] == "undo" else InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text=tr("btn_wpw_undo", lang), callback_data=f"wp:undo:{parsed[0]}")]])
+        await msg.answer(tr(wpw_reply(parsed[1], why), lang), reply_markup=undo)
 
     @dp.callback_query(F.data.startswith("q:"))
     async def question_button(query: CallbackQuery) -> None:

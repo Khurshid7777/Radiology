@@ -12,7 +12,6 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -196,9 +195,30 @@ def live_hints(data: bytes, lang: str, final_width: int, parts: bool, frame_widt
         codes.append("skew")
     s = strings(lang)
     hints = [s[f"qc.frame_{qc.frame_advice}"] if c == "frame" and qc.frame_advice else s[f"qc.{c}"] for c in codes]
+    # a ready frame is shot at once: a soft "come a little closer" (near_limit) would only contradict it (review D410)
+    dist = distance_text(qc.distance, s, parts) if codes else None
+    if dist:                              # D410 (SD-205): one distance advice in place of the "closer" / "frame" texts
+        hints = [dist] + [t for c, t in zip(codes, hints, strict=True) if c not in _DISTANCE_HINTS]
     corners = None if qc.corners is None else [[round(x / (w * scale), 4), round(y / (h * scale), 4)] for x, y in qc.corners]
     return {"ready": not codes, "codes": codes, "hints": hints, "px_per_mm": qc.px_per_mm, "corners": corners,
-            "scale_spread": qc.scale_spread, "tilt_deg": qc.tilt_deg}
+            "scale_spread": qc.scale_spread, "tilt_deg": qc.tilt_deg, "distance": qc.distance}
+
+
+_DISTANCE_HINTS = ("closer", "frame")          # the frame check's own size hints the distance advice replaces (D410)
+_DISTANCE_SHOWN = ("near_limit", "closer", "parts", "farther", "frame_left", "frame_right", "frame_up", "frame_down")
+_OFF_FRAME = ("parts", "farther", "frame_left", "frame_right", "frame_up", "frame_down")
+
+
+def distance_text(distance: dict | None, s: dict, parts: bool) -> str | None:
+    """D410: the text for FrameQC.distance with its numbers put in, or None where the old texts stay (all good, no
+    sheet, no grid). A strip shot in parts runs off the frame by design (SD-147): no off-frame advice then."""
+    code = (distance or {}).get("code")
+    if code not in _DISTANCE_SHOWN or (parts and code in _OFF_FRAME):
+        return None
+    ppm = distance.get("px_per_mm")
+    return s[f"qc.dist_{code}"].format(ppm="?" if ppm is None else f"{ppm:g}", good=f"{distance['good']:g}",
+                                       min=f"{distance['min']:g}", fit_good_mm=distance["fit_good_mm"],
+                                       fit_min_mm=distance["fit_min_mm"])
 
 
 @public_router.post("/live")
@@ -375,15 +395,15 @@ async def agent_upload(request: Request) -> dict:
         raise HTTPException(401, "invalid or expired agent key")          # SD-206 (3): at once, not at its expiry
     if not queue.reserve(key, size_said):                                 # SD-206 (2): a place held while the body is read
         raise HTTPException(429, "too many records are waiting")
-    used = [False]          # put() takes the reserved place itself; release only when it was not called (D411)
+    held = {"place": True}            # D411: put() uses the place up; only a place NOT used up is released, exactly once
     try:
-        return await _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used)
+        return await _agent_take_body(request, key, a, cap, size_said, queue, asyncio, held)
     finally:
-        if not used[0]:
+        if held["place"]:
             queue.release(key, size_said)
 
 
-async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used):
+async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio, held):
     from ecgscan_service.agent import kind_of
 
     chunks, size, kind = [], 0, None
@@ -405,7 +425,7 @@ async def _agent_take_body(request, key, a, cap, size_said, queue, asyncio, used
         kind = kind_of(data[:132], list(a["kinds"]))
         if not data or kind is None:
             raise HTTPException(415, "not a kind of record the service takes")
-    used[0] = True
+    held["place"] = False             # put() takes the reserved place back itself, whether the record fits or not
     try:
         queue.put(key, kind, data, reserved=size_said)
     except Exception:
@@ -601,7 +621,8 @@ def capture_qc_config(who: str = Depends(actor)) -> dict:
                                           for lang in LANGS},
             # SD-133: a more exact text for the "frame" hint, by FrameQC.frame_advice
             "frame_advice": {lang: {a: strings(lang)[f"qc.frame_{a}"] for a in FRAME_ADVICE} for lang in LANGS},
-            # SD-205: the text for FrameQC.distance.code; {ppm} {good} {min} {fit_good_mm} {fit_min_mm} are put in by the client
+            # SD-205: the text for FrameQC.distance.code; {ppm} {good} {min} {fit_good_mm} {fit_min_mm}: the client puts them in
+            # (the live camera's answer has them put in by the server, D410)
             "distance": {lang: {c: strings(lang)[f"qc.dist_{c}"] for c in DISTANCE_CODES} for lang in LANGS}}
 
 
@@ -612,9 +633,9 @@ async def agent_revoke(request: Request, who: str = Depends(actor)) -> dict:
         body = await request.json()
     except ValueError:
         body = None
-    ids = body.get("ids", []) if isinstance(body, dict) else None
+    ids = body.get("ids", []) if isinstance(body, dict) else None      # D411: a body that is not an object -> 422
     if (not isinstance(ids, list) or len(ids) > 1000
-            or not all(isinstance(i, str) and re.fullmatch(r"[0-9a-f]{16}", i) for i in ids)):
+            or not all(isinstance(i, str) and len(i) == 16 and all(c in "0123456789abcdef" for c in i) for i in ids)):
         raise HTTPException(422, "ids: a list of agent ids")
     get_agent_queue().revoke(ids)
     return {"revoked": len(ids)}

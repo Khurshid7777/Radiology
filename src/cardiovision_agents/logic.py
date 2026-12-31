@@ -395,3 +395,73 @@ def closed_findings(answer: str, known: list[int]) -> list[int]:
 def one_line(text: str, limit: int = 300) -> str:
     """A task text as data inside a prompt: one line, no guillemets to close the quote with."""
     return " ".join((text or "").replace("«", "'").replace("»", "'").split())[:limit]
+
+
+# D369: the weekly scanner summary — numbers only, no LLM.
+WEEK_MIN_PHOTOS = 20
+WEEK_OTHER_BELOW = 3
+CAPTURE_RU = {"miniapp_live": "живая камера", "miniapp_camera": "камера (Mini App)", "miniapp_gallery": "галерея (Mini App)",
+              "miniapp_mixed": "Mini App: разные способы", "miniapp": "Mini App",
+              "telegram_photo": "сжатое фото", "telegram_file": "файл", "web": "сайт", "unknown": "не указано"}
+
+
+def _top(counts: dict, n: int = 3) -> list[tuple[str, int]]:
+    """The n largest; categories under WEEK_OTHER_BELOW go to «прочее»."""
+    big = sorted(((k, v) for k, v in counts.items() if v >= WEEK_OTHER_BELOW), key=lambda kv: (-kv[1], kv[0]))
+    rest = sum(v for v in counts.values() if v < WEEK_OTHER_BELOW) + sum(v for _, v in big[n:])
+    return big[:n] + ([("прочее", rest)] if rest else [])
+
+
+def weekly_scanner_text(week: dict, two_weeks: dict | None = None) -> str:
+    """The owner's short Russian weekly line-up from ``/api/quality/summary`` (``scanner`` section) for 7 days, and
+    for 14 days to compare with the week before."""
+    s = (week or {}).get("scanner") or {}
+    n, read = int(s.get("photos") or 0), int(s.get("read") or 0)
+    lines = [f"Сканер за неделю: снимков {n}, прочитано {read}" + (f" ({100 * read // n} %)" if n else "") + "."]
+    if s.get("readers_after_scanner"):
+        lines.append(f"Из них дочитали запасные читатели ядра после отказа сканера: {s['readers_after_scanner']}.")
+    if two_weeks is not None:
+        p = (two_weeks.get("scanner") or {})
+        pn, pr = int(p.get("photos") or 0) - n, int(p.get("read") or 0) - read
+        if pn > 0:
+            lines.append(f"Неделей раньше: снимков {pn}, прочитано {pr} ({100 * pr // pn} %).")
+    if n < WEEK_MIN_PHOTOS:
+        lines.append(f"Мало данных (меньше {WEEK_MIN_PHOTOS} снимков), выводы не делаем.")
+    reasons = _top(s.get("reasons") or {})
+    if reasons:
+        lines.append("Главные причины отказа сканера (коды сканера; в т. ч. снимки, которые потом дочитали читатели "
+                     "ядра): " + ", ".join(f"{k} — {v}" for k, v in reasons) + ".")
+    cap = s.get("by_capture") or {}
+    if cap:
+        parts, other = [], {"n": 0, "read": 0}
+        for k, v in sorted(cap.items(), key=lambda kv: (-kv[1]["n"], kv[0])):
+            if v["n"] >= WEEK_OTHER_BELOW and k in CAPTURE_RU:
+                parts.append(f"{CAPTURE_RU[k]} — {v['read']} из {v['n']}")
+            else:
+                other["n"] += v["n"]
+                other["read"] += v["read"]
+        if other["n"]:
+            parts.append(f"прочее — {other['read']} из {other['n']}")
+        lines.append("Прочитано по способу съёмки: " + "; ".join(parts) + ".")
+    rc = _top({_recalc_ru(k): v for k, v in (s.get("recalc") or {}).items()})
+    if rc:
+        lines.append("Врач исправлял кнопками: " + ", ".join(f"{k} — {v}" for k, v in rc) + ".")
+    return "\n".join(lines)
+
+
+RECALC_RU = {"speed": "скорость", "gain": "усиление", "gain_chest": "усиление грудных"}
+
+
+def _recalc_ru(key: str) -> str:
+    """«gain:10.0>5.0» → «усиление 10 → 5»."""
+    what, _, change = key.partition(":")
+    a, _, b = change.partition(">")
+
+    def n(x: str) -> str:
+        if x == "auto":
+            return "авто"
+        try:
+            return f"{float(x):g}".replace(".", ",")
+        except ValueError:
+            return "?"
+    return f"{RECALC_RU.get(what, what)} {n(a)} → {n(b)}"

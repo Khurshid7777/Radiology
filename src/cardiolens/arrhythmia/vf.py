@@ -87,6 +87,7 @@ def vf_soft_share(mts: list[dict | None]) -> float:
 VF_HARMONIC_MIN_BEATS = 6     # D324: a regular R train ...
 VF_HARMONIC_RR_CV_MAX = 0.08  # ... (RR spread at most this) ...
 VF_HARMONIC_TOL_HZ = 0.25     # ... with the VF leads' dominant frequency at 2x or 3x the beat rate
+VF_HARMONIC_FIRST = True      # D434: ... or at the rate itself, now that every beat of a 200-300/min tachycardia is found
 
 
 def vf_is_harmonic(mts: list[dict | None], r_peaks, fs: float) -> bool:
@@ -101,4 +102,4 @@ def vf_is_harmonic(mts: list[dict | None], r_peaks, fs: float) -> bool:
     if rr.mean() <= 0 or rr.std() / rr.mean() > VF_HARMONIC_RR_CV_MAX:
         return False
     fb, fv = 1.0 / float(np.median(rr)), float(np.median(f))
-    return any(abs(fv - k * fb) <= VF_HARMONIC_TOL_HZ for k in (2, 3))
+    return any(abs(fv - k * fb) <= VF_HARMONIC_TOL_HZ for k in ((1, 2, 3) if VF_HARMONIC_FIRST else (2, 3)))

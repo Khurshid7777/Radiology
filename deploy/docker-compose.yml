@@ -27,6 +27,7 @@ services:
       ECGSCAN_SERVICE_DIR: /data/scanner_service
       CARDIOLENS_FEEDBACK_PATH: /data/feedback/feedback.jsonl
       CARDIOLENS_QUALITY_PATH: /data/feedback/quality.jsonl
+      CARDIOLENS_LEARNING_PATH: /data/feedback/wpw_examples.jsonl   # D430: median beats with a doctor's answer, encrypted
       # D350: Mini App sign-in by Telegram — the check secret (not the bot token), the bot's admins and its access file
       ECGSCAN_WEBAPP_SECRET: ${ECGSCAN_WEBAPP_SECRET:-}
       ECGSCAN_BOT_ALLOWED: ${ECGSCAN_BOT_ALLOWED:-}

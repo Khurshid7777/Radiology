@@ -21,7 +21,14 @@ class Intervals(BaseModel):
     qtc_fridericia_ms: float | None = None
     qtc_framingham_ms: float | None = None
     qt_lead: str | None = None           # lead the QT was measured in (longest QT)
-    qt_source: str | None = None         # "tangent" (multi-lead) | "dwt" (fallback)
+    qt_source: str | None = None         # "tangent" (multi-lead) | "averaged" (noisy, D440) | "dwt" (fallback)
+    qt_beats_ms: float | None = None    # the QT beat by beat, when ``qt_ms`` is of the averaged beat (D440)
+    qtc_beats_ms: tuple[float, float] | None = None    # ... and its QTc, Bazett and Fridericia
+
+    @property
+    def qt_window_ms(self) -> float | None:
+        """For the windows that look for P and T waves: always the QT beat by beat."""
+        return self.qt_ms if self.qt_beats_ms is None else self.qt_beats_ms
 
 
 class Axes(BaseModel):
@@ -42,6 +49,7 @@ class STMeasurement(BaseModel):
     qrs_net_uv: float | None = None   # signed net QRS deflection (concordance checks)
     s_depth_uv: float | None = None   # depth of the S wave below the PR baseline (proportional ST rules)
     r_height_uv: float | None = None  # height of the R wave above the PR baseline
+    j_error_uv: float | None = None   # standard error of the J level over the beats (D440)
 
 
 class Voltages(BaseModel):
@@ -121,7 +129,7 @@ class Measurements(BaseModel):
     pr_std_ms: float | None = None            # beat-to-beat PR variability (AV dissociation gate)
     qrs_v1_terminal_positive: bool | None = None  # terminal forces in V1 (R' -> RBBB)
     rsr_prime_lead: str | None = None  # D229: lead (V1/V2) with an r' after the S on the median beat
-    qrs_width_from_retry: bool = False  # D239: the QRS width needed the wider search; ST bounds are short
+    qrs_width_from_retry: bool = False  # D239: the QRS width needed the wider search (ST: D416)
     pr_multilead_ms: float | None = None  # D250: PR from the multi-lead P onset (D242 way); rules do not read it
     pr_onset_offset_ms: float = 0.0  # D290: added to intervals.pr_ms (LUDB onset); WPW rules undo it (thresholds predate it)
     pr_beats: int | None = None  # D250: beats behind intervals.pr_ms (rhythm lead; dwt fallback included)
@@ -137,6 +145,10 @@ class Measurements(BaseModel):
     # The subset of r_peaks_samples added from the multi-lead envelope (D75): marked at the
     # envelope peak, not the rhythm lead's R, so shape comparisons must allow a shift (D87).
     r_peaks_recovered: list[int] = Field(default_factory=list)
+    beats_by_repeat: bool = False      # D435: found by the repeat of the whole signal: the rate holds, widths and ST do not
+    no_qrs_s: float | None = None      # D437: the longest stretch, 3 s and more, without a wave of the size of a QRS in any lead
+    unanswered_spikes_s: float | None = None   # D439: the longest stretch of pacing spikes without an answer of the heart
+    no_qrs_end_s: float | None = None  # ... the one that lasts to the end of the recording
     # Beats whose detection sat on an atrial pacing spike and was moved to its QRS (D98).
     atrial_paced_beats: int = 0
     intervals: Intervals = Field(default_factory=Intervals)

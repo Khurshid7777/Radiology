@@ -48,6 +48,7 @@ from cardiolens.contracts.signal import SignalRepresentation
 from cardiolens.layer1_ingestion.checks import check_record
 from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
+    LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
@@ -59,6 +60,13 @@ from cardiolens.layer2_preprocess.photo_quality import (
     page_unreliable,
 )
 from cardiolens.layer3_measure import measure
+from cardiolens.layer3_measure.measure import (
+    NO_QRS,
+    NO_QRS_MIN_S,
+    UNANSWERED,
+    living_leads,
+    unanswered_spikes,
+)
 from cardiolens.layer3_measure.pacing import (
     pacing_multilead_spike_times,
     pacing_spike_coupling,
@@ -67,10 +75,19 @@ from cardiolens.layer3_measure.pacing import (
 )
 from cardiolens.layer4_findings import detect_findings
 from cardiolens.layer4_findings.ml import apply_ml_evidence
-from cardiolens.layer4_findings.rules import paced_primary_elevation
+from cardiolens.layer4_findings.rules import (
+    FAST_RHYTHM_NAMES,
+    _hr_range,
+    av_dissociation_findings,
+    name_by_rate,
+    names_without_ground,
+    paced_primary_elevation,
+    pr_findings,
+)
 from cardiolens.layer5_causal import analyze
 from cardiolens.layer6_interpret import InterpretationInput, default_provider, interpret
 from cardiolens.layer6_interpret.provider import LLMProvider
+from cardiolens.paper_scale import paper_speed_assumed
 from cardiolens.safety import SafetyResult, scan_critical
 from cardiolens.safety.critical import SLOW_HINT, CriticalAlert
 from cardiolens.serial import SerialComparison, compare
@@ -191,7 +208,11 @@ def run_pipeline(
     audit.append(f"[L2] SQI mean-ok={quality_ok}, flags={quality.flags}")
 
     # Layer 3 — measurements (TZ §6).
-    m = measure(sig, pacing_spikes_s=sorted(set(spike_times) | set(ml_spike_times)), amplitude_sig=amp_sig)
+    blank_s = [] if raw.provenance.digitized else _blank_stretches(raw)
+    m = measure(sig, pacing_spikes_s=sorted(set(spike_times) | set(ml_spike_times)), amplitude_sig=amp_sig,
+                blank_s=blank_s,
+                unanswered_s=unanswered_spikes(raw.signal, raw.sampling_rate_hz, raw.lead_names)
+                if UNANSWERED and not raw.provenance.digitized else [])
     audit.append(
         f"[L3] HR={m.heart_rate_bpm} PR={m.intervals.pr_ms} "
         f"QRS={m.intervals.qrs_ms} QTcB={m.intervals.qtc_bazett_ms}"
@@ -218,7 +239,8 @@ def run_pipeline(
     if runs:
         findings.findings.append(vt_run_finding(runs))
         audit.append(f"[L4] ventricular run(s) (first beat, beats, rate): {runs}")
-    pvc_idx = detect_pvc_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz)
+    pvc_idx = detect_pvc_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz, m.intervals.qrs_ms)   # D388
+    pvc_withdrew_af = False        # D371: the PR rule runs after the AF second path has had its say
     if pvc_idx and not runs:
         findings.findings.extend(pvc_findings(pvc_idx, len(m.r_peaks_samples)))
         audit.append(f"[L4] 12-lead PVC rule: {len(pvc_idx)} PVC beat(s)")
@@ -232,6 +254,10 @@ def run_pipeline(
             findings.findings = [f for f in findings.findings if f.code != "atrial_fibrillation"]
             audit.append(f"[L4] AF withdrawn: RR CV {cv_left:.3f} without the PVC intervals (D106)")
             _qt_after_af_withdrawn(findings, audit)        # D365
+            pvc_withdrew_af = True
+    big_cycles = bigeminy_cycles(m.r_peaks_samples, pvc_idx) if pvc_idx and not runs else (0, None, None)
+    big_withdrew = _withdraw_af_on_bigeminy(m, findings, audit, big_cycles)      # D374
+    pvc_withdrew_af = pvc_withdrew_af or big_withdrew
     # D361: a false AF is withdrawn before the ectopy and sinus-arrhythmia rules, so they name what made the rhythm
     # irregular (and a compensatory pause stays one); again after the AF model's second path below.
     same_p: dict = {}             # D361: the conducted-P features, computed once for both calls
@@ -239,7 +265,9 @@ def run_pipeline(
     # Supraventricular premature beats and sinus arrhythmia (D204): only over an organised atrial
     # rhythm — in AF or flutter every beat is "early" or "late" by chance.
     pac_idx: list[int] = []
-    if not runs and not findings.codes() & {"atrial_fibrillation", "atrial_flutter"}:
+    # D374: after an AF withdrawn beside a bigeminy the PAC rule stays as silent as under the AF (on even ids it named
+    # supraventricular ectopy in labelled ventricular bigeminy).
+    if not runs and not big_withdrew and not findings.codes() & {"atrial_fibrillation", "atrial_flutter"}:
         pac_idx = detect_pac_beats(sig, m.r_peaks_samples or [], sig.sampling_rate_hz, skip=pvc_idx)
         if pac_idx:
             findings.findings.extend(pac_findings(pac_idx, len(m.r_peaks_samples)))
@@ -251,44 +279,86 @@ def run_pipeline(
                 if (m.p_onset_ratio or 0) >= SA_SURE_P_ONSET and (m.pr_std_ms or 99) < SA_SURE_PR_STD_MS:
                     findings.findings = [f for f in findings.findings if f.code != "irregular_rhythm"]
                 audit.append("[L4] sinus arrhythmia")
-    if not withdrawn:             # D361: a withdrawn AF is not offered back by the AF model
+    if not withdrawn and not (big_withdrew and AF_BIG_BLOCK_SECOND):   # D361 / D374: not offered back by the AF model
         _af_second_path(sig, m, findings, audit)
         _withdraw_af_on_same_p(sig, m, findings, audit, same_p)
+        if not big_withdrew and _withdraw_af_on_bigeminy(m, findings, audit, big_cycles):   # D374: a possible AF
+            pvc_withdrew_af = True
+    if pvc_withdrew_af:           # D371: a D106-withdrawn AF stays open to the second path (it was right on PTB-XL)
+        _pr_after_af_withdrawn(sig, m, findings, audit, norms)
     _af_wide_note(m, norms, findings, audit)
     # Paced rhythm (TZ §7.1): the spike must be time-locked to the QRS (an artifact
     # spike lands at random), or seen by many leads at once and QRS-locked (D75).
     r_times = [r / sig.sampling_rate_hz for r in (m.r_peaks_samples or [])]
     coupling = pacing_spike_coupling(spike_times, r_times)
     ml_coupling = pacing_spike_coupling(ml_spike_times, r_times)
+    # D424: a page with six leads side by side (6x2, 12x1) shows a narrow QRS's upstroke in six leads at once, like a spike:
+    # healthy people were named paced. Read off a photo, pacing needs the wide QRS it makes.
+    if sig.provenance.digitized and (m.intervals.qrs_ms or 0) < SAID_PACED_QRS_MIN_MS:
+        ml_coupling = 0.0
     single = pacing_ratio >= cfg.pacing.spike_ratio_min and coupling >= cfg.pacing.coupling_min
     # Atrial pacing (D98): the spike precedes its QRS by the AV delay, beyond the coupling
     # window; beats whose detection was moved off such a spike are the paced ones.
     atrial = m.atrial_paced_beats / max(1, len(r_times))
-    if single or ml_coupling >= cfg.pacing.multilead_coupling_min or atrial >= cfg.pacing.multilead_coupling_min:
-        how_ru = (f"спайк ×{pacing_ratio}, связан с QRS в {coupling:.0%} ударов" if single else
-                  f"спайк в ≥ {cfg.pacing.multilead_min_leads} отведениях, связан с QRS в {ml_coupling:.0%} ударов"
-                  if ml_coupling >= cfg.pacing.multilead_coupling_min else
-                  f"предсердная стимуляция: спайк за АВ-задержку до QRS в {atrial:.0%} ударов")
+    detected = (single or ml_coupling >= cfg.pacing.multilead_coupling_min
+                or atrial >= cfg.pacing.multilead_coupling_min)
+    # D406: on a photo spikes are not read (D114); the doctor's "the patient has a pacemaker" stands in for them.
+    said = not detected and sig.context.pacemaker is True
+    # D406 (review): the doctor's word says a pacemaker is implanted, not that these beats are paced: most pace on
+    # demand. A narrow (or unmeasured) QRS is taken as the patient's own conduction — nothing is withheld, the
+    # STEMI alert stays; only a wide QRS gets the paced rules.
+    said_own = said and (m.intervals.qrs_ms or 0) < SAID_PACED_QRS_MIN_MS
+    if said_own:
+        q = m.intervals.qrs_ms
+        q_ru = f"QRS {q:.0f} мс — узкий" if q else "ширина QRS не измерена"
+        q_uz = f"QRS {q:.0f} ms — tor" if q else "QRS kengligi o'lchanmadi"
+        # Its own code, not "paced_rhythm": that one switches off the P-wave block rules (D391) and the
+        # brady hints — a pacemaker not pacing over a complete block must still raise it (review 2).
         findings.findings.append(Finding(
-            code="paced_rhythm", group="rhythm",
-            label_ru=f"Ритм электрокардиостимулятора ({how_ru})",
-            label_uz="Kardiostimulyator ritmi",
-            evidence=[Evidence(feature="pacing_spike_ratio", value=str(pacing_ratio)),
-                      Evidence(feature="spike_qrs_coupling", value=str(coupling)),
-                      Evidence(feature="multilead_spike_qrs_coupling", value=str(ml_coupling))],
-            confidence=0.8))
-        dropped = [f.code for f in findings.findings if f.code in _PACED_EXCLUDES]
+            code="pacemaker_said", group="rhythm",
+            label_ru=f"Электрокардиостимулятор — со слов врача; {q_ru}: вероятно собственный ритм, находки не снимались",
+            label_uz=f"Elektrokardiostimulyator — shifokor so'zi bo'yicha; {q_uz}: ehtimol o'z ritmi, topilmalar olib "
+                     "tashlanmadi",
+            evidence=[Evidence(feature="pacemaker_said_by_doctor", value="true"),
+                      Evidence(feature="qrs_ms", value=str(q))],
+            confidence=0.5))
+        audit.append(f"[L4] pacemaker by the doctor's word, QRS {q} ms: own conduction taken, nothing withheld (D406)")
+    elif detected or said:
+        if said:
+            paced = Finding(code="paced_rhythm", group="rhythm",
+                            label_ru="Электрокардиостимулятор — со слов врача (спайки по фото не оцениваются)",
+                            label_uz="Elektrokardiostimulyator — shifokor so'zi bo'yicha (fotoda spayklar baholanmaydi)",
+                            evidence=[Evidence(feature="pacemaker_said_by_doctor", value="true")],
+                            confidence=0.5)
+        else:
+            how_ru = (f"спайк ×{pacing_ratio}, связан с QRS в {coupling:.0%} ударов" if single else
+                      f"спайк в ≥ {cfg.pacing.multilead_min_leads} отведениях, связан с QRS в {ml_coupling:.0%} ударов"
+                      if ml_coupling >= cfg.pacing.multilead_coupling_min else
+                      f"предсердная стимуляция: спайк за АВ-задержку до QRS в {atrial:.0%} ударов")
+            paced = Finding(
+                code="paced_rhythm", group="rhythm",
+                label_ru=f"Ритм электрокардиостимулятора ({how_ru})",
+                label_uz="Kardiostimulyator ritmi",
+                evidence=[Evidence(feature="pacing_spike_ratio", value=str(pacing_ratio)),
+                          Evidence(feature="spike_qrs_coupling", value=str(coupling)),
+                          Evidence(feature="multilead_spike_qrs_coupling", value=str(ml_coupling))],
+                confidence=0.8)
+        findings.findings.append(paced)
+        withheld = [f for f in findings.findings if f.code in _PACED_EXCLUDES]
+        dropped = [f.code for f in withheld]
         findings.findings = [f for f in findings.findings if f.code not in _PACED_EXCLUDES]
         # D217: ST elevation discordant to a paced QRS is expected (as under LBBB); the STEMI alert
         # stays only with a concordant or proportionally large discordant elevation (Sgarbossa-Smith).
         # A ventricular-paced QRS is wide; measured under 100 ms its end was not found and the "J point"
         # lies inside the QRS (PTB-XL PACE: QRS 54-64 ms, "elevation" 1-1.3 mV) — ST is not assessable.
-        ventricular = single or ml_coupling >= cfg.pacing.multilead_coupling_min
+        # D406: by the doctor's word the pacing is taken as ventricular (the commonest; the spikes are not seen).
+        ventricular = said or single or ml_coupling >= cfg.pacing.multilead_coupling_min
         qrs_unreliable = ventricular and ((m.intervals.qrs_ms or 0) < 100 or m.qrs_width_from_retry)
         stemi = findings.by_code("st_elevation")
         if stemi is not None and (qrs_unreliable or not paced_primary_elevation(m, norms, sig.patient)):
             findings.findings = [f for f in findings.findings if f.code != "st_elevation"]
             dropped.append("st_elevation")
+            withheld.append(stemi)
             any_el = findings.by_code("st_elevation_any")
             if any_el is not None and qrs_unreliable:
                 any_el.label_ru += " — при ЭКС не оценивается: граница стимулированного QRS не найдена"
@@ -298,13 +368,27 @@ def run_pipeline(
                 any_el.label_uz += " — stimullangan QRS ga diskordant (EKS da kutiladi)"
         audit.append(f"[L4] paced rhythm: spike_ratio={pacing_ratio} coupling={coupling} "
                      f"multilead_coupling={ml_coupling}; withheld {dropped}")
+        if said and withheld:      # D406: the doctor sees what was not assessed (with an own rhythm it may be true)
+            paced.label_ru += ". Не оценивались при ЭКС: " + "; ".join(f.label_ru for f in withheld)
+            paced.label_uz += ". EKS da baholanmadi: " + "; ".join(f.label_uz for f in withheld)
+    _st_noise_words(sig, m, findings, audit)     # D440 C
+    _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
+    _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
+    _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
+    _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
+    _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
+    _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
-    pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx))
+    irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
+    uneven = irr is not None and any(e.feature == AF_NET_EVIDENCE for e in irr.evidence)
+    pause = _pause_finding(m, pc, findings.codes(), set(pvc_idx) | set(pac_idx), uneven=uneven)
     if pause is not None:
         findings.findings.append(pause)
         audit.append(f"[L4] pause ({pause.code}): max_rr={m.max_rr_ms} ms ratio={m.pause_ratio}")
     _withhold_rhythm_without_strip(sig, findings, audit)
+    _irregular_wording(findings, audit)          # D390: after every rhythm rule and withdrawal
+    _possible_wpw(sig, m, norms, findings, audit)          # D429: a line of its own, nothing reads it
     # Signal-organization gate (§5) — after all finding emission. If the QRS complexes
     # are not self-consistent, R-peaks (hence HR, intervals, rhythm) are unreliable:
     # withhold the findings and report poor quality; mode B escalates.
@@ -313,7 +397,7 @@ def run_pipeline(
         _codes = findings.codes()
         # short_pr_finding (D283) is not wired: not accepted (NORM 3.7 % on fresh PTB-XL, half right on LUDB).
         for _f in (alternans_finding(sig, m, _codes), ectopic_atrial_finding(sig, m, _codes),
-                   avb_2to1_finding(sig, m, _codes)):
+                   avb_2to1_finding(sig, m, _codes, lambda: _two_p_by_detector(sig, m, norms, _codes))):
             if _f is not None:
                 findings.findings.append(_f)
                 audit.append(f"[L4] {_f.code} (D282-D284, D292)")
@@ -353,7 +437,8 @@ def run_pipeline(
     # No ECG at all (D108): neither a rhythm nor an alert can be read from a flat line or
     # baseline wander; the disorganisation gate above needs beats to judge.
     hf_uv = _hf_amplitude_uv(sig)
-    no_ecg = hf_uv < cfg.quality.min_qrs_hf_uv
+    # D437: a fast even row of waves of half a millivolt and more is a signal, whatever its steepness
+    no_ecg = hf_uv < cfg.quality.min_qrs_hf_uv and not (m.no_qrs_s is not None and m.beats_by_repeat)
     # A units error (D119): no ECG reaches 100 mV; every voltage, ST and alert read off
     # such a file is off by the same factor.
     bad_units = hf_uv > cfg.quality.max_qrs_hf_uv
@@ -374,6 +459,8 @@ def run_pipeline(
     # The scanner's own lead checks disagree and the CardioLens readers could not read it
     # better (D181: ECG-Image-Kit pages read with a known scale, rate 124 as 89, no gate).
     leads_inconsistent = sig.provenance.digitized and LEADS_INCONSISTENT_NOTE in sig.provenance.notes
+    # Six rows, two layouts possible: whose curve is whose is not known (D423).
+    layout_open = sig.provenance.digitized and LAYOUT_OPEN_NOTE in sig.provenance.notes
     # Grid lines stripped out of the trace before a layout was found (D188).
     grid_in_trace = sig.provenance.digitized and GRID_IN_TRACE_NOTE in sig.provenance.notes
     # Read only by the scanner's photo segmenter after the main one refused it (D231, scanner R5).
@@ -390,9 +477,9 @@ def run_pipeline(
     readers_disagree = (sig.provenance.digitized and m.page_beat_agreement is False
                         and not (sig.provenance.notes and sig.provenance.notes[0].startswith("ecgscan")))
     bad_photo = not no_ecg and not bad_units and (
-        scale_conflict or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible or readers_disagree
-        or coarse_photo or page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
-                                                          cfg.quality.photo_min_einthoven_r))
+        scale_conflict or layout_open or leads_inconsistent or grid_in_trace or seg_fallback or qrs_impossible
+        or readers_disagree or coarse_photo or page_unreliable(photo, photo_aligned, cfg.quality.photo_max_panel_lag_ms,
+                                                              cfg.quality.photo_min_einthoven_r))
     if bad_photo:
         lag = photo["panel_lag_ms"] if photo else None
         ein = (photo_aligned or photo)["einthoven_r"] if photo else None
@@ -400,6 +487,9 @@ def run_pipeline(
                               or coarse_photo, lag, cfg.quality.photo_max_panel_lag_ms)
         why_ru, why_uz = (("масштаб не определён: сетка и калибровочный импульс расходятся",
                            "masshtab aniqlanmadi: to'r va kalibrlash impulsi mos emas") if scale_conflict else
+                          ("шесть рядов: не ясно, это 6×2 или 3×4 с тремя полосами ритма, от этого зависят имена отведений",
+                           "olti qator: 6×2 mi yoki uchta ritm tasmali 3×4 mi — aniq emas, tarmoqlar nomi shunga bog'liq")
+                          if layout_open else
                           ("отведения на снимке не согласуются между собой",
                            "suratdagi tarmoqlar o'zaro mos emas") if leads_inconsistent else
                           ("линии сетки пришлось убирать из кривой",
@@ -423,7 +513,7 @@ def run_pipeline(
         on_screen = any(n.startswith("device screen photo") for n in sig.provenance.notes)
         what_ru, what_uz = ("экран", "ekran") if on_screen else ("лист", "varaq")
         # D192: the retake advice follows the reason, not one line for all.
-        tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "flat" if leads_inconsistent else
+        tip_ru, tip_uz = RETAKE_TIPS["scale" if scale_conflict else "file" if layout_open else "flat" if leads_inconsistent else
                                      "grid" if grid_in_trace else
                                      "sharp" if qrs_impossible or readers_disagree else "flat"]
         findings.findings = [Finding(
@@ -525,6 +615,13 @@ def run_pipeline(
                      "yozuv qisqa — amplituda va ST taxminiy; xulosa uchun to'liq 12 tarmoqli yozuv kerak",
             evidence=[Evidence(feature="screen", value=screen)], confidence=0.9))
     if no_ecg:
+        # D437: what raises the alert. Not on a photo, not where the file holds no data or ECGs a thousand times too small;
+        # a few living leads may be small in a living patient: there the silence itself must be found
+        silent_s = m.no_qrs_s or (sig.duration_s if int(living_leads(sig.signal).sum()) not in range(1, 6) and NO_QRS
+                                  and not sig.provenance.digitized
+                                  and sig.duration_s - sum(b - a for a, b in blank_s) >= NO_QRS_MIN_S else None)
+        if silent_s is not None and _tiny_ecg(sig, hf_uv):
+            silent_s = None
         findings.findings = [Finding(
             code="no_ecg_signal", group="quality",
             # D192: on a photo the electrodes are not the problem; the advice is about the shot.
@@ -539,7 +636,8 @@ def run_pipeline(
                       "tekshiring: asistoliya yoki mayda to'lqinli qorinchalar fibrillyatsiyasi bo'lishi mumkin; "
                       "hushida bo'lsa — elektrodlarni tekshiring")
                      + (_UNITS_HINT_UZ if sig.source in _FILE_SOURCES else ""),
-            evidence=[Evidence(feature="hf_peak_to_peak_uv", value=f"{hf_uv:.0f}")],
+            evidence=[Evidence(feature="hf_peak_to_peak_uv", value=f"{hf_uv:.0f}"),
+                      *([] if silent_s is None else _no_qrs_evidence(sig, silent_s))],
             confidence=0.95)]
         quality_ok = False
         audit.append("[L2] no ECG signal (8-40 Hz below threshold in every lead) — all findings and alerts withheld")
@@ -558,10 +656,12 @@ def run_pipeline(
                  "bilan baholang (hush, puls); puls bo'lmasa — reanimatsiya va defibrillyatsiya",
         evidence=[Evidence(feature="vf_pattern", value="regular_harmonic")],
         confidence=0.7 if vf_on else 0.5, critical=True)
-    if vf_soft and vf_regular and findings.codes() & _VF_SOFT_GATES:
+    # D435: with the beats found the quality gate, which opened this one, stays shut: the alert must not go with it
+    vf_gate = bool(findings.codes() & _VF_SOFT_GATES) or m.beats_by_repeat or m.no_qrs_s is not None
+    if vf_soft and vf_regular and vf_gate:
         findings.findings.insert(0, vf_regular_finding)
         audit.append("[L4] regular tachycardia with VF-like harmonic waves: VT / VF to exclude (D324, soft tier)")
-    elif vf_soft and findings.codes() & _VF_SOFT_GATES:
+    elif vf_soft and vf_gate:
         findings.findings.insert(0, Finding(
             code="ventricular_fibrillation", group="rhythm",
             label_ru="Возможна фибрилляция желудочков / полиморфная ЖТ: хаотичные волны в части отведений — немедленно "
@@ -584,6 +684,52 @@ def run_pipeline(
             evidence=[Evidence(feature="vf_detector", value="leakage + spectrum, raw signal")],
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
+    groundless = names_without_ground(m, norms, findings.codes())      # D434: after the VF gate, which some of them open
+    if groundless:
+        findings.findings = [f for f in findings.findings if f.code not in groundless]
+        audit.append(f"[L4] at {m.heart_rate_bpm}/min dropped {sorted(groundless)}: named by arithmetic (D434)")
+        named = None if findings.codes() & FAST_RHYTHM_NAMES else name_by_rate(m, norms, sig.patient)
+        if named is not None:
+            findings.findings.append(named)
+    if m.beats_by_repeat and not (no_ecg or bad_units):
+        _read_by_repeat(sig, m, norms, findings, audit)
+        if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
+            findings.findings.append(_no_qrs_finding(sig, m))        # D437: fast, but within the norm of the age
+    elif UNREAD_ALERT and _unread(sig, m, findings, longest_page) and not (no_ecg or bad_units):
+        findings.findings.append(_no_qrs_finding(sig, m) if m.no_qrs_s is not None else Finding(
+            code="rhythm_unread", group="quality",
+            label_ru="Удары не распознаны, хотя сигнал есть: возможны очень частая тахикардия с широкими QRS, фибрилляция "
+                     "желудочков или длинная пауза — сразу оцените пациента (сознание, пульс) и прочитайте ЭКГ сами",
+            label_uz="Signal bor, lekin zarbalar aniqlanmadi: keng QRS li juda tez taxikardiya, qorinchalar fibrillyatsiyasi "
+                     "yoki uzoq pauza bo'lishi mumkin — bemorni darhol baholang (hush, puls) va EKGni o'zingiz o'qing",
+            evidence=[Evidence(feature="beats_found", value=str(len(m.r_peaks_samples or [])))], confidence=0.9, critical=True))
+        audit.append("[L4] a signal with hardly a beat found: the reader is told (D435)")
+    if "ventricular_fibrillation" in findings.codes():               # D429: no beat to read a delta wave on
+        findings.findings = [f for f in findings.findings if f.code != POSSIBLE_WPW]
+    if m.unanswered_spikes_s is not None and not (no_ecg or bad_units):
+        # what was named by the intervals between beats: the pauses are the pacemaker's, not a rhythm of the atria
+        withheld = findings.codes() & _BY_INTERVALS
+        findings.findings = [f for f in findings.findings if f.code not in withheld]
+        findings.findings.append(Finding(
+            code="pacing_without_answer", group="rhythm",
+            label_ru=f"Импульсы стимулятора без ответа сердца {m.unanswered_spikes_s:.0f} с: после них нет комплексов QRS — возможна потеря "
+                     "захвата; сразу проверьте пульс, затем работу стимулятора; если пациент в порядке — проверьте электроды",
+            label_uz=f"{m.unanswered_spikes_s:.0f} s davomida stimulyator impulslariga yurak javobi yo'q: ulardan keyin QRS komplekslari yo'q — "
+                     "qamrab olish yo'qolgan bo'lishi mumkin; darhol pulsni, keyin stimulyator ishini tekshiring; bemor yaxshi bo'lsa — "
+                     "elektrodlarni tekshiring",
+            evidence=[Evidence(feature="unanswered_spikes_s", value=f"{m.unanswered_spikes_s:.1f}")], confidence=0.7, critical=True))
+        audit.append(f"[L4] pacing spikes without an answer for {m.unanswered_spikes_s} s (D439); withheld {sorted(withheld)}")
+    flat_s = max((b - a for a, b in blank_s), default=0.0)
+    if NO_QRS and flat_s >= NO_QRS_MIN_S and not (no_ecg or bad_units):
+        # D437: no alert, since a buffer that was not filled looks so; but it may not pass in silence
+        findings.findings.append(Finding(
+            code="flat_part", group="quality",
+            label_ru=f"{flat_s:.0f} с записи — ровная линия во всех отведениях: в файле нет данных или сигнала не было; эта часть не "
+                     "прочитана — сверьте с пациентом",
+            label_uz=f"Yozuvning {flat_s:.0f} s qismi barcha tarmoqlarda tekis chiziq: faylda ma'lumot yo'q yoki signal bo'lmagan; bu qism "
+                     "o'qilmadi — bemor holati bilan solishtiring",
+            evidence=[Evidence(feature="flat_s", value=f"{flat_s:.1f}")], confidence=0.9))
+        audit.append(f"[L2] {flat_s:.1f} s hold one value in every lead (D437)")
     # The recorder's own printed measurements against ours (scanner S3, TZ 18.6, D183). Advisory:
     # a mis-read digit in the header must not withhold our numbers, so it never gates.
     dev = sig.provenance.device_measurements
@@ -616,9 +762,11 @@ def run_pipeline(
         # D193: the prior lives in memory until a restart; say so rather than skip silently.
         serial = serial_skipped(prior_id, "прошлый анализ не найден на сервере — сравнение не выполнено",
                                 "oldingi tahlil serverda topilmadi — taqqoslash bajarilmadi")
-    elif prior is not None and (no_ecg or bad_photo or bad_units):
-        serial = serial_skipped(prior_id, "текущий снимок распознан ненадёжно — сравнение не выполнено",
-                                "joriy surat ishonchsiz o'qildi — taqqoslash bajarilmadi")
+    elif prior is not None and (no_ecg or bad_photo or bad_units or findings.codes() & {"rhythm_unread", LIMITED_READING}):
+        photo = sig.provenance.digitized
+        serial = serial_skipped(
+            prior_id, ("текущий снимок распознан" if photo else "текущая ЭКГ прочитана") + " ненадёжно — сравнение не выполнено",
+            ("joriy surat" if photo else "joriy EKG") + " ishonchsiz o'qildi — taqqoslash bajarilmadi")
     elif prior is not None and prior.findings.codes() & SERIAL_UNRELIABLE:
         serial = serial_skipped(prior_id, "прошлый снимок был распознан ненадёжно — сравнение не выполнено",
                                 "oldingi surat ishonchsiz o'qilgan — taqqoslash bajarilmadi")
@@ -640,10 +788,14 @@ def run_pipeline(
     safety = scan_critical(findings, Measurements() if hard_gate else m)
     if not quality_ok and not hard_gate:
         for a in safety.alerts:
+            if a.code in ("rhythm_unread", "pacing_without_answer"):      # their own words say what was not read
+                continue
             a.unverified = True
             # D330: the quality caveat goes right after the alert's name, before a D327 hint
             a.label_ru = _before_hint(a.label_ru, " — сигнал низкого качества, проверить по записи", SLOW_HINT[0])
             a.label_uz = _before_hint(a.label_uz, " — signal sifati past, yozuv bo'yicha tekshiring", SLOW_HINT[1])
+    if paper_speed_assumed(sig.provenance):
+        _speed_assumed_alerts(safety, m)
     # New critical dynamics on serial comparison force escalation (TZ §8.4, §10).
     if serial is not None:
         for d in serial.deltas:
@@ -747,6 +899,8 @@ RETAKE_TIPS = {
     "grid": ("снимите при ровном свете, без вспышки и бликов; если есть файл или PDF с аппарата — пришлите его",
              ("bir tekis yorug'likda, chaqnoqsiz va yaltirashsiz suratga oling; apparatdan fayl yoki PDF bo'lsa — "
               "uni yuboring")),
+    "file": ("переснимать не нужно: пришлите файл или PDF с аппарата",
+             "qayta suratga olish shart emas: apparatdan fayl yoki PDF yuboring"),
     "sharp": ("снимите резко, при хорошем свете, чтобы весь лист был в кадре",
               "varaq butunlay kadrga tushadigan qilib, yaxshi yorug'likda, aniq suratga oling"),
 }
@@ -784,6 +938,24 @@ _IRREGULARITY_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation", "a
                        "ventricular_trigeminy", "ventricular_couplets")
 
 
+IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ = "Нерегулярный ритм", "Notekis ritm"
+_IRREGULAR_DEFAULT_RU = "Нерегулярный ритм (исключить ФП)"
+# D390: AF / flutter already named — "(rule out AF)" next to them contradicts the report. Ectopy, sinus arrhythmia,
+# pauses or AV blocks do NOT rule AF out (review: 20 PTB-XL records with a missed AF lost the hint) — not here.
+_IRREGULARITY_EXPLAINED = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
+                                     "rr_pause_af"})
+
+
+def _irregular_wording(findings: FindingSet, audit: list[str]) -> None:
+    """D390: "Irregular rhythm (rule out AF)" becomes plain "Irregular rhythm" when AF / possible AF / flutter is
+    already named. Codes do not change; the D358 text stays."""
+    f = findings.by_code("irregular_rhythm")
+    if f is None or f.label_ru != _IRREGULAR_DEFAULT_RU or not findings.codes() & _IRREGULARITY_EXPLAINED:
+        return
+    f.label_ru, f.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
+    audit.append("[L4] irregular rhythm: AF / flutter already named, '(rule out AF)' dropped (D390)")
+
+
 def _withhold_rhythm_without_strip(sig: SignalRepresentation, findings: FindingSet, audit: list[str]) -> None:
     """D259: a digitised page with no lead >= RHYTHM_MIN_S (a plain 3x4 with no rhythm strip)
     names no rhythm from RR irregularity. Rate, VT / VF, AV block, pacing and morphology stay;
@@ -813,6 +985,39 @@ _UNITS_HINT_RU = "; для файла — проверьте единицы (м�
 _UNITS_HINT_UZ = "; fayl uchun birliklarni tekshiring (µV o'rniga mV)"
 
 
+BLANK_MIN_S = 1.0        # D437: so long every lead holds one value to the last bit: the file has no data there. A living or a dead
+#                          heart is never written so, a buffer that was not filled is
+
+
+def _blank_stretches(sig: SignalRepresentation) -> list[tuple[float, float]]:
+    import numpy as np
+
+    x, fs = np.asarray(sig.signal), sig.sampling_rate_hz
+    if x.shape[-1] < 2:
+        return []
+    held = np.r_[0, (x[:, 1:] == x[:, :-1]).all(axis=0).astype(int), 0]
+    turns = np.flatnonzero(np.diff(held))
+    return [(i / fs, (j + 1) / fs) for i, j in zip(turns[::2].tolist(), turns[1::2].tolist(), strict=True) if j - i >= BLANK_MIN_S * fs]
+
+
+TINY_ECG_UV = 8.0        # D437: a file in mV read as µV: complexes a thousand times too small (real ones: 3.7 at most) ...
+TINY_ECG_SHARE = 6.0     # ... but they stand out of the rest this many times; the noise of a flat line does not (about 1.5)
+
+
+def _tiny_ecg(sig: SignalRepresentation, hf_uv: float) -> bool:
+    import numpy as np
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+    from scipy.signal import butter, filtfilt
+
+    if sig.source not in _FILE_SOURCES or not 0 < hf_uv < TINY_ECG_UV:
+        return False
+    fs, x = sig.sampling_rate_hz, np.nan_to_num(np.asarray(sig.signal, dtype=np.float64))
+    b, a = butter(2, [8.0 / (fs / 2), min(40.0, fs / 2 - 1) / (fs / 2)], btype="band")
+    y, w = filtfilt(b, a, x, axis=-1), max(3, int(0.12 * fs))
+    size = (maximum_filter1d(y, w, axis=-1) - minimum_filter1d(y, w, axis=-1)).max(axis=0)
+    return bool(np.percentile(size, 98) > TINY_ECG_SHARE * max(np.median(size), 1e-9))
+
+
 def _hf_amplitude_uv(sig: SignalRepresentation) -> float:
     """Largest 8-40 Hz peak-to-peak (0.5-99.5 percentile) over the leads, µV (D108)."""
     import numpy as np
@@ -828,6 +1033,54 @@ def _hf_amplitude_uv(sig: SignalRepresentation) -> float:
 
 
 AF_PVC_RECHECK = True   # D106: accepted on the held-out check (fold 10 + Georgia g6-g11)
+
+# D374: AF beside a ventricular bigeminy whose cycles are regular (D106 cannot judge it: every RR interval touches a PVC).
+AF_BIGEMINY_WITHDRAW = True    # D374: thresholds from even ids; acceptance in DECISIONS D374
+AF_BIG_BLOCK_SECOND = True     # D374: a withdrawn AF is not offered back by the AF model's second path
+AF_BIG_CYCLE_CV = 0.08
+AF_BIG_COUPL_CV = 0.08
+AF_BIG_MIN_PAIRS = 4
+AF_BIG_FLUTTER_BPM = 240       # D374: an atrial rate in the flutter range keeps the AF (norms: atrial_flutter_bpm low end);
+                               # a slower one is the sinus P rate a bigeminy halves, not atrial activity against it
+
+
+def bigeminy_cycles(rpeaks, pvc_idx) -> tuple[int, float | None, float | None]:
+    """D374: over each "normal - PVC - normal" triple, the CV of the N-N cycle through the PVC and of the N-PVC
+    coupling interval: (pairs, cycle CV, coupling CV); CVs are None under ``AF_BIG_MIN_PAIRS`` pairs."""
+    import numpy as np
+
+    r = np.asarray(rpeaks or [], dtype=float)
+    pv = set(pvc_idx or [])
+    cyc, cpl = [], []
+    for i in sorted(pv):
+        if 1 <= i < len(r) - 1 and i - 1 not in pv and i + 1 not in pv:
+            cyc.append(r[i + 1] - r[i - 1])
+            cpl.append(r[i] - r[i - 1])
+    if len(cyc) < AF_BIG_MIN_PAIRS:
+        return len(cyc), None, None
+    def cv(v): return float(np.std(v) / (np.mean(v) + 1e-9))
+    return len(cyc), cv(cyc), cv(cpl)
+
+
+def _withdraw_af_on_bigeminy(m, findings: FindingSet, audit: list[str], cycles) -> bool:
+    """D374: AF / possible AF is withdrawn beside a ventricular bigeminy with a regular cycle and coupling interval,
+    unless f-waves (D359's index) or a flutter-range atrial rate are seen. True when it withdrew."""
+    codes = findings.codes()
+    if (not AF_BIGEMINY_WITHDRAW or "ventricular_bigeminy" not in codes
+            or not codes & {"atrial_fibrillation", "possible_atrial_fibrillation"}):
+        return False
+    if ((m.atrial_rate_bpm is not None and m.atrial_rate_bpm >= AF_BIG_FLUTTER_BPM)
+            or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX)):
+        return False
+    n, c_cyc, c_cpl = cycles
+    if c_cyc is None or c_cyc > AF_BIG_CYCLE_CV or c_cpl > AF_BIG_COUPL_CV:
+        return False
+    findings.findings = [x for x in findings.findings
+                         if x.code not in ("atrial_fibrillation", "possible_atrial_fibrillation")]
+    audit.append(f"[L4] AF withdrawn beside a ventricular bigeminy: {n} pairs, cycle CV {c_cyc:.3f}, "
+                 f"coupling CV {c_cpl:.3f} (D374)")
+    _qt_after_af_withdrawn(findings, audit)
+    return True
 
 
 # D358 / D359 / D361: thresholds chosen on even ids (D357 tuning); see DECISIONS D361 for the acceptance.
@@ -848,11 +1101,12 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
     if m.atrial_rate_bpm is not None or (m.fwave_index is not None and m.fwave_index >= AF_SAME_P_FWAVE_MAX):
         return False               # D359: flutter waves or f-waves are seen — the "P" may be an F wave
     from cardiolens.layer3_measure.atrial_map import LEADS, conducted_p
+    from cardiolens.layer3_measure.measure import cut_windows
 
     cache = {} if cache is None else cache
     if "f" not in cache:
         cache["f"] = conducted_p({ln: sig.lead(ln) for ln in LEADS if ln in sig.lead_names},
-                                 m.r_peaks_samples or [], sig.sampling_rate_hz)
+                                 m.r_peaks_samples or [], sig.sampling_rate_hz, cut_windows(sig))
     f = cache["f"]
     if (f is None or f["share"] < AF_SAME_P_SHARE or f["pr_iqr_s"] is None or f["pr_iqr_s"] > AF_SAME_P_PR_IQR_S
             or f["shape_ii"] is None or f["shape_ii"] < AF_SAME_P_SHAPE_II
@@ -876,7 +1130,34 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
     audit.append(f"[L4] AF withdrawn: same P before {f['share']:.2f} of QRS, PR IQR {f['pr_iqr_s'] * 1000:.0f} ms, "
                  f"shape II {f['shape_ii']:.2f} V1 {f['shape_v1']:.2f} (D358)")
     _qt_after_af_withdrawn(findings, audit)
+    _pr_after_af_withdrawn(sig, m, findings, audit)        # D371
     return True
+
+
+AF_WITHDRAWN_PR = True        # D371
+
+
+def _pr_after_af_withdrawn(sig, m, findings: FindingSet, audit: list[str], norms: dict | None = None) -> None:
+    """D371: the PR rule stayed silent while AF was named — run it again, as for a regular rhythm, once AF is
+    withdrawn. Not over a wide-complex tachycardia (its rule drops the AV-block-I name, rules.py)."""
+    codes = findings.codes()
+    if (not AF_WITHDRAWN_PR or codes & set(_PR_CODES) or codes & _VT_FAMILY
+            or codes & {"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"}):
+        return
+    if norms is None:
+        norms = norms_for_patient(sig.patient.age_years, sig.patient.age_days)
+    pr_findings(sig, m, norms, findings)
+    added = sorted(findings.codes() & set(_PR_CODES))
+    if "first_degree_av_block" in added and "rbbb" in findings.codes():      # D204 wording, as in the regular path
+        for f in findings.findings:
+            if (f.code in ("left_anterior_fascicular_block", "left_posterior_fascicular_block")
+                    and "двухпучковая блокада" in f.label_ru and "трёхпучковая" not in f.label_ru):
+                f.label_ru = f.label_ru.replace("двухпучковая блокада", "двухпучковая блокада и АВ-блокада I степени "
+                                                "(«трёхпучковая» картина — риск полной блокады)", 1)
+                f.label_uz = f.label_uz.replace("ikki tutamli blokada", "ikki tutamli blokada va I darajali AV blokada "
+                                                "(«uch tutamli» ko'rinish)", 1)
+    if added:
+        audit.append(f"[L4] PR {m.intervals.pr_ms} ms assessed after the AF was withdrawn: {added} (D371)")
 
 
 def _qt_after_af_withdrawn(findings: FindingSet, audit: list[str]) -> None:
@@ -899,6 +1180,8 @@ def _qt_after_af_withdrawn(findings: FindingSet, audit: list[str]) -> None:
 
 
 AF_WIDE_NOTE = True              # D364
+AF_BORDERLINE_NOTE = True        # D389: also at a borderline QRS 110-119 ms (accepted 2.12)
+AF_BORDERLINE_QRS_MS = 110.0     # D389: the adult QRS norm's upper limit (intervals_ms.qrs), not tuned
 _VT_FAMILY = frozenset({"ventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",
                         "ventricular_fibrillation"})
 
@@ -909,19 +1192,668 @@ def _af_wide_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> Non
     codes = findings.codes()
     hr, qrs = m.heart_rate_bpm, m.intervals.qrs_ms
     if (not AF_WIDE_NOTE or not codes & {"atrial_fibrillation", "possible_atrial_fibrillation"} or codes & _VT_FAMILY
-            or norms.get("age_group") == "pediatric" or hr is None or qrs is None or hr < 100 or qrs < 120):
+            or norms.get("age_group") == "pediatric" or hr is None or qrs is None or hr < 100
+            or qrs < (AF_BORDERLINE_QRS_MS if AF_BORDERLINE_NOTE else 120)):
         return
+    if qrs >= 120:
+        ru = (f"Нерегулярная тахикардия с широкими QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
+              f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
+        uz = (f"Keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki "
+              f"preeksitatsiya (WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
+              f"qorincha taxikardiyasini istisno qiling")
+        tag = "D364"
+    else:   # D389: borderline QRS 110-119 ms (a slow VT measured 110-112 ms was named AF, D384)
+        ru = (f"Нерегулярная тахикардия с QRS на границе широкого (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с нарушением "
+              f"внутрижелудочковой проводимости либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
+        uz = (f"QRS kengligi chegarada bo'lgan notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): qorincha ichi "
+              f"o'tkazuvchanligi buzilishi bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
+              f"qorincha taxikardiyasini istisno qiling")
+        tag = "D389"
     findings.findings.append(Finding(
-        code="wide_qrs_tachycardia", group="rhythm",
-        label_ru=f"Нерегулярная тахикардия с широкими QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
-                 f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ",
-        label_uz=f"Keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki "
-                 f"preeksitatsiya (WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, "
-                 f"qorincha taxikardiyasini istisno qiling",
+        code="wide_qrs_tachycardia", group="rhythm", label_ru=ru, label_uz=uz,
         evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:.0f}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
-                  Evidence(feature="urgent", value="yes"), Evidence(feature="af_wide_note", value="D364")],
+                  Evidence(feature="urgent", value="yes"), Evidence(feature="af_wide_note", value=tag)],
         confidence=0.6))
-    audit.append(f"[L4] AF with wide QRS {qrs:.0f} ms at {hr:.0f}/min: urgent, rule out VT (D364)")
+    audit.append(f"[L4] AF with QRS {qrs:.0f} ms at {hr:.0f}/min: urgent, rule out VT ({tag})")
+
+
+AF_SLOW_NOTE = True              # D383
+
+
+def _af_slow_note(m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D383: the D305 note ("rule out AV block II-III, check the P waves") on every AF / possible AF below the adult
+    norm's rate (55/min), not only on the AF of the first rule — the second path and "possible AF" took AV blocks too
+    (D382: half of Chapman 2AVB named AF). Same text and threshold as D305, adults only; never twice."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
+
+    bpm = norms.get("rhythm", {}).get("af_slow_av_block_note_bpm")
+    hr = m.heart_rate_bpm
+    if not AF_SLOW_NOTE or bpm is None or hr is None or hr >= float(bpm):
+        return
+    for f in findings.findings:
+        if f.code in ("atrial_fibrillation", "possible_atrial_fibrillation") and _AF_SLOW_RU not in f.label_ru:
+            f.label_ru += _AF_SLOW_RU
+            f.label_uz += _AF_SLOW_UZ
+            f.evidence.append(Evidence(feature="slow_af_note", value=f"{hr:.1f}"))
+            audit.append(f"[L4] {f.code} at {hr:.1f}/min: D305 note added (D383)")
+
+
+COMPLETE_BLOCK_P = True          # D392 accepted 3.12 (second lead, HR < 60); D391 alone was not (7 new false blocks)
+COMPLETE_BLOCK_P_HR_MAX = 60.0   # D392: the escape rhythm of a complete block (clinical, not tuned)
+COMPLETE_BLOCK_P_RATE_TOL = 0.10 # D392: the second lead's P rate within +-10 % of the best lead's
+COMPLETE_BLOCK_P_PHOTO = True    # D391 (3): also on a digitised photo
+_D391_LEADS = ("II", "V1", "III", "aVF")
+# Names the block replaces (review D392: sinus arrhythmia / "irregular rhythm" read the dissociated P against the QRS).
+_D391_REPLACED = ("sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "sinus_arrhythmia", "irregular_rhythm",
+                  "first_degree_av_block", "pr_borderline", "slow_wide_escape_rhythm")
+
+
+def complete_block_p_features(trains: dict, rp500) -> dict | None:
+    """D391 features over the longest P train of II / V1 / III / aVF (samples at 500 Hz): the D368 rule's (ratio, P
+    without QRS, PR spread and share) and, between the first and last QRS, the P count, P without QRS and how widely
+    those blocked P are spread over the R-R cycle (p90 - p10 of their place as a share of the cycle)."""
+    import numpy as np
+
+    fs = 500.0
+    rp = np.asarray(rp500, int)
+    best = None
+    for ln in _D391_LEADS:
+        if trains.get(ln) is not None and (best is None or len(trains[ln]) > len(trains[best])):
+            best = ln
+    if best is None or len(trains[best]) < 4 or len(rp) < 3:
+        return None
+    p = np.asarray(trains[best], int)
+    prs = [(q - p[(p < q - 0.08 * fs) & (p > q - 0.45 * fs)].max()) / fs
+           for q in rp if ((p < q - 0.08 * fs) & (p > q - 0.45 * fs)).any()]
+    blocked = sum(1 for t in p if t < rp.max() and (rp[rp > t][0] - t) / fs > 0.45)
+    ps = p[(p > rp[0]) & (p < rp[-1])]
+    rr = np.diff(rp)
+    nxt = np.array([(rp[rp > t][0] - t) / fs for t in ps])
+    bl = ps[nxt > 0.45] if ps.size else ps
+    i = np.searchsorted(rp, bl) - 1
+    phase = (bl - rp[i]) / rr[i]
+    return {"lead": best, "ratio": float(np.median(np.diff(rp)) / np.median(np.diff(p))),
+            "blocked": int(blocked), "pr_share": len(prs) / len(rp),
+            "pr_iqr": float(np.subtract(*np.percentile(prs, [75, 25]))) if len(prs) >= 3 else None,
+            "n_span": int(ps.size), "blocked_span": int(bl.size),
+            "spread": float(np.subtract(*np.percentile(phase, [90, 10]))) if bl.size >= 2 else None,
+            "p_rate": 60.0 * fs / float(np.median(np.diff(p)))}
+
+
+def complete_block_p_fires(f: dict | None) -> bool:
+    """D391 thresholds (chosen on even ids, frozen): the D368 "complete" branch, >= 6 P and >= 3 P without QRS
+    between the first and last QRS, and the blocked P spread over >= 0.2 of the R-R cycle."""
+    if not f or f["blocked"] < 2 or f["ratio"] < 1.1:
+        return False
+    if not (f["pr_iqr"] is None or f["pr_iqr"] > 0.08 or f["pr_share"] < 0.5):
+        return False
+    return f["n_span"] >= 6 and f["blocked_span"] >= 3 and (f["spread"] or 0.0) >= 0.2
+
+
+def complete_block_p_confirmed(trains: dict, rp500, hr: float | None) -> tuple[dict, str] | None:
+    """D392: the D391 rule on the best lead, confirmed by a second lead whose P train (>= 4 P) runs at the same rate
+    (+-10 %) with >= 2 P without a QRS, at a ventricular rate below 60/min. Returns (features, second lead) or None."""
+    if hr is None or hr >= COMPLETE_BLOCK_P_HR_MAX:
+        return None
+    f = complete_block_p_features(trains, rp500)
+    if not complete_block_p_fires(f):
+        return None
+    for ln in _D391_LEADS:
+        t = trains.get(ln)
+        if ln == f["lead"] or t is None or len(t) < 4:
+            continue
+        g = complete_block_p_features({ln: t}, rp500)
+        if g and abs(g["p_rate"] / f["p_rate"] - 1.0) <= COMPLETE_BLOCK_P_RATE_TOL and g["blocked_span"] >= 2:
+            return f, ln
+    return None
+
+
+def _complete_block_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D391: complete AV block when a regular P train runs on its own — P without a QRS that pass through the whole
+    R-R cycle (a T / U hump keeps one place). Adults; not under a pacemaker, flutter or a possible AF; under AF only
+    below 50/min, and then the AF is withdrawn (the P train is regular)."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    hr = m.heart_rate_bpm
+    if (not COMPLETE_BLOCK_P or "complete_av_block" in codes or norms.get("age_group") == "pediatric"
+            or (sig.provenance.digitized and not COMPLETE_BLOCK_P_PHOTO)
+            or codes & {"paced_rhythm", "atrial_flutter", "possible_atrial_fibrillation"}
+            or ("atrial_fibrillation" in codes and (hr is None or hr >= 50))
+            or len(m.r_peaks_samples or []) < 3 or not p_resid.available()):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    trains = {ln: p_resid.p_train(np.asarray(sig.lead(ln), float), fs, rp500)
+              for ln in _D391_LEADS if ln in sig.lead_names}
+    hit = complete_block_p_confirmed(trains, rp500, hr)
+    if hit is None:
+        return
+    f, second = hit
+    dropped = [x.code for x in findings.findings if x.code in _D391_REPLACED + ("atrial_fibrillation",)]
+    findings.findings = [x for x in findings.findings if x.code not in _D391_REPLACED + ("atrial_fibrillation",)]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    findings.findings.append(Finding(
+        code="complete_av_block", group="rhythm",
+        label_ru="Полная АВ-блокада (зубцы P идут своим ритмом, не связаны с QRS)",
+        label_uz="To'liq AV blokada (P tishchalari o'z ritmida, QRS bilan bog'lanmagan)",
+        evidence=[Evidence(feature="p_dissociation", value="D392"),
+                  Evidence(feature="atrial_rate_bpm", value=f"{f['p_rate']:.0f}"),
+                  Evidence(feature="ventricular_rate_bpm", value=f"{hr:.0f}" if hr is not None else "?"),
+                  Evidence(feature="blocked_p_spread", value=f"{f['spread']:.2f}")],
+        confidence=0.7))
+    audit.append(f"[L4] complete AV block by the P train in {f['lead']} (and {second}): P {f['p_rate']:.0f}/min, "
+                 f"{f['blocked_span']} P without QRS over {f['spread']:.2f} of the cycle; replaced {dropped} (D391/D392)")
+
+
+MOBITZ1_P = True                  # D395: accepted 4.12 with HR < 90 (D394 alone was not: 4 false on fast AF)
+MOBITZ1_LEADS = ("II", "V1", "III", "aVF")   # D394: an event in at least two of them
+MOBITZ1_MIN_LEADS = 2
+MOBITZ1_PAUSE = (1.25, 2.2)       # D394: the pause, in medians of RR
+MOBITZ1_PR_S = (0.08, 0.45)       # D394: PR = the latest P this far before the R
+MOBITZ1_PR_DROP_S = 0.04          # D394: PR before the pause minus PR after it
+MOBITZ1_PP_TOL = 0.2              # D394: the two P-P around the blocked P differ by at most this share of their mean
+MOBITZ1_PROG_TOL_S = 0.01         # D394: PR before the pause not shorter than the one before it
+MOBITZ1_HR_MAX = 90.0             # D395 (owner): the 4 false Mobitz I on AF in D394 were at HR 95-141
+_BLOCK_NAMED = ("complete_av_block", "probable_av_block_2to1")
+_D394_REPLACED = ("atrial_fibrillation", "possible_atrial_fibrillation", "irregular_rhythm", "sinus_arrhythmia",
+                  "sinus_bradycardia")
+
+
+def wenckebach_events(det, rp500) -> int:
+    """D394: Wenckebach events in one lead. A pause of 1.25-2.2 median RR holding exactly one P with no QRS within
+    0.45 s; the PR before the pause longer than the PR after it by >= 40 ms and not shorter than the PR before it;
+    the P-P before and after the blocked P within 20 % of their mean. ``det`` and ``rp500``: samples at 500 Hz."""
+    import numpy as np
+
+    if det is None or len(det) == 0 or len(rp500) < 4:
+        return 0
+    rp = np.asarray(rp500, float) / 500.0
+    p = np.sort(np.asarray(det, float)) / 500.0
+    lo, hi = MOBITZ1_PR_S
+    pr = np.full(rp.size, np.nan)
+    pt = np.full(rp.size, np.nan)
+    for j, r in enumerate(rp):
+        c = p[(p <= r - lo) & (p >= r - hi)]
+        if c.size:
+            pr[j], pt[j] = r - c[-1], c[-1]
+    rr = np.diff(rp)
+    med = float(np.median(rr))
+    n = 0
+    for i, d in enumerate(rr):
+        if not (MOBITZ1_PAUSE[0] * med <= d <= MOBITZ1_PAUSE[1] * med):
+            continue
+        if not (np.isfinite(pr[i]) and np.isfinite(pr[i + 1])) or pr[i] - pr[i + 1] < MOBITZ1_PR_DROP_S:
+            continue
+        blk = p[(p > rp[i] + 0.12) & (p < rp[i + 1] - hi)]
+        if blk.size != 1:
+            continue
+        pp1, pp2 = blk[0] - pt[i], pt[i + 1] - blk[0]
+        if abs(pp1 - pp2) > MOBITZ1_PP_TOL * (pp1 + pp2) / 2:
+            continue
+        if i >= 1 and np.isfinite(pr[i - 1]) and pr[i] < pr[i - 1] - MOBITZ1_PROG_TOL_S:
+            continue
+        n += 1
+    return n
+
+
+AVB2_BY_P = True                  # D432: accepted 27.12: grouped beats (3:2) and 2:1 seen in V1
+GROUPED_PP_TOL = 0.15             # D432: the P-P before the last conducted beat equals the P-P around the blocked P
+GROUPED_MIN_EVENTS = 2            # D432: events in the four leads together
+TWO_P_MERGE_S = 0.06              # D432: detections of different leads this close are one P
+TWO_P_MID_TOL = 0.05              # D432: the extra P lies at 0.5 +- this of the way between two conducted P
+TWO_P_PR_TOL_S = 0.03             # D432: the PR of the two beats is the same (else not a fixed 2:1)
+TWO_P_SHARE = 0.5                 # D432: share of the RR intervals
+
+
+def _conducted_p(p, rp):
+    """PR and the time of the conducted P (the latest one 80-450 ms before the R) of every beat, s; nan without one."""
+    import numpy as np
+
+    lo, hi = MOBITZ1_PR_S
+    pr, pt = np.full(rp.size, np.nan), np.full(rp.size, np.nan)
+    for j, r in enumerate(rp):
+        c = p[(p <= r - lo) & (p >= r - hi)]
+        if c.size:
+            pr[j], pt[j] = r - c[-1], c[-1]
+    return pr, pt
+
+
+def grouped_events(det, rp500) -> int:
+    """D432: Wenckebach events when every second or third P is blocked. There the pause itself is the median RR, so
+    it is measured against the short RR; in return the P-P before the last conducted beat must be the same too
+    (an early atrial or ventricular beat breaks it). Else as ``wenckebach_events``."""
+    import numpy as np
+
+    if det is None or len(det) == 0 or len(rp500) < 4:
+        return 0
+    rp, p = np.asarray(rp500, float) / 500.0, np.sort(np.asarray(det, float)) / 500.0
+    pr, pt = _conducted_p(p, rp)
+    rr = np.diff(rp)
+    short = float(np.median(rr[rr <= np.median(rr)]))
+    n = 0
+    for i in range(1, rr.size):
+        if not (MOBITZ1_PAUSE[0] * short <= rr[i] <= MOBITZ1_PAUSE[1] * short):
+            continue
+        if not np.isfinite(pt[i - 1:i + 2]).all() or pr[i] - pr[i + 1] < MOBITZ1_PR_DROP_S:
+            continue
+        blk = p[(p > rp[i] + 0.12) & (p < rp[i + 1] - MOBITZ1_PR_S[1])]
+        if blk.size != 1 or pr[i] < pr[i - 1] - MOBITZ1_PROG_TOL_S:
+            continue
+        a, b = blk[0] - pt[i], pt[i + 1] - blk[0]
+        pp = (a + b) / 2
+        if abs(a - b) <= MOBITZ1_PP_TOL * pp and abs(pt[i] - pt[i - 1] - pp) <= GROUPED_PP_TOL * pp:
+            n += 1
+    return n
+
+
+def two_p_share_by_detector(dets: dict, rp500) -> float:
+    """D432: share of RR intervals with one more P midway between two conducted P. ``dets``: detections by lead. The
+    conducted P are seen in two leads; the extra one in V1 (a T taken for a P shows in the limb leads, in several at
+    once)."""
+    import numpy as np
+
+    rp = np.asarray(rp500, float) / 500.0
+    groups: list[tuple[list[float], set[str]]] = []
+    for t, ln in sorted((x / 500.0, ln) for ln, d in dets.items() if d is not None for x in d):
+        if groups and t - groups[-1][0][-1] <= TWO_P_MERGE_S:
+            groups[-1][0].append(t)
+            groups[-1][1].add(ln)
+        else:
+            groups.append(([t], {ln}))
+    seen = [(float(np.median(t)), leads) for t, leads in groups]
+    pr, pt = _conducted_p(np.array([t for t, leads in seen if len(leads) >= 2]), rp)
+    extra = np.array([t for t, leads in seen if "V1" in leads])
+    if rp.size < 4 or extra.size == 0:
+        return 0.0
+    ok = 0
+    for i in range(rp.size - 1):
+        if not np.isfinite(pt[i:i + 2]).all() or abs(pr[i] - pr[i + 1]) > TWO_P_PR_TOL_S:
+            continue
+        x = extra[(extra > rp[i] + 0.12) & (extra < pt[i + 1] - 0.2)]
+        ok += bool((np.abs((x - pt[i]) / (pt[i + 1] - pt[i]) - 0.5) <= TWO_P_MID_TOL).any())
+    return ok / (rp.size - 1)
+
+
+def _two_p_by_detector(sig, m, norms: dict, codes: set[str]) -> float | None:
+    """D432: 2:1 when lead II alone does not show it. Adults, device records, no Mobitz I named, no pacemaker."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    if (not AVB2_BY_P or norms.get("age_group") == "pediatric" or sig.provenance.digitized
+            or codes & {"second_degree_av_block_mobitz1", "paced_rhythm", "pacemaker_said", "atrial_flutter"}
+            or len(m.r_peaks_samples or []) < 4 or not p_resid.available()):
+        return None
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    share = two_p_share_by_detector({ln: p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500)
+                                     for ln in MOBITZ1_LEADS if ln in sig.lead_names}, rp500)
+    return share if share >= TWO_P_SHARE else None
+
+
+def _mobitz1_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D394: second-degree AV block Mobitz I when Wenckebach events (see ``wenckebach_events``) are seen in at least
+    two of II / V1 / III / aVF. Adults; device records (on a photo these leads are 2.5 s); not under a pacemaker, with
+    flutter or a VT-family code; never where a complete or 2:1 block is named (that critical alert stays);
+    D395: only below 90/min (faster, AF made the same pattern). D432: else two ``grouped_events`` in the four leads
+    together, one lead is enough for them."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    if (not MOBITZ1_P or norms.get("age_group") == "pediatric" or sig.provenance.digitized
+            or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY or codes & set(_BLOCK_NAMED)
+            or len(m.r_peaks_samples or []) < 4 or not p_resid.available()
+            or m.heart_rate_bpm is None or m.heart_rate_bpm >= MOBITZ1_HR_MAX):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    dets = {ln: p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500)
+            for ln in MOBITZ1_LEADS if ln in sig.lead_names}
+    got = {ln: k for ln, d in dets.items() if (k := wenckebach_events(d, rp500))}
+    rule = "D394"
+    if len(got) < MOBITZ1_MIN_LEADS:
+        got = ({ln: k for ln, d in dets.items() if (k := grouped_events(d, rp500))}
+               if AVB2_BY_P and "pacemaker_said" not in codes else {})
+        rule = "D432"
+        if sum(got.values()) < GROUPED_MIN_EVENTS:
+            return
+    # D432: pairs of beats on an even P-P are no early atrial beats
+    replaced = {*_D394_REPLACED, "atrial_bigeminy", "atrial_trigeminy"} if rule == "D432" else set(_D394_REPLACED)
+    dropped = [x.code for x in findings.findings if x.code in replaced]
+    findings.findings = [x for x in findings.findings if x.code not in replaced]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    findings.findings.append(Finding(
+        code="second_degree_av_block_mobitz1", group="rhythm",
+        # D396: "probably" and "check the strip": Mobitz II (a pacing indication) was named Mobitz I 4 times in 93
+        # MIMIC machine labels (review D395).
+        label_ru="АВ-блокада II степени, вероятно Мобитц I (Венкебах): PR удлиняется до выпадения QRS — сверьте с "
+                 "лентой ритма, исключите Мобитц II",
+        label_uz="II darajali AV blokada, ehtimol Mobits I (Venkebax): PR QRS tushib qolguncha uzayadi — ritm lentasi "
+                 "bilan solishtiring, Mobits II ni istisno qiling",
+        evidence=[Evidence(feature="wenckebach_events", value=rule)]
+        + [Evidence(feature=f"wenckebach_events_{ln}", value=str(k)) for ln, k in got.items()],
+        confidence=0.6))
+    if "atrial_fibrillation" in dropped or "possible_atrial_fibrillation" in dropped:
+        _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
+    audit.append("[L4] Mobitz I: Wenckebach events " + ", ".join(f"{ln} {k}" for ln, k in got.items())
+                 + f"; dropped {dropped} ({rule})")
+
+
+AF_P_BEFORE_QRS = True            # D393
+AF_P_LEADS = ("II", "V1")         # D393: both
+AF_P_SHARE = 0.8                  # D393: share of QRS (after the first) with a P 80-350 ms before
+AF_P_PR_IQR_MS = 25.0             # D393: IQR of those PR
+AF_P_WINDOW_S = (0.08, 0.35)
+_AF_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation")
+
+
+def p_before_qrs(det, rp500) -> tuple[float, float] | None:
+    """D393: share of QRS (after the first) with a P detection 80-350 ms before the R, and the IQR of those PR (ms;
+    inf when fewer than 3). ``det`` and ``rp500``: samples at 500 Hz. None with fewer than 4 QRS or no detections."""
+    import numpy as np
+
+    d = np.asarray(det if det is not None else [], int)
+    rp = np.asarray(rp500, int)
+    if rp.size < 4 or d.size == 0:
+        return None
+    lo, hi = (v * 500 for v in AF_P_WINDOW_S)
+    prs = []
+    for q in rp[1:]:
+        w = d[(d >= q - hi) & (d <= q - lo)]
+        if w.size:
+            prs.append((q - w.max()) * 2.0)
+    iqr = float(np.subtract(*np.percentile(prs, [75, 25]))) if len(prs) >= 3 else float("inf")
+    return len(prs) / (rp.size - 1), iqr
+
+
+def _af_withdrawn_by_p(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D393: AF / possible AF is withdrawn when a P with a constant PR precedes nearly every QRS in both II and V1 —
+    frequent atrial ectopy or an atrial tachycardia with variable conduction. Adults; device records (on a photo V1
+    is 2.5 s); not under a pacemaker or with flutter named."""
+    import numpy as np
+
+    from cardiolens.layer3_measure import p_resid
+
+    codes = findings.codes()
+    if (not AF_P_BEFORE_QRS or not codes & set(_AF_CODES) or norms.get("age_group") == "pediatric"
+            or sig.provenance.digitized or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY
+            or len(m.r_peaks_samples or []) < 4 or not all(ln in sig.lead_names for ln in AF_P_LEADS)
+            or not p_resid.available()):
+        return
+    fs = float(sig.sampling_rate_hz)
+    rp500 = (np.asarray(m.r_peaks_samples, int) * (p_resid.FS / fs)).astype(int)
+    got = {}
+    for ln in AF_P_LEADS:
+        v = p_before_qrs(p_resid.p_raw(np.asarray(sig.lead(ln), float), fs, rp500), rp500)
+        if v is None or v[0] < AF_P_SHARE or v[1] > AF_P_PR_IQR_MS:
+            return
+        got[ln] = v
+    # The new finding says the rhythm is irregular: "irregular rhythm (rule out AF)" next to it would contradict it.
+    gone = _AF_CODES + ("irregular_rhythm",)
+    dropped = [x.code for x in findings.findings if x.code in gone]
+    findings.findings = [x for x in findings.findings if x.code not in gone]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+    slow = m.heart_rate_bpm is not None and m.heart_rate_bpm < 60
+    findings.findings.append(Finding(
+        code="irregular_rhythm_p_before_qrs", group="rhythm",
+        label_ru="Ритм нерегулярный, но почти перед каждым QRS есть зубец P с постоянным PR — скорее не ФП: частые "
+                 "предсердные экстрасистолы или предсердная тахикардия с переменным проведением"
+                 + ("; при редком ритме исключите АВ-блокаду II степени" if slow else ""),
+        label_uz="Ritm notekis, lekin deyarli har bir QRS oldidan doimiy PR bilan P tishchasi bor — ehtimol BF emas: "
+                 "tez-tez bo'lmacha ekstrasistolalari yoki o'zgaruvchan o'tkazuvchanlikli bo'lmacha taxikardiyasi"
+                 + ("; siyrak ritmda II darajali AV blokadani istisno qiling" if slow else ""),
+        evidence=[Evidence(feature=f"p_before_qrs_{ln}", value=f"{s_:.2f}") for ln, (s_, _) in got.items()]
+        + [Evidence(feature=f"pr_iqr_ms_{ln}", value=f"{i_:.0f}") for ln, (_, i_) in got.items()],
+        confidence=0.6))
+    _pr_after_af_withdrawn(sig, m, findings, audit, norms)     # D371: the PR rule was silent while AF was named
+    audit.append("[L4] AF withdrawn: P before " + ", ".join(f"{ln} {s_:.2f} (PR IQR {i_:.0f} ms)"
+                                                           for ln, (s_, i_) in got.items()) + f"; dropped {dropped} (D393)")
+
+
+AF_NET_WITHDRAW = False         # D426: not accepted (true AF lost: Georgia 1.4 %, PTB-XL 2.4 %; the limit was 1 %)
+AF_NET_EVIDENCE = "af_net_p"
+AF_NET_MIN_P = 0.08             # D426: below it the AF is withdrawn; chosen on Chapman / PTB-XL records kept for tuning
+
+
+def _af_withdrawn_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D426: AF / possible AF is withdrawn when the network over the 12 leads sees neither AF nor flutter — escape beats,
+    AV block II, a sinus arrest or an atrial tachycardia made the rhythm irregular. It names nothing in its place: the
+    rhythm stays "irregular, check the P waves". Not for children, under a pacemaker, with flutter, or beside a wide-QRS
+    tachycardia (its urgent text speaks of the AF)."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    codes = findings.codes()
+    if (not AF_NET_WITHDRAW or not codes & set(_AF_CODES) or norms.get("age_group") == "pediatric"
+            or codes & {"paced_rhythm", "atrial_flutter"} or codes & _VT_FAMILY):
+        return
+    p = af_net_probability(sig)
+    if p is None or not p < AF_NET_MIN_P:          # NaN keeps the AF too
+        return
+    dropped = sorted(codes & set(_AF_CODES))
+    findings.findings = [x for x in findings.findings if x.code not in _AF_CODES]
+    if "atrial_fibrillation" in dropped:
+        _qt_after_af_withdrawn(findings, audit)
+        if not findings.codes() & {"complete_av_block", "slow_wide_escape_rhythm"}:      # both silent while AF was named
+            av_dissociation_findings(m, norms, findings, is_pediatric=False)
+    ru = ("Нерегулярный ритм: автоматически фибрилляция предсердий не подтверждена — проверьте зубцы P. Если их нет, "
+          "вероятны ФП или трепетание, реже выскальзывающий ритм; если есть — экстрасистолы, предсердная тахикардия, выскальзывающие комплексы; исключите "
+          "АВ-блокаду II–III степени")
+    uz = ("Notekis ritm: bo'lmachalar fibrillyatsiyasi avtomatik tasdiqlanmadi — P tishchalarini tekshiring. Ular bo'lmasa, "
+          "BF yoki bo'lmachalar titrashi, kamroq qutqaruvchi ritm ehtimoli bor; bo'lsa — ekstrasistolalar, bo'lmacha taxikardiyasi, qutqaruvchi "
+          "komplekslar; II–III darajali AV blokadani istisno qiling")
+    if "complete_av_block" in findings.codes():      # named with its alert: nothing left to search for
+        ru, uz = "Нерегулярный ритм", "Notekis ritm"
+    ev = Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")
+    irr = findings.by_code("irregular_rhythm")
+    if irr is not None:
+        irr.label_ru, irr.label_uz = ru, uz
+        irr.evidence.append(ev)
+    else:
+        findings.findings.append(Finding(code="irregular_rhythm", group="rhythm", label_ru=ru, label_uz=uz, evidence=[ev],
+                                         confidence=0.6))
+    _pr_after_af_withdrawn(sig, m, findings, audit, norms)
+    audit.append(f"[L4] AF withdrawn: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g}; dropped {dropped} (D426)")
+
+
+AF_NET_DOUBT = True             # D427
+_AF_SURE_RU = "Фибрилляция предсердий (нерегулярный ритм, отсутствие P)"
+_AF_SURE_UZ = "Bo'lmachalar fibrillyatsiyasi (notekis ritm, P yo'q)"
+
+
+def _af_doubt_label(ru: str, uz: str) -> tuple[str, str]:
+    """The AF's label as a possible AF. What the site had added to it is kept in its place: the rate right after the
+    name (not after the AV block at the end), the slow-AF note at the end, with the block named once."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
+
+    slow = _AF_SLOW_RU in ru
+    more_ru = ru[len(_AF_SURE_RU):].replace(_AF_SLOW_RU, "")
+    more_uz = (uz[len(_AF_SURE_UZ):] if uz.startswith(_AF_SURE_UZ) else "").replace(_AF_SLOW_UZ, "")
+    if slow:
+        why_ru = "экстрасистолы или предсердная тахикардия; исключите АВ-блокаду II–III степени"
+        why_uz = ("ekstrasistolalar yoki bo'lmacha taxikardiyasi ehtimoli ko'proq; II–III darajali AV blokadani istisno "
+                  "qiling")
+    else:
+        why_ru = "экстрасистолы, предсердная тахикардия или АВ-блокада II степени"
+        why_uz = "ekstrasistolalar, bo'lmacha taxikardiyasi yoki II darajali AV blokada ehtimoli ko'proq"
+    label_ru = (f"Возможна фибрилляция предсердий{more_ru}: ритм нерегулярен, но автоматически ФП не подтверждена; проверьте "
+                f"зубцы P — если они есть, вероятнее {why_ru}")
+    label_uz = (f"Bo'lmachalar fibrillyatsiyasi{more_uz} bo'lishi mumkin: ritm notekis, lekin BF avtomatik tasdiqlanmadi; P "
+                f"tishchalarini tekshiring — ular bo'lsa, {why_uz}")
+    return label_ru, label_uz
+
+
+def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D427: a confident AF is worded as a possible one when the network over the 12 leads sees neither AF nor flutter.
+    Its wording and confidence change (and with them the overall confidence and its place in the differential). The code
+    stays, so no alert and no other rule changes: a true AF the network does not recognise (1-2 % of them, D426) is still named."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    af = findings.by_code("atrial_fibrillation")
+    if (not AF_NET_DOUBT or af is None or not af.label_ru.startswith(_AF_SURE_RU)
+            or norms.get("age_group") == "pediatric" or findings.codes() & ({"paced_rhythm", "atrial_flutter"} | _VT_FAMILY)):
+        return
+    p = af_net_probability(sig)
+    if p is None or not p < AF_NET_MIN_P:          # NaN keeps the AF as it is
+        return
+    af.label_ru, af.label_uz = _af_doubt_label(af.label_ru, af.label_uz)
+    af.confidence = min(af.confidence, 0.5)
+    af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
+    audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
+
+
+ST_NOISE_WORDS = True           # D440 C
+ST_NOISE_SHARE = 0.2            # seen records: 54 of 60 STEMI alerts raised by an artefact are over it, 6 of 336 on records as they are
+
+
+def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
+    """D440 C: the STEMI alert stays, but where the ST level jumps from beat to beat it says so and asks for another ECG at once, treatment not delayed. An
+    artefact raises false ones and hides true ones alike; the level cannot be measured better there, and to drop the alert would
+    lose one true alert in four."""
+    from statistics import median
+
+    st = findings.by_code("st_elevation")
+    if not ST_NOISE_WORDS or st is None or sig.provenance.digitized:
+        return
+    leads = set(str(st.evidence_map().get("leads", "")).split(","))
+    shares = [s.j_error_uv / s.j_point_uv for s in m.morphology.st if s.lead in leads and s.j_error_uv is not None and (s.j_point_uv or 0) > 0]
+    share = median(shares) if shares else 0.0
+    if share <= ST_NOISE_SHARE:
+        return
+    st.label_ru += ("; уровень ST меняется от удара к удару (помехи или экстрасистолы): элевация может быть и истинной, и ложной — сразу "
+                    "повторите ЭКГ; при боли в груди или других признаках инфаркта действуйте как при STEMI, не дожидаясь повтора")
+    st.label_uz += ("; ST darajasi zarbadan zarbaga o'zgaradi (shovqin yoki ekstrasistolalar): elevatsiya haqiqiy ham, soxta ham bo'lishi "
+                    "mumkin — EKGni darhol takrorlang; ko'krak og'rig'i yoki infarktning boshqa belgilari bo'lsa, takrorni kutmasdan "
+                    "STEMI kabi harakat qiling")
+    st.evidence.append(Evidence(feature="st_noise", value=f"{share:.2f}"))
+    audit.append(f"[L4] ST elevation, its level jumps from beat to beat: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
+
+
+WPW_NET = True                  # D429: on by the owner's decision: on new records 15 of 27 named (7 without), 60 % were asked
+POSSIBLE_WPW = "possible_wpw"
+_NO_PR = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"})
+WPW_NET_MIN_P = 0.7             # D429: cross-validation by patient: 109 of 149 with the rule (66), new false 15 of 7370
+
+
+def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D429: "possible pre-excitation, check" when the network over the median beat sees it and the delta rule does not.
+    A code of its own: no rule, alert or ST context reads it, so a wrong call cannot turn an ST elevation into a secondary
+    one or take a bundle-branch block away. What it does change: the overall confidence falls (0.5 joins the mean), so mode B
+    hands the record to a doctor, and the advice on a faint or palpitations names it. Not for children, under a pacemaker or
+    in a ventricular tachycardia: a paced or ventricular QRS is slurred from its start too (VF is known later: dropped there)."""
+    from cardiolens.ml.wpw_check import wpw_probability
+
+    if (not WPW_NET or norms.get("age_group") == "pediatric"
+            or findings.codes() & ({"wpw_preexcitation", "paced_rhythm"} | _VT_FAMILY)):
+        return
+    p = wpw_probability(sig, m.r_peaks_samples)
+    if p is None or not p >= WPW_NET_MIN_P:
+        return
+    no_pr = bool(findings.codes() & _NO_PR)              # no PR to look at
+    findings.findings.append(Finding(
+        code=POSSIBLE_WPW, group="interval",
+        label_ru="Возможна преэкзитация (WPW) — проверьте дельта-волну" + ("" if no_pr else " и интервал PR"),
+        label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin" + ("ni" if no_pr else " va PR intervalini") + " tekshiring",
+        evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
+    audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
+
+
+UNREAD_ALERT = True             # D435
+UNREAD_MIN_S = 5.0
+REPEAT_TACHY_BPM = 100.0        # above it, and above the norm of the age, the alert to rule a ventricular tachycardia out: with a
+                                # pacemaker too (a defibrillator is worn against slow ventricular tachycardias)
+_KEPT_BY_REPEAT = frozenset({"ventricular_fibrillation", "ventricular_tachycardia", "paced_rhythm"})
+_MEASURED_BY_REPEAT = frozenset({"heart_rate_bpm", "rhythm_regular", "rr_std_ms", "rr_cv", "hrv_sdnn_ms", "rr_mad_cv", "max_rr_ms",
+                                 "pause_ratio", "qrs_template_consistency", "qrs_partner_consistency", "n_beats",
+                                 "r_peaks_samples", "r_peaks_recovered", "beats_by_repeat", "no_qrs_s", "no_qrs_end_s", "unanswered_spikes_s",
+                                 "notes"})
+LIMITED_READING = "limited_reading"
+
+
+_BY_INTERVALS = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "irregular_rhythm", "rr_pause_af",
+                           "qtc_unreliable_af", "sinus_rhythm", "sinus_bradycardia", "sinus_tachycardia", "sinus_arrhythmia",
+                           "first_degree_av_block", "slow_wide_escape_rhythm", "short_qt"})   # D439
+
+
+def _no_qrs_evidence(sig, seconds: float) -> list[Evidence]:
+    """What raises the alert and words it (safety.critical): a file may have been read in the wrong units."""
+    return [Evidence(feature="no_qrs_s", value=f"{seconds:.1f}")] + (
+        [Evidence(feature="units", value="as given for the file")] if sig.source in _FILE_SOURCES else [])
+
+
+def _no_qrs_finding(sig, m) -> Finding:
+    """D437: hardly a beat, and seconds in which no lead has a wave of the size of a QRS."""
+    file = sig.source in _FILE_SOURCES
+    return Finding(
+        code="rhythm_unread", group="quality",
+        label_ru=f"Комплексов QRS не видно {m.no_qrs_s:.0f} с: возможны остановка желудочков, мелковолновая ФЖ или желудочковый ритм "
+                 "с низкими широкими волнами — сразу проверьте пульс; если пациент в порядке — проверьте электроды"
+                 + (_UNITS_HINT_RU if file else ""),
+        label_uz=f"QRS komplekslari {m.no_qrs_s:.0f} s davomida ko'rinmaydi: qorinchalar to'xtashi, mayda to'lqinli fibrillyatsiya "
+                 "yoki past keng to'lqinli qorincha ritmi bo'lishi mumkin — darhol pulsni tekshiring; bemor yaxshi bo'lsa — "
+                 "elektrodlarni tekshiring" + (_UNITS_HINT_UZ if file else ""),
+        evidence=[*_no_qrs_evidence(sig, m.no_qrs_s), Evidence(feature="beats_found", value=str(len(m.r_peaks_samples or [])))],
+        confidence=0.9, critical=True)
+
+
+def _unread(sig, m, findings: FindingSet, longest_page: float) -> bool:
+    """D435: a recording long enough, with a signal, in which fewer than three beats were found and nothing says so loudly."""
+    slow = (m.heart_rate_bpm is not None and m.heart_rate_bpm < 40) or (m.max_rr_ms or 0) >= 3000      # these alert already
+    return (not sig.provenance.digitized and len(m.r_peaks_samples or []) < 3 and not slow
+            and (longest_page >= UNREAD_MIN_S or m.no_qrs_s is not None)
+            and not findings.codes() & {"ventricular_fibrillation", "ventricular_tachycardia", "no_ecg_signal"})
+
+
+def _read_by_repeat(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D435: say only what the repeat of the signal shows, the rate.
+
+    The beat stands within the QRS, but its start, its end and the ST of so broad a wave are not measured well enough: a
+    ventricular tachycardia came out as a narrow one, a paced rhythm as sinus, and ST alerts rose from nothing. The width
+    itself is not known either (the detector reads one lead, and that lead may be the bad one), so a fast rhythm asks to rule
+    a ventricular tachycardia out and says that the QRS was not measured. Everything measured on the beat is emptied."""
+    hr, blank = m.heart_rate_bpm, type(m)()
+    keep = [f for f in findings.findings if f.code in _KEPT_BY_REPEAT or f.group == "quality"]
+    for f in keep:                       # the line of the doctor's word lists what was withheld, with widths not measured here
+        if f.code == "paced_rhythm" and any(e.feature == "pacemaker_said_by_doctor" for e in f.evidence):
+            f.label_ru, f.label_uz = "Электрокардиостимулятор — со слов врача", "Elektrokardiostimulyator — shifokor so'zi bo'yicha"
+    dropped = sorted(findings.codes() - {f.code for f in keep})
+    for name in type(m).model_fields:
+        if name not in _MEASURED_BY_REPEAT:
+            setattr(m, name, getattr(blank, name))
+    ev = [Evidence(feature="beats_by_repeat", value=str(len(m.r_peaks_samples or []))),
+          Evidence(feature="heart_rate_bpm", value=str(hr))]
+    paced = "paced_rhythm" in findings.codes() or sig.context.pacemaker is True
+    top = max(REPEAT_TACHY_BPM, (_hr_range(norms, sig.patient) or (0.0, REPEAT_TACHY_BPM))[1])
+    if hr is None:
+        rhythm = None
+    elif hr > top:
+        rhythm = Finding(
+            code="wide_complex_tachycardia", group="rhythm",
+            label_ru=f"Тахикардия, ЧСС {hr}/мин, ширина QRS не измерена — срочно исключите желудочковую тахикардию",
+            label_uz=f"Taxikardiya, YUT {hr}/daq, QRS kengligi o'lchanmadi — zudlik bilan ventrikulyar taxikardiyani istisno "
+                     "qiling", evidence=ev, confidence=0.7)
+    else:
+        ask_ru, ask_uz = (("", "") if paced else (" — проверьте, не желудочковый ли это ритм", " — qorincha ritmi emasligini tekshiring")
+                          if sig.context.pacemaker is False else
+                          (" — проверьте, не ритм ли это стимулятора или желудочковый",
+                           " — stimulyator yoki qorincha ritmi emasligini tekshiring"))
+        rhythm = Finding(code="wide_rhythm_unclear", group="rhythm",
+                         label_ru=f"Ритм с ЧСС {hr}/мин, ширина QRS не измерена{ask_ru}",
+                         label_uz=f"Ritm, YUT {hr}/daq, QRS kengligi o'lchanmadi{ask_uz}", evidence=ev, confidence=0.6)
+    limited = Finding(
+        code=LIMITED_READING, group="quality",
+        label_ru="Прочитан только пульс: ширина QRS, интервалы, ось и ST на этой записи не оценивались — прочитайте ЭКГ сами",
+        label_uz="Faqat puls o'qildi: QRS kengligi, intervallar, o'q va ST bu yozuvda baholanmadi — EKGni o'zingiz o'qing",
+        evidence=ev[:1], confidence=0.9)
+    findings.findings = [*([rhythm] if rhythm else []), *keep, limited]
+    audit.append(f"[L4] beats by the repeat of the signal: only the rate is stated, dropped {dropped} (D435)")
 
 
 def _rr_cv_without(rpeaks, pvc_idx) -> float | None:
@@ -1056,12 +1988,35 @@ def _af_second_path(sig, m, findings: FindingSet, audit: list[str]) -> None:
 
 
 
+def _speed_assumed_alerts(safety: SafetyResult, m) -> None:
+    """D403: a photo read at the assumed 25 mm/s. The rate and pause alerts stay (same code, same escalation) and
+    name the value a 50 mm/s strip would give, with what to do: a 64/min strip at 50 mm/s reads 32/min at 25."""
+    for a in safety.alerts:
+        if a.code == "severe_bradycardia" and m.heart_rate_bpm:
+            hr = round(m.heart_rate_bpm)        # rounded first, so the two values read as x and 2x
+            ru = (f"; ЧСС {hr}/мин при 25 мм/с, если на ленте 50 мм/с — {2 * hr}/мин: проверьте скорость "
+                  "на ленте и повторите анализ, указав её")
+            uz = (f"; 25 mm/s da YuQS {hr}/daq, lentada 50 mm/s bo'lsa — {2 * hr}/daq: lentadagi tezlikni "
+                  "tekshiring va uni ko'rsatib tahlilni takrorlang")
+        elif a.code == "ventricular_pause" and m.max_rr_ms:
+            s = m.max_rr_ms / 1000.0
+            ru = (f"; пауза {s:.1f} с при 25 мм/с, если на ленте 50 мм/с — {s / 2:.1f} с: проверьте скорость на "
+                  "ленте и повторите анализ, указав её")
+            uz = (f"; 25 mm/s da pauza {s:.1f} s, lentada 50 mm/s bo'lsa — {s / 2:.1f} s: lentadagi tezlikni "
+                  "tekshiring va uni ko'rsatib tahlilni takrorlang")
+        else:
+            continue
+        a.label_ru = _before_hint(a.label_ru, ru, SLOW_HINT[0])
+        a.label_uz = _before_hint(a.label_uz, uz, SLOW_HINT[1])
+        safety.audit_log.append(f"[{a.log_id}] paper speed assumed 25 mm/s: the 50 mm/s value named (D403)")
+
+
 def _before_hint(label: str, note: str, hint: str) -> str:
     """``label`` + ``note``, with ``note`` placed before a trailing ``hint`` (D330)."""
     return label[: -len(hint)] + note + hint if hint and label.endswith(hint) else label + note
 
 
-def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
+def _pause_finding(m, pc, codes: set[str], ectopic: set[int], uneven: bool = False):
     """The pause finding (D258). AF / flutter: a long RR is a pause of the ventricular response, not a sinus pause
     (named from finding_ms). Sinus: a long RR right after a premature beat is its compensatory pause (not named
     below critical_ms); the ratio trigger (RR < finding_ms) not where sinus arrhythmia is named. The >= 3 s alert
@@ -1086,13 +2041,17 @@ def _pause_finding(m, pc, codes: set[str], ectopic: set[int]):
         return None
     # The ratio trigger (RR < finding_ms): not where sinus arrhythmia explains the long cycle (PTB-XL NORM SARRH
     # at 1.82-1.87); the compensatory pause is excluded above.
-    if m.max_rr_ms < pc.finding_ms and ((m.pause_ratio or 0) < pc.ratio or "sinus_arrhythmia" in codes):
+    # D394: nor where Mobitz I is named — its pause is the dropped beat.
+    # D426: nor in an uneven rhythm whose AF was withdrawn.
+    if m.max_rr_ms < pc.finding_ms and (uneven or (m.pause_ratio or 0) < pc.ratio
+                                        or codes & {"sinus_arrhythmia", "second_degree_av_block_mobitz1"}):
         return None
     return Finding(code="sinus_pause", group="rhythm",
                    label_ru=f"Пауза ритма {m.max_rr_ms:.0f} мс (RR ×{m.pause_ratio})",
                    label_uz=f"Ritm pauzasi {m.max_rr_ms:.0f} ms (RR ×{m.pause_ratio})",
                    evidence=ev, confidence=0.8, critical=m.max_rr_ms >= pc.critical_ms)
 
+SAID_PACED_QRS_MIN_MS = 120.0   # D406, D424: a ventricular-paced QRS is wide; narrower — the patient's own beats
 _PACED_EXCLUDES = ("lbbb", "rbbb", "wide_qrs_nonspecific", "lvh", "lvh_probable",
                    "first_degree_av_block", "sinus_rhythm", "left_axis_deviation", "st_depression",
                    "t_inversion", "secondary_st_t_change", "pathological_q_waves", "brugada_pattern",
@@ -1100,7 +2059,8 @@ _PACED_EXCLUDES = ("lbbb", "rbbb", "wide_qrs_nonspecific", "lvh", "lvh_probable"
                    "left_posterior_fascicular_block", "incomplete_rbbb", "supraventricular_ectopy",
                    "atrial_bigeminy", "atrial_trigeminy", "sinus_arrhythmia", "possible_atrial_fibrillation",
                    "wpw_preexcitation",   # D234: a paced QRS slurs every lead like a delta wave
-                   "wide_qrs_tachycardia")   # D252: a paced QRS is wide by design
+                   "wide_qrs_tachycardia",   # D252: a paced QRS is wide by design
+                   "pr_borderline")          # D390: the pacer sets the AV delay, as for first_degree_av_block
 
 
 @functools.lru_cache(maxsize=2)

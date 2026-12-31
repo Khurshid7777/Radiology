@@ -546,3 +546,19 @@ def test_chest_gain_given_by_the_bot_reaches_the_scanner(tmp_path, monkeypatch):
     seen.clear()
     bad = post(gain_chest_mm_mv="20")
     assert bad.status_code == 400 and "20" in bad.json()["detail"] and not seen
+
+
+def test_analyze_says_the_scale_and_its_source_d404(tmp_path):
+    """D404: a photo's response names the speed and gain it was read at and where each came from."""
+    def scale(**form):
+        r = client.post("/api/analyze", data={"mode": "A", **form},
+                        files={"files": ("page.png", _page_png(tmp_path).read_bytes(), "image/png")})
+        assert r.status_code == 200, r.text
+        return r.json()["scale"]
+
+    s = scale()
+    assert s["photo"] is True
+    assert s["speed_source"] in (None, "header_ocr", "calibration_pulse", "format_registry")
+    g = scale(paper_speed_mm_s="50", gain_mm_mv="20")
+    assert (g["paper_speed_mm_s"], g["speed_source"]) == (50.0, "user")
+    assert (g["gain_mm_mv"], g["gain_source"]) == (20.0, "user")

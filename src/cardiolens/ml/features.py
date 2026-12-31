@@ -102,8 +102,12 @@ def features_from_measurements(m: Measurements, fs: float, signal=None, lead_nam
     for name in _SCALARS:
         v = getattr(m, name, None)
         row.append(np.nan if v is None else float(v))
+    iv, beats = m.intervals, {}
+    if iv.qt_beats_ms is not None and iv.qtc_beats_ms is not None:       # D440: the model was trained on the QT beat by beat
+        beats = {"qt_ms": iv.qt_beats_ms, "qtc_bazett_ms": iv.qtc_beats_ms[0], "qtc_fridericia_ms": iv.qtc_beats_ms[1]}
     for name in _INTERVALS:
         v = getattr(m.intervals, name, None)
+        v = beats.get(name, v)
         row.append(np.nan if v is None else float(v))
     axis = m.axes.qrs_deg
     row.append(np.nan if axis is None else float(axis))

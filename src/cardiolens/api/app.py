@@ -27,6 +27,7 @@ import asyncio
 import functools
 import hashlib
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -35,10 +36,12 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
+from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
 from cardiolens.api import service
@@ -50,6 +53,7 @@ from cardiolens.feedback import (
     DEFAULT_QUALITY_PATH,
     Feedback,
     FeedbackStore,
+    learning,
     quality,
     summarize_feedback,
 )
@@ -457,9 +461,14 @@ async def analyze(
     paper_speed_mm_s: float | None = Form(default=None),   # D179: printed on the strip, given by the user
     gain_mm_mv: float | None = Form(default=None),
     gain_chest_mm_mv: float | None = Form(default=None),   # D355: the chest leads' own gain (the bot's button, SD-154)
+    pacemaker: str | None = Form(default=None),  # D406: the doctor's answer on a photo, "yes" | "no"
+    capture: str | None = Form(default=None),    # D369: how the photo was taken (JSON, allow-listed), for the log
     files: list[UploadFile] = File(default=[]),
     who: str = Depends(site_actor),
 ) -> JSONResponse:
+    if pacemaker not in (None, "", "yes", "no"):      # D406: checked before any photo is read
+        raise HTTPException(status_code=400, detail="pacemaker must be 'yes' or 'no'")
+    paced_said = {"yes": True, "no": False}.get(pacemaker or "")
     try:
         if files:
             uploads, budget = [], service.MAX_UPLOAD_BYTES
@@ -482,6 +491,8 @@ async def analyze(
         else:
             raise ValueError("provide a 'case' or upload 'files'")
 
+        if paced_said and sig.provenance.digitized:
+            sig.context.pacemaker = True      # D406: a photo only (a signal reads its spikes); "no" changes nothing
         service.apply_patient_overrides(
             sig, age_years=age_years, age_days=age_days, sex=sex,
             potassium=potassium, calcium=calcium,
@@ -493,11 +504,12 @@ async def analyze(
         )
     except ValueError as exc:
         if files:
-            quality.append(_quality_path(), quality.refusal_row(str(exc), client))
+            quality.append(_quality_path(), quality.refusal_row(str(exc), client, quality.journal_of(exc),
+                                                                quality.capture_fields(capture)))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if files:
-        quality.append(_quality_path(), quality.quality_row(result, client))
+        quality.append(_quality_path(), quality.quality_row(result, client, quality.capture_fields(capture)))
     payload = result_to_dict(result)
     payload["analysis_id"] = analysis_id
     payload["conclusion_ru"] = format_conclusion(result, "ru")
@@ -508,6 +520,19 @@ async def analyze(
 
     payload["speed_note_ru"] = speed_assumed_note(result)       # D180
     payload["device_ru"] = device_line(result)                  # D183
+    from cardiolens.paper_scale import scale_info
+
+    # D404: the speed and gain this result was read at and where each came from; a client asks
+    # the user to confirm them before it shows a photo's result.
+    def given(v, ok):       # a value the photo path validated; on the case path an odd one is simply not "given"
+        try:
+            return _allowed(v, ok)
+        except ValueError:
+            return None
+    payload["scale"] = scale_info(result.signal.provenance, given(paper_speed_mm_s, (12.5, 25.0, 50.0, 100.0)),
+                                  given(gain_mm_mv, (2.5, 5.0, 10.0, 20.0, 40.0)),
+                                  given(gain_chest_mm_mv, (2.5, 5.0, 10.0)))
+    payload["scale"]["pacemaker"] = paced_said      # D406: None — not asked
     return JSONResponse(payload)
 
 
@@ -635,6 +660,29 @@ def submit_feedback(analysis_id: str, fb: Feedback, who: str = Depends(site_acto
             "n_findings": len(fb.findings)}
 
 
+class WpwAnswer(BaseModel):
+    answer: Literal["yes", "no", "undo"]
+
+
+@app.post("/api/analysis/{analysis_id}/wpw")
+def wpw_answer(analysis_id: str, body: WpwAnswer, who: str = Depends(site_actor)) -> dict:
+    """D430: the doctor's "WPW / no WPW" with the median beat, for a future network; no patient field, no analysis id."""
+    if who.startswith(AGENT_KEY_PREFIX):
+        raise HTTPException(status_code=403, detail="not for agent keys")
+    why = learning.record(_require(analysis_id, who), body.answer)
+    return {"status": "not_recorded", "reason": why} if why else {"status": "recorded"}
+
+
+@app.get("/api/learning/wpw")
+def wpw_examples(who: str = Depends(actor)) -> Response:
+    """D430: the kept examples, one JSON per line — the owner's key only (never another clinic's, an agent's or a Telegram sign-in)."""
+    if who.startswith(AGENT_KEY_PREFIX) or not learning.may_export(who):
+        raise HTTPException(status_code=403, detail="only the owner's key takes the examples")
+    text = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in learning.read()[0])
+    return Response(text, media_type="application/x-ndjson",
+                    headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="wpw_examples.jsonl"'})
+
+
 @app.get("/api/quality/summary")
 def quality_summary(days: int = 30, who: str = Depends(actor)) -> dict:
     """D190: aggregates of the real-use quality log (counts and errors only)."""
@@ -651,6 +699,7 @@ def quality_summary(days: int = 30, who: str = Depends(actor)) -> dict:
             d["comment"] = None
         fb["comments_withheld"] = True
     out["feedback"] = fb
+    out["wpw_examples"] = learning.counts()      # D430: how many answers wait for the next network
     return out
 
 

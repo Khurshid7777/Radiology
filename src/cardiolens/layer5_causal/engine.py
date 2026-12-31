@@ -141,6 +141,13 @@ def _standalone_codes() -> set[str]:
         # Descriptive findings that stand alone by design (pre-deploy review 16.11: without this they read as
         # "implausible, maybe an artefact" — D258 rr_pause_af, D282, D284, D292).
         "rr_pause_af", "electrical_alternans", "ectopic_atrial_rhythm", "probable_av_block_2to1",
+        "irregular_rhythm_p_before_qrs",   # D393
+        "second_degree_av_block_mobitz1",  # D394
+        "pacemaker_said",                  # D406: the doctor's word, not an artefact
+        "possible_wpw",                    # D429: a hint of the network, not an artefact
+        "wide_rhythm_unclear", "rhythm_unread", "limited_reading", "flat_part", "pacing_without_answer",   # D435, D437, D439: what was read, and that it was not
+        "wide_complex_tachycardia", "wide_qrs_tachycardia", "ventricular_fibrillation",   # D435: "an artefact or swapped electrodes" beside them
+        "paced_rhythm",                    # D414: likewise; mode B has its own gate for it (policy.decide_mode)
     }
 
 

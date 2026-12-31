@@ -73,4 +73,4 @@ def test_the_page_gathers_photos_instead_of_replacing_them():
     assert "drop.addEventListener('drop', e => { addFiles(e.dataTransfer.files); })" in page
     assert "addFiles(cam.shots)" in page and "kept.some(k => sameFile(k, f))" in page and "kept.splice(i, 1)" in page
     assert "kept = []; files.value = ''" in page                       # «new patient» starts empty
-    assert "if (freshSet) { kept = []; freshSet = false; }" in page and "if (!redraw) freshSet = true;" in page
+    assert "if (freshSet) { kept = []; freshSet = false;" in page and "if (!redraw) freshSet = true;" in page

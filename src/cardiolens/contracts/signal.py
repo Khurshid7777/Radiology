@@ -54,6 +54,9 @@ class PatientContext(BaseModel):
     # the PDF as "the doctor's words"; never sent to the narrative (it may hold a name), never logged.
     clinical_note: str | None = None
     prior_ecg_id: str | None = None
+    # D406: the doctor's answer on a photo (spikes are not read there): True — the patient has a pacemaker;
+    # None — not asked (a signal file reads its own spikes).
+    pacemaker: bool | None = None
 
 
 class Patient(BaseModel):
@@ -101,6 +104,9 @@ class Provenance(BaseModel):
     # rectified page, header and footer blanked (SD-050, D136) — as JPEG bytes, for the web
     # page, the bot and the PDF (D163). Never serialised: an image for the eye, not data.
     overlay_jpeg: bytes | None = Field(default=None, exclude=True, repr=False)
+    # D369: the scanner's derived fields for the quality log (codes and numbers through the allow-list of
+    # ``feedback.quality``) — also when the CardioLens readers read the photo after the scanner. Never serialised.
+    scan_journal: dict | None = Field(default=None, exclude=True, repr=False)
 
 
 class SignalRepresentation(BaseModel):

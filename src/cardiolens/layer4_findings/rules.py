@@ -16,6 +16,7 @@ from typing import Any
 from cardiolens.contracts.features import Measurements
 from cardiolens.contracts.findings import Evidence, Finding, FindingSet
 from cardiolens.contracts.signal import SignalRepresentation
+from cardiolens.layer3_measure.measure import PR_STD_DISSOCIATION_MS, cut_windows
 from cardiolens.layer4_findings.hypertrophy import hypertrophy_findings
 from cardiolens.layer4_findings.p_consistency import p_window_consistency
 
@@ -123,6 +124,46 @@ WCT_FROM_BBB_PATTERN = True   # D265
 _BBB_PATTERN_CODES = frozenset({"lbbb", "rbbb", "wide_qrs_nonspecific"})
 
 
+def av_dissociation_findings(m, norms: dict, fs: FindingSet, is_pediatric: bool) -> None:
+    """Complete AV block and the slow wide escape rhythm; silent while AF is named, so run again once a false AF is
+    withdrawn (D426)."""
+    hr = m.heart_rate_bpm
+    # Complete (third-degree) AV block: atrioventricular dissociation (§7.1, §10). Not
+    # with an AF finding (D89): a block needs organised atrial activity, and AF with a
+    # true block has a regular escape rhythm the AF rule never fires on; together they
+    # were false on PTB-XL (5878, 10044; none of the 7 found 3AVB had an AF finding).
+    if m.av_dissociation is True and "atrial_fibrillation" not in fs.codes():
+        fs.findings.append(Finding(
+            code="complete_av_block", group="rhythm",
+            label_ru="Полная АВ-блокада (АВ-диссоциация)",
+            label_uz="To'liq AV blokada (AV dissotsiatsiya)",
+            evidence=_ev(av_dissociation=True, atrial_rate_bpm=m.atrial_rate_bpm,
+                         ventricular_rate_bpm=hr), confidence=0.8,
+        ))
+
+    # A slow wide-QRS rhythm (D206): the escape rhythm of complete AV block, whose small dissociated P
+    # waves the P-train search often cannot find (Chapman: 11 of 75 complete blocks found). Below
+    # escape_wide_hr_max with QRS >= escape_wide_qrs_min, a block is said to be excluded — a warning,
+    # not the block itself (Chapman odd half 14 of 37 complete blocks, sinus bradycardia 0 of 155;
+    # PTB-XL sinus bradycardia 8 of 256).
+    esc = norms.get("rhythm", {}).get("escape_wide")
+    # Wide QRS, or no conducted P measured at all (no PR spread: no P found before the beats) — the
+    # variant chosen on the even Chapman half.
+    wide_esc = (m.intervals.qrs_ms or 0) >= float(esc["qrs_min"]) if esc else False
+    no_conducted_p = m.pr_std_ms is None
+    if (esc and not is_pediatric and hr is not None and hr < float(esc["hr_max"])
+            and (wide_esc or no_conducted_p)
+            and not fs.codes() & {"complete_av_block", "atrial_fibrillation"}):
+        fs.findings.append(Finding(
+            code="slow_wide_escape_rhythm", group="rhythm",
+            label_ru=(f"Медленный ритм с широкими QRS ({hr}/мин, QRS {m.intervals.qrs_ms} мс)" if wide_esc else
+                      f"Медленный ритм без проведённых зубцов P ({hr}/мин)")
+                     + ": исключите полную АВ-блокаду — ищите зубцы P, не связанные с QRS",
+            label_uz=f"Keng QRS li sekin ritm ({hr}/daq): to'liq AV blokadani istisno qiling",
+            evidence=_ev(heart_rate_bpm=hr, qrs_ms=m.intervals.qrs_ms), confidence=0.6,
+        ))
+
+
 def detect_findings(
     sig: SignalRepresentation,
     m: Measurements,
@@ -190,25 +231,15 @@ def detect_findings(
                     evidence=_ev(heart_rate_bpm=hr, qrs_ms=qrs, qrs_min=block, urgent="yes"), confidence=0.6,
                 ))
             else:
-                fs.findings.append(Finding(
-                    code="sinus_tachycardia", group="rhythm",
-                    label_ru=f"Тахикардия (ЧСС {hr}/мин)",
-                    label_uz=f"Taxikardiya (YUT {hr}/daq)",
-                    evidence=_ev(heart_rate_bpm=hr, norm_high=hi), confidence=0.9,
-                ))
+                fs.findings.append(_tachycardia(hr, hi))
         else:
-            fs.findings.append(Finding(
-                code="sinus_rhythm", group="rhythm",
-                label_ru=f"Синусовый ритм (ЧСС {hr}/мин)",
-                label_uz=f"Sinus ritmi (YUT {hr}/daq)",
-                evidence=_ev(heart_rate_bpm=hr), confidence=0.85,
-            ))
+            fs.findings.append(_sinus_rhythm(hr))
 
     if m.rhythm_regular is False:
         fs.findings.append(Finding(
             code="irregular_rhythm", group="rhythm",
             label_ru="Нерегулярный ритм (исключить ФП)",
-            label_uz="Notekis ritm (AF ni istisno qilish)",
+            label_uz="Notekis ritm (BF ni istisno qilish)",
             evidence=_ev(rr_std_ms=m.rr_std_ms), confidence=0.6,
         ))
 
@@ -273,73 +304,13 @@ def detect_findings(
         ))
 
     iv = m.intervals
-    _, pr_hi = _interval_norms(norms, sig.patient).get("pr", [None, None])
-    # A PR interval needs P waves: organised P (AF gate) or a refined P onset on
-    # most beats; and it is meaningless in atrial fibrillation.
-    p_present = (m.p_wave_ratio is None or m.p_wave_ratio >= 0.5
-                 or (m.p_onset_ratio or 0.0) >= 0.5)
-    in_af = "atrial_fibrillation" in fs.codes()
-    if (iv.pr_ms is not None and pr_hi and iv.pr_ms > pr_hi and p_present
-            and not in_af and m.av_dissociation is not True):
-        # Two levels in adults (D150): a PR within the measurement's own spread above the
-        # norm (200-210 ms; PR vs 12SL SD ~9 ms, D111) is named, not diagnosed — 100 of 161
-        # false AV-block-I calls on the PTB-XL development set sat in 200-220 ms.
-        block_from = _interval_norms(norms, sig.patient).get("pr_block_from") if not is_pediatric else None
-        if block_from is not None and iv.pr_ms <= float(block_from):
-            fs.findings.append(Finding(
-                code="pr_borderline", group="interval",
-                label_ru=f"PR {iv.pr_ms} мс: пограничное удлинение, возможна АВ-блокада I степени "
-                         f"(погрешность измерения ±10 мс)",
-                label_uz=f"PR {iv.pr_ms} ms: chegaraviy uzayish, I darajali AV blokada bo'lishi mumkin "
-                         f"(o'lchash xatoligi ±10 ms)",
-                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi, block_from=block_from), confidence=0.6,
-            ))
-        else:
-            fs.findings.append(Finding(
-                code="first_degree_av_block", group="interval",
-                label_ru=f"АВ-блокада I степени (PR {iv.pr_ms} мс)",
-                label_uz=f"I darajali AV blokada (PR {iv.pr_ms} ms)",
-                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi), confidence=0.85,
-            ))
+    pr_findings(sig, m, norms, fs)
 
     _conduction_findings(m, norms, fs, sig.patient)
     _fascicular_findings(m, norms, fs, sig.patient)
     _qt_findings(iv, norms, is_pediatric, sig, fs)
 
-    # Complete (third-degree) AV block: atrioventricular dissociation (§7.1, §10). Not
-    # with an AF finding (D89): a block needs organised atrial activity, and AF with a
-    # true block has a regular escape rhythm the AF rule never fires on; together they
-    # were false on PTB-XL (5878, 10044; none of the 7 found 3AVB had an AF finding).
-    if m.av_dissociation is True and "atrial_fibrillation" not in fs.codes():
-        fs.findings.append(Finding(
-            code="complete_av_block", group="rhythm",
-            label_ru="Полная АВ-блокада (АВ-диссоциация)",
-            label_uz="To'liq AV blokada (AV dissotsiatsiya)",
-            evidence=_ev(av_dissociation=True, atrial_rate_bpm=m.atrial_rate_bpm,
-                         ventricular_rate_bpm=hr), confidence=0.8,
-        ))
-
-    # A slow wide-QRS rhythm (D206): the escape rhythm of complete AV block, whose small dissociated P
-    # waves the P-train search often cannot find (Chapman: 11 of 75 complete blocks found). Below
-    # escape_wide_hr_max with QRS >= escape_wide_qrs_min, a block is said to be excluded — a warning,
-    # not the block itself (Chapman odd half 14 of 37 complete blocks, sinus bradycardia 0 of 155;
-    # PTB-XL sinus bradycardia 8 of 256).
-    esc = norms.get("rhythm", {}).get("escape_wide")
-    # Wide QRS, or no conducted P measured at all (no PR spread: no P found before the beats) — the
-    # variant chosen on the even Chapman half.
-    wide_esc = (m.intervals.qrs_ms or 0) >= float(esc["qrs_min"]) if esc else False
-    no_conducted_p = m.pr_std_ms is None
-    if (esc and not is_pediatric and hr is not None and hr < float(esc["hr_max"])
-            and (wide_esc or no_conducted_p)
-            and not fs.codes() & {"complete_av_block", "atrial_fibrillation"}):
-        fs.findings.append(Finding(
-            code="slow_wide_escape_rhythm", group="rhythm",
-            label_ru=(f"Медленный ритм с широкими QRS ({hr}/мин, QRS {m.intervals.qrs_ms} мс)" if wide_esc else
-                      f"Медленный ритм без проведённых зубцов P ({hr}/мин)")
-                     + ": исключите полную АВ-блокаду — ищите зубцы P, не связанные с QRS",
-            label_uz=f"Keng QRS li sekin ritm ({hr}/daq): to'liq AV blokadani istisno qiling",
-            evidence=_ev(heart_rate_bpm=hr, qrs_ms=m.intervals.qrs_ms), confidence=0.6,
-        ))
+    av_dissociation_findings(m, norms, fs, is_pediatric)
     # Atrial flutter: regular atrial rate ~250-350/min (sawtooth) (§7.1).
     fl_lo, fl_hi = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])
     if (m.atrial_rate_bpm is not None and fl_lo <= m.atrial_rate_bpm <= fl_hi
@@ -493,6 +464,47 @@ def _near_150(hr) -> bool:
     return hr is not None and SVT_FLUTTER_BAND_BPM[0] <= hr <= SVT_FLUTTER_BAND_BPM[1]
 
 
+PR_MIN_BEATS_CUT = 3
+
+
+def pr_findings(sig: SignalRepresentation, m: Measurements, norms: dict[str, Any], fs: FindingSet) -> None:
+    """The PR rule (AV block I / borderline PR). Also run again after an AF is withdrawn (D371)."""
+    is_pediatric = norms.get("age_group") == "pediatric"
+    iv = m.intervals
+    _, pr_hi = _interval_norms(norms, sig.patient).get("pr", [None, None])
+    # A PR interval needs P waves: organised P (AF gate) or a refined P onset on
+    # most beats; and it is meaningless in atrial fibrillation.
+    p_present = (m.p_wave_ratio is None or m.p_wave_ratio >= 0.5
+                 or (m.p_onset_ratio or 0.0) >= 0.5)
+    in_af = "atrial_fibrillation" in fs.codes()
+    # D422: a page with lead II cut short leaves two to six beats to take the PR from, and the median of three that differ by
+    # 60-100 ms is no PR: it is named only when they agree.
+    if cut_windows(sig) and ((m.pr_beats or 0) < PR_MIN_BEATS_CUT or (m.pr_std_ms or 0.0) >= PR_STD_DISSOCIATION_MS):
+        return
+    if (iv.pr_ms is not None and pr_hi and iv.pr_ms > pr_hi and p_present
+            and not in_af and m.av_dissociation is not True):
+        # Two levels in adults (D150): a PR within the measurement's own spread above the
+        # norm (200-210 ms; PR vs 12SL SD ~9 ms, D111) is named, not diagnosed — 100 of 161
+        # false AV-block-I calls on the PTB-XL development set sat in 200-220 ms.
+        block_from = _interval_norms(norms, sig.patient).get("pr_block_from") if not is_pediatric else None
+        if block_from is not None and iv.pr_ms <= float(block_from):
+            fs.findings.append(Finding(
+                code="pr_borderline", group="interval",
+                label_ru=f"PR {iv.pr_ms} мс: пограничное удлинение, возможна АВ-блокада I степени "
+                         f"(погрешность измерения ±10 мс)",
+                label_uz=f"PR {iv.pr_ms} ms: chegaraviy uzayish, I darajali AV blokada bo'lishi mumkin "
+                         f"(o'lchash xatoligi ±10 ms)",
+                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi, block_from=block_from), confidence=0.6,
+            ))
+        else:
+            fs.findings.append(Finding(
+                code="first_degree_av_block", group="interval",
+                label_ru=f"АВ-блокада I степени (PR {iv.pr_ms} мс)",
+                label_uz=f"I darajali AV blokada (PR {iv.pr_ms} ms)",
+                evidence=_ev(pr_ms=iv.pr_ms, norm_high=pr_hi), confidence=0.85,
+            ))
+
+
 def _v13_delta(m) -> float | None:
     """Median delta-wave length (ms) over V1-V3 (D234), None without any."""
     by = getattr(m.morphology, "delta_ms_by_lead", None) or {}
@@ -547,8 +559,12 @@ def _p_in_diastole(sig: SignalRepresentation, m: Measurements) -> bool:
     from cardiolens.layer3_measure.p_chain import P_CHAIN_LEADS, p_chain
 
     pc = p_chain({ln: sig.lead(ln) for ln in P_CHAIN_LEADS if ln in sig.lead_names}, m.r_peaks_samples or [],
-                 sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_ms)
+                 sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_window_ms)
     return pc is not None and pc["cover"] >= P_DIASTOLE_COVER_MIN
+FLUTTER_NEEDS_2TO1 = True      # D434
+FAST_RHYTHM_NAMES = frozenset({"sinus_rhythm", "supraventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",
+                               "ventricular_tachycardia", "ventricular_fibrillation", "sinus_tachycardia",
+                               "atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "paced_rhythm"})
 _NON_SINUS_CODES = {"atrial_fibrillation", "atrial_flutter", "complete_av_block"}
 
 
@@ -739,6 +755,46 @@ def _peaked_t_findings(m: Measurements, norms, fs: FindingSet) -> None:
 # runs about twice the textbook scale (unlabelled median ~3000), so 8000 ~ the classic 0.04 mm·s.
 LAE_BY_PTFV1 = True
 LAE_PTFV1_UV_MS = 8000.0
+
+
+def _sinus_rhythm(hr: float) -> Finding:
+    return Finding(code="sinus_rhythm", group="rhythm",
+                   label_ru=f"Синусовый ритм (ЧСС {hr}/мин)", label_uz=f"Sinus ritmi (YUT {hr}/daq)",
+                   evidence=_ev(heart_rate_bpm=hr), confidence=0.85)
+
+
+def _tachycardia(hr: float, norm_high: float) -> Finding:
+    return Finding(code="sinus_tachycardia", group="rhythm",
+                   label_ru=f"Тахикардия (ЧСС {hr}/мин)", label_uz=f"Taxikardiya (YUT {hr}/daq)",
+                   evidence=_ev(heart_rate_bpm=hr, norm_high=norm_high), confidence=0.9)
+
+
+def name_by_rate(m: Measurements, norms: dict, patient) -> Finding | None:
+    """D434: the name flutter had replaced, for a rhythm left with none (a child has no SVT rule); by the norm of the age."""
+    hr, span = m.heart_rate_bpm, _hr_range(norms, patient)
+    if hr is None or span is None:
+        return None
+    return _tachycardia(hr, span[1]) if hr > span[1] else _sinus_rhythm(hr)
+
+
+def names_without_ground(m: Measurements, norms: dict, codes: set[str]) -> set[str]:
+    """D434: the names a very fast rhythm gets by arithmetic alone, to be dropped once every rule and alert has read them.
+
+    Above half the fastest flutter (175/min) a regular rhythm leaves no room for 2:1: the "F waves" are the beats themselves
+    (185-200/min: flutter named beside 20 of 68 SVT, 3 of all 68 labelled so), "possible AF, uneven" is not uneven, and the
+    P lies in the T, so it has no size to measure. No rhythm of that rate is a sinus arrhythmia, and no QTc formula holds
+    there or in a supraventricular tachycardia."""
+    if not FLUTTER_NEEDS_2TO1:
+        return set()
+    top = norms.get("rhythm", {}).get("atrial_flutter_bpm", [240, 350])[1] / 2
+    fast = m.heart_rate_bpm is not None and m.heart_rate_bpm > top
+    out = {"sinus_arrhythmia"} if fast else set()
+    if fast and m.rhythm_regular is True:
+        out |= {"atrial_flutter", "possible_atrial_fibrillation", "left_atrial_enlargement", "right_atrial_enlargement",
+                "short_qt"}
+    if "supraventricular_tachycardia" in codes:
+        out.add("short_qt")
+    return out & codes
 
 
 def _atrial_enlargement_findings(m: Measurements, norms, fs: FindingSet) -> None:

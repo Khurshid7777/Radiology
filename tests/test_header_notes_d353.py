@@ -43,7 +43,14 @@ def test_without_header_codes_card_unchanged(result):
     assert LEAD_INCOHERENT_RU in card and "масштаб и раскладку" not in card
 
 
-def test_desk_agent_not_in_this_batch():
+def test_desk_agent_is_in_and_closed_without_a_key():
+    """D353 kept the desk agent (SD-152) out; D408 (owner, 19.12: «Оставить агента») takes it in. Its upload is
+    on the public site, so it must refuse a request without the agent key."""
+    from fastapi.testclient import TestClient
+
+    from cardiolens.api.app import app
+
     root = Path(__file__).resolve().parents[1]
-    assert not (root / "src" / "ecgscan_agent").exists()
-    assert "agent/upload" not in (root / "src" / "ecgscan_service" / "router.py").read_text()
+    assert (root / "src" / "ecgscan_agent").exists()
+    client = TestClient(app)
+    assert client.post("/miniapp/agent/upload", content=b"%PDF-1.4 x", headers={"Content-Length": "10"}).status_code == 401

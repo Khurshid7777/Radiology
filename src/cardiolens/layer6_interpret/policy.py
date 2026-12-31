@@ -28,6 +28,7 @@ def decide_mode(
     min_overall: float,
     quality_ok: bool,
     digitized: bool = False,
+    paced: bool = False,
 ) -> ModeDecision:
     """Apply the §2 gating logic."""
     if requested_mode != "B":
@@ -45,6 +46,12 @@ def decide_mode(
         return ModeDecision(
             mode="escalate",
             reason="сигнал получен по фото — автономная интерпретация не применяется",
+        )
+    # D414: under pacing most ST-T, QRS and rhythm findings are withheld: always read by a doctor.
+    if paced:
+        return ModeDecision(
+            mode="escalate",
+            reason="ритм электрокардиостимулятора — автономная интерпретация не применяется",
         )
     if causal_graph.implausible_flags:
         return ModeDecision(

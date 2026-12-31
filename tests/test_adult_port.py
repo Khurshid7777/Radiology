@@ -200,6 +200,8 @@ def test_af_is_withheld_on_a_paced_rhythm(monkeypatch):
         return fs
 
     monkeypatch.setattr(P, "detect_findings", with_af)
+    # The injected AF sits on a synthetic sinus rhythm with a P before every QRS: D393 would rightly withdraw it.
+    monkeypatch.setattr(P, "AF_P_BEFORE_QRS", False)
     # D361 withdraws an AF over the same P before every QRS — the synthetic sinus control would lose the injected AF.
     monkeypatch.setattr(P, "AF_SAME_P_WITHDRAW", False)
     paced = run_pipeline(_spiked_ecg(-0.04), mode="A").findings.codes()
@@ -484,9 +486,10 @@ def test_rr_regularity_without_the_intervals_around_pvcs():
     assert _rr_cv_without([0, 800, 1600], [1]) is None
 
 
-def test_flat_line_or_baseline_wander_is_no_ecg_signal_without_alerts():
+def test_flat_line_or_baseline_wander_is_no_ecg_signal_and_asks_for_the_pulse():
     # D108: a recording without any QRS (cable off: baseline wander + noise) gave "sinus
-    # bradycardia" and a critical pause alert (CODE-15% 1969740).
+    # bradycardia" and a critical pause alert (CODE-15% 1969740). D437: a loose cable cannot be told from a standstill, and
+    # of the real recordings that look so nearly all are VF or a dying ventricle: one alert, the pulse first.
     rng = np.random.default_rng(0)
     fs, n = 500.0, 5000
     t = np.arange(n) / fs
@@ -494,7 +497,8 @@ def test_flat_line_or_baseline_wander_is_no_ecg_signal_without_alerts():
     sig = SignalRepresentation(signal=x.astype(np.float32), sampling_rate_hz=fs, lead_names=list(STANDARD_12_LEADS),
                                duration_s=n / fs, source="synthetic")
     res = run_pipeline(sig, mode="A")
-    assert res.findings.codes() == {"no_ecg_signal"} and not res.safety.alerts
+    assert res.findings.codes() == {"no_ecg_signal"} and [a.code for a in res.safety.alerts] == ["rhythm_unread"]
+    assert "электроды" in res.safety.alerts[0].label_ru and res.measurements.heart_rate_bpm is None
     assert "no_ecg_signal" not in run_pipeline(generate_synthetic_ecg(heart_rate_bpm=70), mode="A").findings.codes()
 
 
