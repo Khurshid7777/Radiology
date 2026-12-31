@@ -71,7 +71,7 @@ def test_it_is_nearer_the_truth_than_beat_by_beat(monkeypatch):
         runs = [_run(_signal(wander=160.0, seed=s)).measurements.intervals for s in range(6)]
         err[on] = float(np.mean([abs(i.qt_ms - truth) for i in runs]))
         assert any(i.qt_source == "averaged" for i in runs) == on
-    assert err[True] < 0.7 * err[False]
+    assert err[True] < 0.9 * err[False]                                         # with its margin to the long side
 
 
 def test_a_long_qt_stays_long_under_wander():
@@ -148,3 +148,60 @@ def test_the_error_is_measured():
     assert e[0] < 10 and e[1] > 30
     assert M._error_of_median([1.0, 2.0]) is None and M._error_of_median([5.0] * 9) == 0
     assert M._error_of_median(list(np.random.default_rng(0).normal(0, 100, 400))) == pytest.approx(1.2533 * 100 / 20, rel=0.2)
+
+
+def test_only_the_qt_itself_changes(monkeypatch):
+    """The windows of P and T, the rhythm model and every other finding keep the QT beat by beat."""
+    from cardiolens.ml.features import features_from_result
+
+    v, out = _signal(wander=160.0, seed=2), {}
+    for on in (False, True):
+        monkeypatch.setattr(M, "QT_AVERAGED", on)
+        out[on] = _run(v)
+    a, b = out[False].measurements, out[True].measurements
+    assert b.intervals.qt_source == "averaged" and b.intervals.qt_ms != a.intervals.qt_ms
+    assert b.intervals.qt_window_ms == b.intervals.qt_beats_ms == a.intervals.qt_ms == a.intervals.qt_window_ms
+    assert b.intervals.qtc_fridericia_ms / a.intervals.qtc_fridericia_ms == pytest.approx(b.intervals.qt_ms / a.intervals.qt_ms, abs=1e-3)
+    skip = {"intervals", "notes"}
+    assert a.model_dump(exclude=skip) == b.model_dump(exclude=skip)
+    qt = {"long_qt", "short_qt", "qtc_unreliable_af"}
+    assert [f.model_dump() for f in out[False].findings.findings if f.code not in qt] == [f.model_dump() for f in out[True].findings.findings if f.code not in qt]
+    x, y = (np.asarray(features_from_result(r), dtype=float) for r in (out[False], out[True]))
+    assert np.array_equal(x, y, equal_nan=True)
+
+
+def test_the_score():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("qt_st_score", Path(__file__).parents[1] / "tools" / "qt_st_check" / "score.py")
+    s = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s)
+
+    def a(*al, words=False):
+        return {"al": list(al), "words": words, "qt": 400.0, "source": "tangent"}
+
+    def run(old, new, same=True):
+        return {"kind": "em", "old": old, "new": new, "same": same}
+
+    def rows(n, old, new, base=(), dx=(), name="r", same=True):
+        return [{"db": "x", "name": f"{name}{i}", "dx": list(dx), "base": list(base), "runs": [run(old, new, same)]} for i in range(n)]
+
+    def rec(n, old, new, dx=(), name="p", same=True):
+        return [{"db": "x", "name": f"{name}{i}", "dx": list(dx), "old": old, "new": new, "same": same} for i in range(n)]
+    q, st = "long_qt", "st_elevation"
+    plain = rec(300, a(), a()) + rec(40, a(q), a(q), ["LNGQT"], "l") + rec(20, a(st), a(st), name="s")
+    sinus = rows(11, a(q), a(), name="f") + rows(9, a(q), a(q), name="g") + rows(10, a(st), a(st, words=True), name="h")
+    long = rows(5, a(q), a(q), [q], ["LNGQT"], "t") + rows(1, a(), a(q), [q], ["LNGQT"], "u")
+
+    def ok(p=plain, n=sinus, t=long):
+        return s.score(p, n, t, len(p), len(n))["accepted"]
+    assert ok() and not s.score(plain, sinus, long)["accepted"]
+    assert not ok(n=sinus[2:] + rows(2, a(q), a(q), name="k"))                                   # 9 + 2 of 20 stay
+    assert not ok(t=long + rows(2, a(q), a(), [q], ["LNGQT"], "v")) and not ok(t=[])
+    assert ok(p=plain + rec(1, a(q), a(), ["146"], "m")) and not ok(p=plain + rec(2, a(q), a(), ["146"], "m"))
+    assert ok(p=plain + rec(5, a(q), a(), name="n")) and s.score(plain + rec(1, a(q), a(), name="n"), sinus, long, 361, 30)["to look at"]
+    assert not ok(p=plain + rec(1, a(st), a(), name="o")) and not ok(n=sinus + rows(1, a(st), a(), name="o"))
+    assert not ok(n=sinus + rows(5, a(st), a(st), name="w")) and not ok(p=plain + rec(2, a(st), a(st, words=True), name="w"))
+    assert not ok(p=plain + rec(1, a(), a(), name="d", same=False)) and not ok(n=sinus + rows(1, a(), a(), name="d", same=False))
+    assert not ok(p=plain + [{"db": "x", "name": f"e{i}", "dx": [], "error": "boom"} for i in range(3)])

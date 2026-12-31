@@ -390,7 +390,8 @@ def qt_multilead(
 # are averaged and the leads joined into one curve, each weighed by its own noise: with recorded artefacts the error of nine records
 # in ten fell from 108 to 34 ms.
 QT_NOISY = 0.1                # the error of the averaged beat, a share of the T wave (median of the leads): from here on
-QT_AVERAGED_BIAS_MS = 9.0     # one curve of all leads ends with the middle one, the site's QT is the 75th percentile of the leads
+QT_AVERAGED_BIAS_MS = 15.0    # one curve of all leads ends with the middle one, the site's QT is the 75th percentile of the leads: 3 ms
+#                               shorter on sinus rhythms, 9 on long QT; the rest is a margin to the side of the long QT
 QT_AVERAGED_MIN_BEATS = 5
 QT_AVERAGED_MIN_QTC = 350.0   # ms, Fridericia: a shorter one is not a T wave but a saw tooth of a flutter (Georgia E02423): not used
 QT_LEAST_NOISE_UV = 3.0

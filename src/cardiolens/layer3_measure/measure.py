@@ -1826,6 +1826,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                         and np.isfinite(qrs_off[i]) and qrs_off[i] > qrs_on[i]]
         # QT: tangent-method T offset per lead, measured in the lead with the longest
         # QT (guideline practice); the single-lead dwt offset is only a fallback.
+        qt_averaged = None
         qt_tan, qt_lead, t_off_tan = qt_multilead(
             sig.signal, sig.lead_names, rpeaks, qrs_on, qrs_off, fs,
             masks={ln: _lead_mask(sig, ln, rpeaks, fs) for ln in sig.lead_names})
@@ -1836,7 +1837,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
                 averaged, noise = qt_of_averaged_beat(sig.signal, qrs_on, qrs_off, float(np.median(np.diff(rpeaks))) / fs, fs)
                 if averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS:
                     m.notes.append(f"QT {averaged:g} ms from the averaged beat, {qt_tan:g} beat by beat: noise {noise:.2f} of the T wave (D440)")
-                    qt_ms, qt_source = averaged, "averaged"
+                    qt_averaged = averaged          # the windows that need a QT below keep the one beat by beat
         else:
             qt_list = ([t_off[i] - qrs_on[i] for i in range(n_beats)
                         if np.isfinite(t_off[i]) and np.isfinite(qrs_on[i])]
@@ -1953,6 +1954,11 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         m.notes.extend(notes)
 
     # --- QTc ---
+    if qt_averaged is not None:
+        beats = m.intervals.qt_ms
+        if rr_s_mean:
+            m.intervals.qtc_beats_ms = round(qtc_bazett(beats, rr_s_mean), 1), round(qtc_fridericia(beats, rr_s_mean), 1)
+        m.intervals.qt_beats_ms, m.intervals.qt_ms, m.intervals.qt_source = beats, qt_averaged, "averaged"
     if m.intervals.qt_ms is not None and rr_s_mean:
         m.intervals.qtc_bazett_ms = round(qtc_bazett(m.intervals.qt_ms, rr_s_mean), 1)
         m.intervals.qtc_fridericia_ms = round(

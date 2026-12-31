@@ -22,6 +22,13 @@ class Intervals(BaseModel):
     qtc_framingham_ms: float | None = None
     qt_lead: str | None = None           # lead the QT was measured in (longest QT)
     qt_source: str | None = None         # "tangent" (multi-lead) | "averaged" (noisy, D440) | "dwt" (fallback)
+    qt_beats_ms: float | None = None    # the QT beat by beat, when ``qt_ms`` is of the averaged beat (D440)
+    qtc_beats_ms: tuple[float, float] | None = None    # ... and its QTc, Bazett and Fridericia
+
+    @property
+    def qt_window_ms(self) -> float | None:
+        """For the windows that look for P and T waves: always the QT beat by beat."""
+        return self.qt_ms if self.qt_beats_ms is None else self.qt_beats_ms
 
 
 class Axes(BaseModel):
