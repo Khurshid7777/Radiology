@@ -13,6 +13,20 @@ from cardiolens.contracts.findings import Finding, FindingSet
 from cardiolens.contracts.signal import SignalRepresentation
 
 LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    """Off on the site: not accepted."""
+    monkeypatch.setattr(P, "FLUTTER_NET_DOUBT", True)
+
+
+def test_it_is_off_by_default():
+    import importlib.util
+
+    source = importlib.util.find_spec("cardiolens.pipeline").origin
+    with open(source, encoding="utf-8") as f:
+        assert "\nFLUTTER_NET_DOUBT = False " in f.read()
+
+
 SURE = "Трепетание предсердий, вероятно с проведением 2:1 (регулярный ритм 134/мин, волны трепетания)"
 
 

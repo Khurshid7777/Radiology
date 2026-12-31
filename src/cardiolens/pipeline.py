@@ -1753,7 +1753,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
 
 
-FLUTTER_NET_DOUBT = True        # D440 B
+FLUTTER_NET_DOUBT = False       # D440 B: not accepted (20 of 41 false ones, 21 were needed; "sinus rather" said of 4 true flutters of 121)
 FLUTTER_NET_MIN_P = 0.05        # seen records: below it 31 of 49 false flutters, nearly all a sinus tachycardia of 130-135 whose P and T
 #                                 make two waves a beat, and 6 of 154 true ones (2 with the limits below)
 FLUTTER_SINUS_MAX_BPM = 150.0   # a faster rhythm, or one over 220 - age, is hardly a sinus one: the flutter stays as it is (review: said
