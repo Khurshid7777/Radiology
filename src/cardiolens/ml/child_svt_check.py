@@ -21,6 +21,7 @@ FOLDER = Path(__file__).resolve().parents[3] / "models" / "child_svt_check"
 WINDOWS = 4          # the first 40 s: a longer recording may hold the end of an attack
 RATE_ROW = 36        # of the beats' input
 MIN_BEATS = 5
+MIN_LEADS = 6        # trained with nine or twelve, at most three of them hidden; with one or two the false calls grow (review)
 
 
 @lru_cache(maxsize=2)
@@ -56,6 +57,13 @@ def child_svt_score(sig, r_peaks, age_years: float, uneven: float) -> float | No
     long, beats = _session("child_svt_long_d441.onnx"), _session("child_svt_beat_d441.onnx")
     if long is None or beats is None or len(r_peaks or []) < MIN_BEATS:
         return None
+    try:
+        return _score(sig, r_peaks, age_years, uneven, long, beats)
+    except Exception:                    # an odd record: nothing named, the analysis goes on
+        return None
+
+
+def _score(sig, r_peaks, age_years: float, uneven: float, long, beats) -> float | None:
     x = network_input(sig)
     if x is None:
         return None
@@ -63,10 +71,9 @@ def child_svt_score(sig, r_peaks, age_years: float, uneven: float) -> float | No
     if not rr > 0:
         return None
     m, mask = median_beats(sig, r_peaks, beat.BEFORE_S, beat.AFTER_S, beat.N)
-    b = with_rate_for_age(beat.network_input(m, mask, rr, uneven), [60.0 / rr / fastest_sinus(age_years)])
-    try:
-        z = (float(np.mean(np.asarray(long.run(None, {"x": x[:WINDOWS]})[0], float)))
-             + float(np.asarray(beats.run(None, {"x": b})[0], float).ravel()[0])) / 2
-    except Exception:
+    if mask.sum() < MIN_LEADS:
         return None
+    b = with_rate_for_age(beat.network_input(m, mask, rr, uneven), [60.0 / rr / fastest_sinus(age_years)])
+    z = (float(np.mean(np.asarray(long.run(None, {"x": x[:WINDOWS]})[0], float)))
+         + float(np.asarray(beats.run(None, {"x": b})[0], float).ravel()[0])) / 2
     return z if np.isfinite(z) else None

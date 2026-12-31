@@ -55,8 +55,11 @@ def test_an_attack_is_named(score):
     r = _run(_child())
     f = r.findings.by_code(SVT)
     assert f is not None and "205" in f.label_ru and "ретроградный P" in f.label_ru and "retrograd P" in f.label_uz
-    assert not r.findings.codes() & {ST, "sinus_rhythm", "first_degree_av_block", "atrial_flutter", "sinus_arrhythmia"}
-    assert "желудочковую" not in f.label_ru and score["calls"][0][0] == 8.0 and score["calls"][0][1] < 0.03
+    assert not r.findings.codes() & {ST, "sinus_rhythm", "first_degree_av_block", "sinus_arrhythmia"}
+    assert "исключите трепетание предсердий 2:1 и желудочковую тахикардию;" in f.label_ru and "qorincha taxikardiyasini istisno" in f.label_uz
+    assert "ровный" not in f.label_ru and "в приступе" not in f.label_ru           # nothing the record may not show
+    assert "артефакт" not in str(r.causal_graph.implausible_flags) + str([x.label_ru for x in r.findings.findings]) and SVT not in str(r.causal_graph.implausible_flags)
+    assert score["calls"][0][0] == 8.0 and score["calls"][0][1] < 0.03
 
 
 @pytest.mark.parametrize(("age", "rate", "z", "named"), [
@@ -109,7 +112,7 @@ def test_a_qrs_wide_for_a_child_asks_to_rule_a_ventricular_one_out(score, monkey
         return m
     monkeypatch.setattr(P, "measure", wide)
     f = _run(_child(205.0)).findings.by_code(SVT)
-    assert f is not None and "104 мс для ребёнка широк — исключите желудочковую" in f.label_ru and "qorincha taxikardiyasini istisno" in f.label_uz
+    assert f is not None and "желудочковую тахикардию — её в первую очередь: QRS 104 мс для ребёнка широк" in f.label_ru and "avvalo uni: QRS 104 ms" in f.label_uz
 
 
 def test_a_photo_is_not_named_but_told(score):
@@ -119,16 +122,95 @@ def test_a_photo_is_not_named_but_told(score):
     assert not score["calls"] and "ребёнка" not in (r.findings.by_code(SVT).label_ru if r.findings.by_code(SVT) else "")
 
 
-@pytest.mark.parametrize("code", ["ventricular_fibrillation", "ventricular_tachycardia", "wide_complex_tachycardia", "paced_rhythm", "complete_av_block"])
-def test_silent_beside_the_graver_names(score, code):
+PEDIATRIC = {"age_group": "pediatric", "heart_rate_bpm_by_age": [{"age_years_max": 1, "range": [100, 170]}, {"age_years_max": 3, "range": [90, 150]},
+                                                                 {"age_years_max": 15, "range": [60, 110]}]}
+
+
+class _M:
+    """Measurements set by hand: the borders of the rule."""
+
+    def __init__(self, rate, qrs=70.0, uneven=0.01, mean=None):
+        self.heart_rate_bpm, self.rr_mad_cv = mean or rate, uneven
+        self.r_peaks_samples = [int(k * 30000 / rate) + 100 for k in range(20)]
+        self.intervals = type("I", (), {"qrs_ms": qrs})()
+
+
+def _rule(score, codes=(ST,), age=8.0, digitized=False, **kw):
     from cardiolens.contracts.findings import Finding, FindingSet
 
-    sig = _child(205.0)
-    r = _run(sig)
-    fs = FindingSet(findings=[Finding(code=code, group="rhythm", label_ru="x", label_uz="x", confidence=0.7)])
+    sig = _child(200.0, age)
+    sig.provenance.digitized = digitized
     score["calls"].clear()
-    P._child_svt(sig, r.measurements, {"age_group": "pediatric", "heart_rate_bpm_by_age": [{"age_years_max": 15, "range": [60, 110]}]}, fs, [])
-    assert fs.codes() == {code} and not score["calls"]
+    fs = FindingSet(findings=[Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.7) for c in codes])
+    P._child_svt(sig, _M(**{"rate": 205.0, **kw}), PEDIATRIC, fs, [])
+    return fs
+
+
+@pytest.mark.parametrize("code", ["ventricular_fibrillation", "ventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",
+                                  "paced_rhythm", "pacemaker_said", "poor_quality_signal", "rhythm_unread", "complete_av_block",
+                                  "probable_av_block_2to1", "second_degree_av_block_mobitz1"])
+def test_silent_beside_the_graver_names(score, code):
+    assert _rule(score, (ST, code)).codes() == {ST, code} and not score["calls"]
+
+
+@pytest.mark.parametrize("af", ["atrial_fibrillation", "possible_atrial_fibrillation"])
+def test_an_af_of_the_rules_stays_unless_the_rhythm_is_even(score, af):
+    """Review: with an accessory pathway an AF is the danger; the first version took away one proven by an electrophysiological study."""
+    assert _rule(score, (af, "irregular_rhythm", "rr_pause_af"), uneven=0.031).codes() == {af, "irregular_rhythm", "rr_pause_af"} and not score["calls"]
+    assert _rule(score, (af, "irregular_rhythm", "rr_pause_af"), uneven=0.029).codes() == {SVT, "irregular_rhythm"}
+    assert _rule(score, ("irregular_rhythm", ST), uneven=0.09).codes() == {SVT, "irregular_rhythm"}
+
+
+def test_what_goes_and_what_stays(score):
+    gone = {"sinus_rhythm", "sinus_arrhythmia", "first_degree_av_block", "pr_borderline", "short_pr", "short_qt", "left_atrial_enlargement",
+            "right_atrial_enlargement", "ectopic_atrial_rhythm", "qtc_unreliable_af", ST}
+    kept = {"atrial_flutter", "irregular_rhythm", "st_elevation", "st_depression", "long_qt", "rbbb", "wpw_preexcitation", "sinus_pause"}
+    assert _rule(score, sorted(gone | kept)).codes() == kept | {SVT}
+
+
+@pytest.mark.parametrize(("kw", "named"), [
+    ({"qrs": 119.0}, True), ({"qrs": 120.0}, False), ({"qrs": None}, False), ({"uneven": 0.1}, True), ({"uneven": 0.101}, False), ({"uneven": None}, False),
+    ({"rate": 181.0, "z": 0.0}, True), ({"rate": 178.0, "z": 0.0}, False), ({"rate": 112.0, "z": 0.8}, True), ({"rate": 109.0, "z": 9.0}, False),
+    ({"rate": 222.0, "age": 0.9, "z": 0.0}, True), ({"rate": 217.0, "age": 0.9, "z": 0.0}, False), ({"rate": 200.0, "age": 1.1, "z": 0.0}, True),
+    ({"rate": 152.0, "age": 0.9, "z": 0.8}, True), ({"rate": 148.0, "age": 0.9, "z": 9.0}, False),
+    ({"rate": 152.0, "age": 2.0, "z": 0.8}, True), ({"rate": 148.0, "age": 2.0, "z": 9.0}, False)])
+def test_the_borders(score, kw, named):
+    kw = dict(kw)
+    score["z"] = kw.pop("z", 3.0)
+    assert (SVT in _rule(score, **kw).codes()) == named
+
+
+@pytest.mark.parametrize(("kw", "codes", "said"), [
+    ({"qrs": 90.0}, (ST,), "QRS 90 мс для ребёнка широк"), ({"qrs": 89.0}, (ST,), None), ({}, (ST, "rbbb"), "форма или ось"),
+    ({}, (ST, "lbbb"), "форма или ось"), ({}, (ST, "extreme_axis"), "форма или ось")])
+def test_when_a_ventricular_one_comes_first(score, kw, codes, said):
+    f = _rule(score, codes, **kw).by_code(SVT)
+    assert "желудочковую тахикардию" in f.label_ru and ((said in f.label_ru and "avvalo uni" in f.label_uz) if said else "первую очередь" not in f.label_ru)
+
+
+def test_two_rates_are_explained(score):
+    f = _rule(score, rate=208.0, mean=145.0).by_code(SVT)
+    assert "208" in f.label_ru and "в приступе, средняя ЧСС 145/мин" in f.label_ru and "o'rtacha YUT 145/daq" in f.label_uz
+
+
+def test_not_on_photos(score):
+    fs = _rule(score, digitized=True)
+    assert fs.codes() == {ST} and "исключите её" in fs.by_code(ST).label_ru and not score["calls"]
+
+
+def test_the_advice_quotes_the_name_only(score):
+    s = _child()
+    s.context.symptoms = ["syncope"]
+    said = str(P.run_pipeline(s, mode="A").symptom_advice)
+    assert "Похоже на суправентрикулярную тахикардию" in said and "ретроградный" not in said and "проверьте, есть ли P" not in said
+
+
+def test_mode_b_sends_both_to_a_doctor(score):
+    r = P.run_pipeline(_child(), mode="B")
+    assert r.report.mode == "escalate" and "артефакт" not in r.report.escalation_reason
+    score["z"] = -3.0
+    r = P.run_pipeline(_child(), mode="B")
+    assert r.report.mode == "escalate"
 
 
 def test_the_alerts_do_not_change(score):
@@ -147,6 +229,8 @@ def test_the_networks_tell_them_apart():
     attack, sinus = z(_child(190.0)), z(_child(190.0, p=True))
     assert attack is not None and sinus is not None and attack > sinus + 1.0
     assert z(_child(190.0, leads=[ln for ln in LEADS if ln not in ("V2", "V4", "V6")])) is not None
+    assert z(_child(190.0, leads=LEADS[:6])) is not None and z(_child(190.0, leads=LEADS[:3])) is None and z(_child(190.0, leads=("II", "V1"))) is None
+    assert z(_child(190.0), age=0.5) != attack                                    # the rate is told as a share of the age's
     s = _child(190.0)
     assert N.child_svt_score(s, [100, 250, 400], 8.0, 0.01) is None and N.child_svt_score(s, None, 8.0, 0.01) is None
     assert N.child_svt_score(s, [100] * 9, 8.0, 0.01) is None
@@ -161,6 +245,35 @@ def test_without_the_files_nothing_is_named(monkeypatch, tmp_path):
         assert r.findings.by_code(SVT) is None and "исключите её" in r.findings.by_code(ST).label_ru
     finally:
         N._session.cache_clear()
+
+
+def test_a_long_record_is_read_by_its_first_forty_seconds():
+    a, b = _child(190.0, seconds=80.0), _child(190.0, seconds=80.0)
+    b.signal[:, 21000:] = np.random.default_rng(2).normal(0, 300, (12, 19000))
+    rp = [int(k * 500) for k in np.arange(0.3, 39, 60 / 190.0)]
+    assert N.child_svt_score(a, rp, 8.0, 0.01) == pytest.approx(N.child_svt_score(b, rp, 8.0, 0.01), abs=0.02)
+
+
+@pytest.mark.parametrize("what", ["broken", "raises", "nan"])
+def test_a_damaged_file_or_answer_names_nothing(monkeypatch, tmp_path, what):
+    s, rp = _child(190.0), [int(k * 500) for k in np.arange(0.3, 9.8, 60 / 190.0)]
+    if what == "broken":
+        for f in ("child_svt_long_d441.onnx", "child_svt_beat_d441.onnx"):
+            (tmp_path / f).write_bytes(b"no model")
+        monkeypatch.setattr(N, "FOLDER", tmp_path)
+        N._session.cache_clear()
+    else:
+        class S:
+            def run(self, *a):
+                if what == "raises":
+                    raise RuntimeError("shape")
+                return [np.array([np.nan])]
+        monkeypatch.setattr(N, "_session", lambda name: S())
+    try:
+        assert N.child_svt_score(s, rp, 8.0, 0.01) is None
+    finally:
+        if what == "broken":
+            N._session.cache_clear()
 
 
 def test_the_score():
@@ -181,19 +294,34 @@ def test_the_score():
 
     def ok(z=None, le=lei, a=adults):
         z = svt + sinus + normal if z is None else z
-        return s.score(z, le, a, len(z), 5)["accepted"]
+        return s.score(z, le, a, len(z), 5, len(le))["accepted"]
     assert ok() and len(svt + sinus + normal) == n
     assert not ok(svt[2:] + [row(50, ["Supraventricular tachycardia"], False)] * 6 + sinus + normal)                   # under 80 % of the fast
     slow = [row(60 + i, ["Supraventricular tachycardia"], False, 150.0) for i in range(12)]
     assert not ok(svt + slow + sinus + normal) and ok(svt + slow[:6] + sinus + normal)                                 # under half of all
+    fast = [row(80 + i, ["Supraventricular tachycardia"], i < 1) for i in range(3)]
+    assert not ok(svt + fast + sinus + normal) and ok(svt + fast[:2] + sinus + normal)                                 # 10 of 13, 10 of 12
     assert not ok(svt + [row(99, ["Sinus tachycardia"], True)] + sinus + normal)                                       # 3 of 201
     assert not ok(svt + sinus + normal + [row(98, ["Normal ECG"], True)])
-    assert not ok(svt + sinus + normal + [row(200 + i, ["Atrial flutter"], True) for i in range(9)])                   # half true is asked
+    assert not ok(svt + sinus + normal + [row(500 + i, ["Atrial flutter"], True) for i in range(9)])                   # half true is asked
     assert not ok(svt + sinus + normal[1:] + [{**normal[0], "error": "boom"}])
-    assert ok(svt + sinus + normal[1:] + [{**normal[0], "error": "unread", "answered before": False}])
+    unread = {"error": "unread", "answered before": False}
+    assert ok(svt + sinus + normal[1:] + [{**normal[0], **unread}])
+    assert not ok(svt + sinus + normal[3:] + [{**r, **unread} for r in normal[:3]])                                    # over 1 % unread
+    assert not ok([{**{a: b for a, b in r.items() if a not in ("old", "new")}, **unread} for r in svt[:2]] + svt[2:] + sinus + normal)                                       # unread is missed: 7 of 10
+    assert not ok(svt + sinus + normal + [row(2000 + i, ["Normal ECG"], i == 0, 80.0) for i in range(940)])            # 1 of 960 is over 0.1 %
+    assert ok(svt + sinus + normal + [row(2000 + i, ["Normal ECG"], i == 0, 80.0) for i in range(980)])
+    assert not ok([*svt, svt[0], *sinus, *normal])                                                                     # one twice
     assert not ok(svt + [{a: b for a, b in r.items() if a != "old"} for r in sinus + normal])                          # hardly compared
     assert not ok(svt + sinus + normal[1:] + [{**normal[0], "new": {**normal[0]["new"], "al": ["long_qt"]}}])
     assert not ok(svt + sinus + normal[1:] + [{**normal[0], "new": {**normal[0]["new"], "codes": ["rbbb"]}}])
     assert not ok(le=[{**r, "new": r["old"]} if r["rec"] in ("x0", "x1") else r for r in lei]) and not ok(le=[])
     assert not ok(a=[{**adults[0], "new": {**adults[0]["new"], "codes": ["rbbb"]}}, *adults[1:]])
-    assert not s.score(svt + sinus + normal, lei, adults, n + 1, 5)["accepted"]
+    assert not ok(a=[{**adults[0], "new": {**adults[0]["new"], "al": ["long_qt"]}}, *adults[1:]])
+    old = [{**r, "age": 17.0, "new": r["old"], "file": r["file"] + "a", "rec": "y" + r["rec"]} for r in lei]
+    assert not ok(le=old)                                                                                              # no child at all
+    small = [{**r, "kind": "avnrt", "rec": "z", "new": r["old"], "file": r["file"] + "b"} for r in lei]
+    assert ok(le=lei + old) and not ok(le=lei + small * 1 + [{**r, "rec": "w", "file": r["file"] + "c"} for r in small])  # adults out, small letters in
+    near = [row(300 + i, ["Sinus tachycardia", "Ectopic atrial tachycardia, unifocal"], True) for i in range(3)]
+    assert ok(svt + sinus + normal + near)                                                                             # not counted as sinus
+    assert not s.score(svt + sinus + normal, lei, adults, n + 1, 5, 20)["accepted"] and not s.score(svt + sinus + normal, lei, adults, n, 5, 21)["accepted"]
