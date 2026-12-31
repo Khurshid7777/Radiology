@@ -49,7 +49,7 @@ def rest(r) -> list:
 def both(q: dict, x: np.ndarray | None = None, always: bool = True) -> dict:
     on = run(q, True, x)
     out = {"new": answer(on)}
-    if always or out["new"]["source"] == "averaged" or "st_elevation" in out["new"]["al"]:
+    if always or out["new"]["source"] == "averaged" or {"st_elevation", "long_qt"} & set(out["new"]["al"]):
         off = run(q, False, x)
         out.update(old=answer(off), same=rest(on) == rest(off))
     return out
@@ -69,7 +69,7 @@ def noisy(i: int, q: dict, base: list[str]) -> dict:
 
 def one(what: str, i: int, q: dict) -> dict:
     if what == "plain":
-        return both(q, always=i % 10 == 0)
+        return both(q, always=i % 10 == 0 or bool(LONG_QT & set(q["dx"])))
     base = answer(run(q, False))["al"]
     if what == "long" and (not LONG_QT & set(q["dx"]) or "long_qt" not in base):
         return {"skipped": True}

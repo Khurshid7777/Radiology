@@ -112,16 +112,34 @@ def test_what_cannot_be_averaged():
     assert short is None
 
 
-def test_a_t_wave_lost_in_the_noise_is_not_measured(monkeypatch):
-    """The joined curve goes on after its "T" as high as before it: nothing to measure there."""
+def _humps(second, noise=2.0):
+    t, v = np.arange(5000) / 500, _signal(noise=noise)
+    for b in BEATS:
+        v += np.outer(np.abs(QRS) * 0.35 * second, np.exp(-0.5 * ((t - b - 0.42) / 0.03) ** 2))
+    return v
+
+
+def test_a_t_wave_of_two_humps_is_not_cut_at_the_first(monkeypatch):
+    """Review: of 13 alerts on such a long QT four were lost, the curve ended the T at its first hump."""
+    one = _averaged(_signal(noise=2.0))[0]
+    assert _averaged(_humps(0.7))[0] is None and _averaged(_humps(0.3))[0] == pytest.approx(one, abs=12)
+    monkeypatch.setattr(DL, "QT_SECOND_HUMP", 99.0)
+    assert abs(_averaged(_humps(0.7))[0] - one) < 25                              # what it would have said
+
+
+def test_a_t_wave_must_stand_over_the_noise(monkeypatch):
+    v = _signal(noise=90.0)
+    monkeypatch.setattr(DL, "QT_T_SEEN", (0.0, 2))
+    assert _averaged(v)[1] is not None
+    monkeypatch.setattr(DL, "QT_T_SEEN", (50.0, 2))
+    assert _averaged(v) == (None, None)
+
+
+def test_the_line_through_the_pr_segments_is_taken_off():
+    """A slow wander of 0.6 mV in every lead: the beats laid over each other without it differ far more."""
     t = np.arange(5000) / 500
-    v = _signal(noise=2.0)
-    for b in BEATS:                                                              # a second wave as high, 0.12 s after the T
-        v += np.outer(np.abs(QRS) * 0.3, np.exp(-0.5 * ((t - b - 0.47) / 0.03) ** 2))
-    assert _averaged(v)[0] is None or _averaged(v)[0] > 500                       # never the end of the first of the two
-    assert _averaged(_signal(noise=2.0))[0] is not None
-    monkeypatch.setattr(DL, "QT_T_OVER_TAIL", 1e6)
-    assert _averaged(_signal(noise=2.0))[0] is None
+    v = _signal(noise=2.0) + 600 * np.sin(2 * np.pi * 0.3 * t)
+    assert abs(_averaged(v)[0] - _averaged(_signal(noise=2.0))[0]) <= 12 and _averaged(v)[1] < 0.25
 
 
 @pytest.mark.parametrize("n", [1, 2, 3])
