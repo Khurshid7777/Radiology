@@ -76,7 +76,7 @@ def ectopic_atrial_finding(sig, m, codes: set[str]) -> Finding | None:
     for ln in ("II", "aVF"):
         if ln not in sig.lead_names:
             return None
-        c = p_signed_cover(sig.lead(ln), m.r_peaks_samples or [], sig.sampling_rate_hz, qrs, m.intervals.qt_ms)
+        c = p_signed_cover(sig.lead(ln), m.r_peaks_samples or [], sig.sampling_rate_hz, qrs, m.intervals.qt_window_ms)
         if c is None or not (c["neg"] >= EAR_NEG_MIN and c["pos"] < EAR_POS_MAX
                              and (c["neg_pr"] or 0) >= EAR_PR_MIN_MS):
             return None
@@ -108,7 +108,7 @@ def blocked_pac_in_pause(sig, m) -> dict | None:
     i = int(np.argmax(rr))
     med = float(np.median(rr))
     qrs = (m.intervals.qrs_ms or 90.0) / 1000.0
-    qt = (m.intervals.qt_ms or 400.0) / 1000.0
+    qt = (m.intervals.qt_window_ms or 400.0) / 1000.0
     t_end = int((qt - qrs / 2 + 0.02) * fs)
     a, b = int(rp[i] + t_end), int(rp[i + 1] - (qrs / 2 + 0.02) * fs)
     early = int(rp[i] + BLOCKED_PAC_EARLY * med)
@@ -155,7 +155,7 @@ def two_p_share(sig, m, lead: str = "II") -> float | None:
     nyq = fs / 2.0
     bb, aa = butter(2, [1.0 / nyq, min(25.0 / nyq, 0.99)], btype="band")
     y = filtfilt(bb, aa, np.asarray(sig.lead(lead), float))
-    qt = (m.intervals.qt_ms or 400.0) / 1000.0
+    qt = (m.intervals.qt_window_ms or 400.0) / 1000.0
     t_end = qt - qrs / 2 + 0.02          # after the T wave: a T is not a blocked P
     wins = [(int(rp[i] + t_end * fs), int(rp[i + 1] - (qrs / 2 + 0.02) * fs), int(rp[i + 1] - rp[i]))
             for i in range(rp.size - 1)]

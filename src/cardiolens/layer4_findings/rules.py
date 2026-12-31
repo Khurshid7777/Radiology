@@ -559,7 +559,7 @@ def _p_in_diastole(sig: SignalRepresentation, m: Measurements) -> bool:
     from cardiolens.layer3_measure.p_chain import P_CHAIN_LEADS, p_chain
 
     pc = p_chain({ln: sig.lead(ln) for ln in P_CHAIN_LEADS if ln in sig.lead_names}, m.r_peaks_samples or [],
-                 sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_ms)
+                 sig.sampling_rate_hz, m.intervals.qrs_ms, m.intervals.qt_window_ms)
     return pc is not None and pc["cover"] >= P_DIASTOLE_COVER_MIN
 FLUTTER_NEEDS_2TO1 = True      # D434
 FAST_RHYTHM_NAMES = frozenset({"sinus_rhythm", "supraventricular_tachycardia", "wide_complex_tachycardia", "wide_qrs_tachycardia",

@@ -37,9 +37,13 @@ from cardiolens.layer3_measure.atrial import (
 from cardiolens.layer3_measure.delineation import (
     P_ONSET_MIN_FRACTION,
     P_ONSET_MIN_UV,
+    QT_AVERAGED_LONGER_MS,
+    QT_BORDER_QTC,
+    QT_NOISY,
     envelope_floor,
     qrs_bounds_envelope,
     qt_multilead,
+    qt_of_averaged_beat,
     refine_p_onsets,
     spatial_velocity,
     terminal_qrs_sign,
@@ -734,6 +738,8 @@ def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
         ok = spread(merged) <= spread(old) - VOTE_EVENER
     return (merged, len(new)) if ok else (rpeaks, 0)
 
+
+QT_AVERAGED = True            # D440 C
 
 NOISY_BEATS = True            # D440
 NOISE_BAND_HZ = (8.0, 25.0)   # the QRS band, and its level over NOISE_LEVEL_S
@@ -1496,6 +1502,7 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
 
     fs = sig.sampling_rate_hz
     m = Measurements()
+    qt_averaged = None                # D440: set where the QT is read off the averaged beat
     lead_idx = _pick_rhythm_lead(sig)
     cleaned = sig.signal[lead_idx].astype(np.float64)
 
@@ -1827,6 +1834,15 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         if qt_tan is not None:
             qt_ms, qt_source = qt_tan, "tangent"
             t_off = t_off_tan
+            paced = bool(pacing_spikes_s) and pacing_spike_coupling(list(pacing_spikes_s), [r / fs for r in rpeaks]) >= NOISE_PACED
+            if QT_AVERAGED and not digitised and not page_windows and not paced:
+                averaged, noise = qt_of_averaged_beat(sig.signal, qrs_on, qrs_off, float(np.median(np.diff(rpeaks))) / fs, fs)
+                a_second = (float(np.median(np.diff(rpeaks))) / fs) ** (1 / 3)
+                border = averaged is not None and QT_BORDER_QTC[0] <= averaged / a_second < QT_BORDER_QTC[1] <= qt_tan / a_second
+                if (averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS
+                        and not border):
+                    m.notes.append(f"QT {averaged:g} ms from the averaged beat, {qt_tan:g} beat by beat: noise {noise:.2f} of the T wave (D440)")
+                    qt_averaged = averaged          # the windows that need a QT below keep the one beat by beat
         else:
             qt_list = ([t_off[i] - qrs_on[i] for i in range(n_beats)
                         if np.isfinite(t_off[i]) and np.isfinite(qrs_on[i])]
@@ -1943,6 +1959,11 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         m.notes.extend(notes)
 
     # --- QTc ---
+    if qt_averaged is not None:
+        beats = m.intervals.qt_ms
+        if rr_s_mean:
+            m.intervals.qtc_beats_ms = round(qtc_bazett(beats, rr_s_mean), 1), round(qtc_fridericia(beats, rr_s_mean), 1)
+        m.intervals.qt_beats_ms, m.intervals.qt_ms, m.intervals.qt_source = beats, qt_averaged, "averaged"
     if m.intervals.qt_ms is not None and rr_s_mean:
         m.intervals.qtc_bazett_ms = round(qtc_bazett(m.intervals.qt_ms, rr_s_mean), 1)
         m.intervals.qtc_fridericia_ms = round(
@@ -2231,6 +2252,14 @@ def _limb_qrs_amplitude(sig: SignalRepresentation, rpeaks: np.ndarray, fs: float
     return round(float(np.median(per_lead)), 1) if per_lead else None
 
 
+def _error_of_median(values: list) -> float | None:
+    """The standard error of the median of the beats, from their scatter."""
+    if len(values) < 3:
+        return None
+    v = np.asarray(values, dtype=float)
+    return round(1.2533 * 1.4826 * float(np.median(np.abs(v - np.median(v)))) / np.sqrt(len(v)), 1)
+
+
 def _measure_st(
     sig: SignalRepresentation,
     rpeaks: np.ndarray,
@@ -2294,6 +2323,7 @@ def _measure_st(
                 qrs_net_uv=round(_qrs_amplitude(row, rpeaks[mk] if mk.any() else rpeaks, fs), 1),
                 s_depth_uv=round(float(np.median(s_vals)), 1) if s_vals else None,
                 r_height_uv=round(float(np.median(r_vals)), 1) if r_vals else None,
+                j_error_uv=_error_of_median(j_vals),
             )
         )
     m.morphology.st = st_list

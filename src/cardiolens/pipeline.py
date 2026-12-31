@@ -371,6 +371,7 @@ def run_pipeline(
         if said and withheld:      # D406: the doctor sees what was not assessed (with an own rhythm it may be true)
             paced.label_ru += ". Не оценивались при ЭКС: " + "; ".join(f.label_ru for f in withheld)
             paced.label_uz += ". EKS da baholanmadi: " + "; ".join(f.label_uz for f in withheld)
+    _st_noise_words(sig, m, findings, audit)     # D440 C
     _af_slow_note(m, norms, findings, audit)    # D383: after the paced rule, which withholds AF under a pacemaker
     _complete_block_by_p(sig, m, norms, findings, audit)   # D391: after the paced rule and every AF rule
     _mobitz1_by_p(sig, m, norms, findings, audit)          # D394: after D392 (never over a named block), before D393
@@ -1706,6 +1707,33 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     af.confidence = min(af.confidence, 0.5)
     af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
+
+
+ST_NOISE_WORDS = True           # D440 C
+ST_NOISE_SHARE = 0.2            # seen records: 54 of 60 STEMI alerts raised by an artefact are over it, 6 of 336 on records as they are
+
+
+def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
+    """D440 C: the STEMI alert stays, but where the ST level jumps from beat to beat it says so and asks for another ECG at once, treatment not delayed. An
+    artefact raises false ones and hides true ones alike; the level cannot be measured better there, and to drop the alert would
+    lose one true alert in four."""
+    from statistics import median
+
+    st = findings.by_code("st_elevation")
+    if not ST_NOISE_WORDS or st is None or sig.provenance.digitized:
+        return
+    leads = set(str(st.evidence_map().get("leads", "")).split(","))
+    shares = [s.j_error_uv / s.j_point_uv for s in m.morphology.st if s.lead in leads and s.j_error_uv is not None and (s.j_point_uv or 0) > 0]
+    share = median(shares) if shares else 0.0
+    if share <= ST_NOISE_SHARE:
+        return
+    st.label_ru += ("; уровень ST меняется от удара к удару (помехи или экстрасистолы): элевация может быть и истинной, и ложной — сразу "
+                    "повторите ЭКГ; при боли в груди или других признаках инфаркта действуйте как при STEMI, не дожидаясь повтора")
+    st.label_uz += ("; ST darajasi zarbadan zarbaga o'zgaradi (shovqin yoki ekstrasistolalar): elevatsiya haqiqiy ham, soxta ham bo'lishi "
+                    "mumkin — EKGni darhol takrorlang; ko'krak og'rig'i yoki infarktning boshqa belgilari bo'lsa, takrorni kutmasdan "
+                    "STEMI kabi harakat qiling")
+    st.evidence.append(Evidence(feature="st_noise", value=f"{share:.2f}"))
+    audit.append(f"[L4] ST elevation, its level jumps from beat to beat: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
 
 
 WPW_NET = True                  # D429: on by the owner's decision: on new records 15 of 27 named (7 without), 60 % were asked

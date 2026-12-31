@@ -21,7 +21,14 @@ class Intervals(BaseModel):
     qtc_fridericia_ms: float | None = None
     qtc_framingham_ms: float | None = None
     qt_lead: str | None = None           # lead the QT was measured in (longest QT)
-    qt_source: str | None = None         # "tangent" (multi-lead) | "dwt" (fallback)
+    qt_source: str | None = None         # "tangent" (multi-lead) | "averaged" (noisy, D440) | "dwt" (fallback)
+    qt_beats_ms: float | None = None    # the QT beat by beat, when ``qt_ms`` is of the averaged beat (D440)
+    qtc_beats_ms: tuple[float, float] | None = None    # ... and its QTc, Bazett and Fridericia
+
+    @property
+    def qt_window_ms(self) -> float | None:
+        """For the windows that look for P and T waves: always the QT beat by beat."""
+        return self.qt_ms if self.qt_beats_ms is None else self.qt_beats_ms
 
 
 class Axes(BaseModel):
@@ -42,6 +49,7 @@ class STMeasurement(BaseModel):
     qrs_net_uv: float | None = None   # signed net QRS deflection (concordance checks)
     s_depth_uv: float | None = None   # depth of the S wave below the PR baseline (proportional ST rules)
     r_height_uv: float | None = None  # height of the R wave above the PR baseline
+    j_error_uv: float | None = None   # standard error of the J level over the beats (D440)
 
 
 class Voltages(BaseModel):
