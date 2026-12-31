@@ -197,7 +197,8 @@ def test_the_score():
     def ok(p=plain, n=sinus, t=long):
         return s.score(p, n, t, len(p), len(n))["accepted"]
     assert ok() and not s.score(plain, sinus, long)["accepted"]
-    assert not ok(n=sinus[2:] + rows(2, a(q), a(q), name="k"))                                   # 9 + 2 of 20 stay
+    assert ok(n=sinus[2:] + rows(2, a(q), a(q), name="k"))                                       # 11 of 20 stay: 45 % fewer
+    assert not ok(n=sinus[3:] + rows(3, a(q), a(q), name="k"))                                   # 12 of 20
     assert not ok(t=long + rows(2, a(q), a(), [q], ["LNGQT"], "v")) and not ok(t=[])
     assert ok(p=plain + rec(1, a(q), a(), ["146"], "m")) and not ok(p=plain + rec(2, a(q), a(), ["146"], "m"))
     assert ok(p=plain + rec(5, a(q), a(), name="n")) and s.score(plain + rec(1, a(q), a(), name="n"), sinus, long, 361, 30)["to look at"]
