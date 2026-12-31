@@ -886,7 +886,11 @@ def run_pipeline(
     if report.mode == "B" and set(symptoms) & ESCALATING:
         report.mode = "escalate"
         report.escalation_reason = "симптомы (боль в груди или обморок) — нужен просмотр врача"
-    if report.mode == "B" and any(e.feature == "child_svt_rate" for f in findings.findings for e in f.evidence):     # D441
+    # D441: the false "artefact" beside every SVT was what sent it to a doctor; the mean confidence alone may let one through
+    if report.mode == "B" and "supraventricular_tachycardia" in findings.codes():
+        report.mode = "escalate"
+        report.escalation_reason = "суправентрикулярная тахикардия — нужен просмотр врача"
+    elif report.mode == "B" and any(e.feature == "child_svt_rate" for f in findings.findings for e in f.evidence):
         report.mode = "escalate"
         report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
     if advice:
@@ -1888,7 +1892,7 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
 
 
-CHILD_SVT = False               # D441: off until accepted
+CHILD_SVT = True                # D441
 CHILD_SVT_RATE = (220.0, 180.0)      # under a year and older: from here an even tachycardia is a probable SVT (AHA PALS)
 CHILD_SVT_SCORE = (-0.5, 0.7)        # log-odds of the two networks from that rate on and below it. Children they had not seen (tuning
 #                                      half of ZZU-pECG): 27 of 38 SVT, 10 of 12 of the fast ones, 10 of 1435 sinus tachycardias
@@ -1902,7 +1906,7 @@ _CHILD_SVT_SILENT = frozenset({"supraventricular_tachycardia", "paced_rhythm", "
                                "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1"})
 # read off a P wave that is not one, or named instead of the attack. A flutter stays: half of the fast ones look alike to the networks.
 _CHILD_SVT_REPLACES = frozenset({"sinus_tachycardia", "sinus_rhythm", "sinus_arrhythmia", "atrial_fibrillation",
-                                 "possible_atrial_fibrillation", "rr_pause_af", "first_degree_av_block", "pr_borderline", "short_pr",
+                                 "possible_atrial_fibrillation", "first_degree_av_block", "pr_borderline", "short_pr",
                                  "short_qt", "left_atrial_enlargement", "right_atrial_enlargement", "ectopic_atrial_rhythm",
                                  "qtc_unreliable_af"})
 RETROGRADE_P = ("; ищите ретроградный P: r' в конце QRS в V1, ложный S во II, III, aVF или зазубрину на ST",
@@ -1958,6 +1962,11 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
         return
     dropped = codes & _CHILD_SVT_REPLACES
     findings.findings = [f for f in findings.findings if f.code not in dropped]
+    pause = findings.by_code("rr_pause_af")
+    if pause is not None and "atrial_flutter" not in codes:      # no AF any more: the pause itself stays, whatever the rhythm
+        ms = next((e.value for e in pause.evidence if e.feature == "max_rr_ms"), None)
+        pause.code = "sinus_pause"
+        pause.label_ru, pause.label_uz = (f"Пауза ритма {ms} мс", f"Ritm pauzasi {ms} ms") if ms else ("Пауза ритма", "Ritm pauzasi")
     mean = m.heart_rate_bpm
     apart = mean is not None and abs(mean - hr) > 0.05 * hr
     if qrs >= CHILD_WIDE_QRS_MS:
@@ -1968,11 +1977,11 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
         first_ru = first_uz = ""
     findings.findings.append(Finding(
         code="supraventricular_tachycardia", group="rhythm",
-        label_ru=(f"Похоже на суправентрикулярную тахикардию у ребёнка ({hr:g}/мин" + (f" в приступе, средняя ЧСС {mean:g}/мин" if apart else "")
-                  + "; по оценке нейросети не синусовая)" + _CHILD_SVT_CHECK + ". Возможны АВ-узловая, с дополнительным путём, предсердная "
+        label_ru=(f"Похоже на суправентрикулярную тахикардию у ребёнка ({hr:g}/мин" + (f" по обычному интервалу, средняя ЧСС {mean:g}/мин" if apart else "")
+                  + ("; по оценке нейросети не синусовая)" if z >= 0 else "; частота как при ней, нейросеть не уверена)") + _CHILD_SVT_CHECK + ". Возможны АВ-узловая, с дополнительным путём, предсердная "
                   "или из АВ-соединения; исключите трепетание предсердий 2:1 и желудочковую тахикардию" + first_ru + RETROGRADE_P[0]),
-        label_uz=(f"Bolada supraventrikulyar taxikardiyaga o'xshaydi ({hr:g}/daq" + (f" xurujda, o'rtacha YUT {mean:g}/daq" if apart else "")
-                  + "; neyrotarmoq bahosiga ko'ra sinusli emas) — har bir QRS oldidan P borligini tekshiring. AV-tugunli, qo'shimcha yo'lli, "
+        label_uz=(f"Bolada supraventrikulyar taxikardiyaga o'xshaydi ({hr:g}/daq" + (f" odatdagi interval bo'yicha, o'rtacha YUT {mean:g}/daq" if apart else "")
+                  + ("; neyrotarmoq bahosiga ko'ra sinus taxikardiyasi emas)" if z >= 0 else "; chastota shundagidek, neyrotarmoq ishonchsiz)") + " — har bir QRS oldidan P borligini tekshiring. AV-tugunli, qo'shimcha yo'lli, "
                   "bo'lmacha yoki AV-birikma taxikardiyasi bo'lishi mumkin; 2:1 bo'lmachalar titrashini va qorincha taxikardiyasini istisno "
                   "qiling" + first_uz + RETROGRADE_P[1]),
         evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:g}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),

@@ -57,7 +57,7 @@ def test_an_attack_is_named(score):
     assert f is not None and "205" in f.label_ru and "ретроградный P" in f.label_ru and "retrograd P" in f.label_uz
     assert not r.findings.codes() & {ST, "sinus_rhythm", "first_degree_av_block", "sinus_arrhythmia"}
     assert "исключите трепетание предсердий 2:1 и желудочковую тахикардию;" in f.label_ru and "qorincha taxikardiyasini istisno" in f.label_uz
-    assert "ровный" not in f.label_ru and "в приступе" not in f.label_ru           # nothing the record may not show
+    assert "ровный" not in f.label_ru and "средняя ЧСС" not in f.label_ru           # nothing the record may not show
     assert "артефакт" not in str(r.causal_graph.implausible_flags) + str([x.label_ru for x in r.findings.findings]) and SVT not in str(r.causal_graph.implausible_flags)
     assert score["calls"][0][0] == 8.0 and score["calls"][0][1] < 0.03
 
@@ -157,8 +157,31 @@ def test_silent_beside_the_graver_names(score, code):
 def test_an_af_of_the_rules_stays_unless_the_rhythm_is_even(score, af):
     """Review: with an accessory pathway an AF is the danger; the first version took away one proven by an electrophysiological study."""
     assert _rule(score, (af, "irregular_rhythm", "rr_pause_af"), uneven=0.031).codes() == {af, "irregular_rhythm", "rr_pause_af"} and not score["calls"]
-    assert _rule(score, (af, "irregular_rhythm", "rr_pause_af"), uneven=0.029).codes() == {SVT, "irregular_rhythm"}
+    fs = _rule(score, (af, "irregular_rhythm", "rr_pause_af"), uneven=0.029)
+    assert fs.codes() == {SVT, "irregular_rhythm", "sinus_pause"} and "фибрилляции" not in fs.by_code("sinus_pause").label_ru      # the pause stays
+    assert _rule(score, (af, "atrial_flutter", "rr_pause_af"), uneven=0.029).codes() == {SVT, "atrial_flutter", "rr_pause_af"}
     assert _rule(score, ("irregular_rhythm", ST), uneven=0.09).codes() == {SVT, "irregular_rhythm"}
+
+
+def test_the_pause_keeps_its_length_and_its_weight(score):
+    """Review: 2.7 s of a child of two went with the name of the AF."""
+    from cardiolens.contracts.findings import Evidence, Finding, FindingSet
+
+    pause = Finding(code="rr_pause_af", group="rhythm", label_ru="Пауза при фибрилляции", label_uz="x", confidence=0.7, critical=True,
+                    evidence=[Evidence(feature="max_rr_ms", value="2716")])
+    fs = FindingSet(findings=[Finding(code="atrial_fibrillation", group="rhythm", label_ru="x", label_uz="x", confidence=0.7), pause])
+    P._child_svt(_child(200.0, 8.0), _M(205.0), PEDIATRIC, fs, [])
+    f = fs.by_code("sinus_pause")
+    assert f.label_ru == "Пауза ритма 2716 мс" and f.label_uz == "Ritm pauzasi 2716 ms" and f.critical and f.evidence and fs.by_code("rr_pause_af") is None
+
+
+def test_the_words_say_when_the_networks_are_not_sure(score):
+    score["z"] = -0.2
+    f = _rule(score).by_code(SVT)
+    assert "нейросеть не уверена" in f.label_ru and "не синусовая" not in f.label_ru and "ishonchsiz" in f.label_uz
+    score["z"] = 0.1
+    f = _rule(score).by_code(SVT)
+    assert "по оценке нейросети не синусовая" in f.label_ru and "sinus taxikardiyasi emas" in f.label_uz
 
 
 def test_what_goes_and_what_stays(score):
@@ -182,15 +205,16 @@ def test_the_borders(score, kw, named):
 
 @pytest.mark.parametrize(("kw", "codes", "said"), [
     ({"qrs": 90.0}, (ST,), "QRS 90 мс для ребёнка широк"), ({"qrs": 89.0}, (ST,), None), ({}, (ST, "rbbb"), "форма или ось"),
-    ({}, (ST, "lbbb"), "форма или ось"), ({}, (ST, "extreme_axis"), "форма или ось")])
+    ({}, (ST, "lbbb"), "форма или ось"), ({}, (ST, "wide_qrs_nonspecific"), "форма или ось"), ({}, (ST, "extreme_axis"), "форма или ось")])
 def test_when_a_ventricular_one_comes_first(score, kw, codes, said):
     f = _rule(score, codes, **kw).by_code(SVT)
     assert "желудочковую тахикардию" in f.label_ru and ((said in f.label_ru and "avvalo uni" in f.label_uz) if said else "первую очередь" not in f.label_ru)
 
 
 def test_two_rates_are_explained(score):
+    assert "средняя" not in _rule(score, rate=200.0, mean=191.0).by_code(SVT).label_ru and "средняя" in _rule(score, rate=200.0, mean=189.0).by_code(SVT).label_ru
     f = _rule(score, rate=208.0, mean=145.0).by_code(SVT)
-    assert "208" in f.label_ru and "в приступе, средняя ЧСС 145/мин" in f.label_ru and "o'rtacha YUT 145/daq" in f.label_uz
+    assert "208" in f.label_ru and "по обычному интервалу, средняя ЧСС 145/мин" in f.label_ru and "o'rtacha YUT 145/daq" in f.label_uz
 
 
 def test_not_on_photos(score):
@@ -213,6 +237,19 @@ def test_mode_b_sends_both_to_a_doctor(score):
     assert r.report.mode == "escalate"
 
 
+@pytest.mark.parametrize("age", [8.0, 40.0])
+@pytest.mark.parametrize("on", [True, False])
+def test_an_svt_never_goes_out_without_a_doctor(score, monkeypatch, age, on):
+    """Review: with the false "artefact" gone, a sure enough mean (low potassium entered) let one of an adult through in mode B."""
+    import cardiolens.layer5_causal.engine as E
+
+    monkeypatch.setattr(P, "CHILD_SVT", on)
+    monkeypatch.setattr(E, "_graph_confidence", lambda *a, **k: 0.95)
+    r = P.run_pipeline(_child(205.0, age), mode="B")
+    if on or age == 40.0:
+        assert SVT in r.findings.codes() and r.report.mode == "escalate" and "тахикардия" in r.report.escalation_reason
+
+
 def test_the_alerts_do_not_change(score):
     on = _run(_child(205.0))
     P.CHILD_SVT = False
@@ -229,7 +266,7 @@ def test_the_networks_tell_them_apart():
     attack, sinus = z(_child(190.0)), z(_child(190.0, p=True))
     assert attack is not None and sinus is not None and attack > sinus + 1.0
     assert z(_child(190.0, leads=[ln for ln in LEADS if ln not in ("V2", "V4", "V6")])) is not None
-    assert z(_child(190.0, leads=LEADS[:6])) is not None and z(_child(190.0, leads=LEADS[:3])) is None and z(_child(190.0, leads=("II", "V1"))) is None
+    assert z(_child(190.0, leads=LEADS[:6])) is not None and z(_child(190.0, leads=LEADS[:5])) is None and z(_child(190.0, leads=LEADS[:3])) is None and z(_child(190.0, leads=("II", "V1"))) is None
     assert z(_child(190.0), age=0.5) != attack                                    # the rate is told as a share of the age's
     s = _child(190.0)
     assert N.child_svt_score(s, [100, 250, 400], 8.0, 0.01) is None and N.child_svt_score(s, None, 8.0, 0.01) is None
