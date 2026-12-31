@@ -1755,10 +1755,10 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 
 FLUTTER_NET_DOUBT = True        # D440 B
 FLUTTER_NET_MIN_P = 0.05        # seen records: below it 31 of 49 false flutters, nearly all a sinus tachycardia of 130-135 whose P and T
-#                                 make two waves a beat, and 6 of 154 true ones
+#                                 make two waves a beat, and 6 of 154 true ones (2 with the limits below)
 FLUTTER_SINUS_MAX_BPM = 150.0   # a faster rhythm, or one over 220 - age, is hardly a sinus one: the flutter stays as it is (review: said
-#                                 at 163 and 167 a minute of two true ones; no false one was that fast)
-FLUTTER_NET_MIN_S = 4.9         # of five seconds: all four seen false ones were rightly doubted, but true ones cut to five are doubted more often (7 %)
+#                                 at 163 and 167 a minute of two true ones; no false one the network doubted was that fast)
+FLUTTER_NET_MIN_S = 4.9         # of 8 seen false ones of five seconds 4 were doubted; no true one of five was seen, cut to five 7 % are
 FLUTTER_LOOK_AT = frozenset({"II", "III", "AVF", "V1"})
 
 
