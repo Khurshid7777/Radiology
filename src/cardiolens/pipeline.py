@@ -729,7 +729,8 @@ def run_pipeline(
     if not (no_ecg or bad_units):
         _child_svt(sig, m, norms, findings, audit)       # D441: after the VF gate, which silences it
         _where_the_p_is(findings)
-        _child_wide_tachycardia(sig, m, norms, findings, audit)      # D442: after the SVT, whose own words ask for a VT
+        if not bad_photo:                                # D442: after the SVT, whose own words ask for a VT; no numbers off a refused page
+            _child_wide_tachycardia(sig, m, norms, findings, audit)
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
         if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
@@ -1996,23 +1997,25 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
 
 CHILD_WIDE = True               # D442
 _CHILD_WIDE_SILENT = _VT_FAMILY | {"supraventricular_tachycardia", "atrial_flutter", "paced_rhythm", "pacemaker_said",
-                                   "poor_quality_signal", "rhythm_unread"}
+                                   "poor_quality_signal", "rhythm_unread", "photo_unreliable"}
+# read off a P: in a wide tachycardia what stands before the QRS is not known to be one (as _WCT_EXCLUDES, D441)
 _CHILD_WIDE_REPLACES = frozenset({"sinus_tachycardia", "sinus_rhythm", "sinus_arrhythmia", "first_degree_av_block", "pr_borderline",
-                                  "short_pr"})          # read off a P that is not seen
+                                  "short_pr", "left_atrial_enlargement", "right_atrial_enlargement", "ectopic_atrial_rhythm"})
 
 
 def _child_wide_tachycardia(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
-    """D442: D252 and D364 for a child by the child's own norms: a rate above the age's with a QRS of a block and no P in most
-    diastoles is "urgent, rule out VT", not a sinus tachycardia; beside an AF the same is asked and the AF stays. No red alert is
-    added or taken away. Unlike D252 a "conducted P" does not excuse: in 11 of 19 such VT of children a wave passed for one."""
+    """D442: D252 and D364 for a child by the child's own norms: a rate above the age's with a QRS of a block is "urgent, rule out
+    VT", not a sinus tachycardia, unless a P is seen in most diastoles. At most of these rates the diastole is too short to look
+    for one, and that excuses nothing. Beside an AF the same is asked and the AF stays. No red alert is added or taken away.
+    Unlike D252 a "conducted P" does not excuse: in 11 of 19 such VT of children a wave passed for one."""
     from statistics import median
 
     from cardiolens.layer4_findings.rules import _p_in_diastole
 
     codes, rp = findings.codes(), m.r_peaks_samples or []
     hr, qrs, span = m.heart_rate_bpm, m.intervals.qrs_ms, _hr_range(norms, sig.patient)
-    if (not CHILD_WIDE or norms.get("age_group") != "pediatric" or sig.patient.age_years is None or hr is None or qrs is None
-            or span is None or len(rp) < 3 or codes & _CHILD_WIDE_SILENT
+    if (not CHILD_WIDE or norms.get("age_group") != "pediatric" or (sig.patient.age_years is None and sig.patient.age_days is None)
+            or hr is None or qrs is None or span is None or len(rp) < 3 or codes & _CHILD_WIDE_SILENT
             or qrs < (norms.get("intervals_ms", {}).get("qrs_bbb") or 110)
             or not min(hr, 60.0 * sig.sampling_rate_hz / max(1.0, median(b - a for a, b in pairwise(rp)))) > span[1]):
         return
@@ -2020,21 +2023,27 @@ def _child_wide_tachycardia(sig, m, norms: dict, findings: FindingSet, audit: li
     if not af and _p_in_diastole(sig, m):
         return
     if af:
-        ru = (f"Нерегулярная тахикардия с широкими для ребёнка QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
+        uneven = m.rhythm_regular is False               # a possible AF may stand beside an even rhythm
+        ru = (("Нерегулярная тахикардия" if uneven else "Тахикардия") + f" с широкими для ребёнка QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
               f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
-        uz = (f"Bola uchun keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki preeksitatsiya "
+        uz = ("Bola uchun keng QRS li " + ("notekis " if uneven else "") + f"taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki preeksitatsiya "
               f"(WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, qorincha taxikardiyasini istisno qiling")
     else:
         ru = (f"Тахикардия с широкими для ребёнка QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс) — срочно покажите врачу: исключите "
               f"желудочковую тахикардию")
         uz = (f"Bola uchun keng QRS li taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms) — zudlik bilan shifokorga ko'rsating: "
               f"qorincha taxikardiyasini istisno qiling")
-    dropped = set() if af else codes & _CHILD_WIDE_REPLACES
+    dropped, more = codes & _CHILD_WIDE_REPLACES, []
+    asked = findings.by_code("sinus_tachycardia")
+    if asked is not None and any(e.feature == "child_svt_rate" for e in asked.evidence):       # what D441 asked there is asked on
+        ru += "; для ребёнка это и частота наджелудочковой тахикардии — исключите и её"
+        uz += "; bola uchun bu supraventrikulyar taxikardiya chastotasi ham — uni ham istisno qiling"
+        more = [Evidence(feature="child_svt_rate", value="yes")]
     findings.findings = [f for f in findings.findings if f.code not in dropped]
     findings.findings.append(Finding(
         code="wide_qrs_tachycardia", group="rhythm", label_ru=ru, label_uz=uz,
         evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:.0f}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
-                  Evidence(feature="urgent", value="yes"), Evidence(feature="child_wide", value="af" if af else "no_p")], confidence=0.6))
+                  Evidence(feature="urgent", value="yes"), Evidence(feature="child_wide", value="af" if af else "p_not_seen"), *more], confidence=0.6))
     audit.append(f"[L4] a child's tachycardia of {hr:.0f}/min with QRS {qrs:.0f} ms: urgent, rule out VT; replaced {sorted(dropped)} (D442)")
 
 
