@@ -401,10 +401,6 @@ QT_T_SEEN = (5.0, 2)          # the T wave stands so many times over the error o
 QT_ONE_KIND = 0.8             # premature beats are left out: the QRS of a beat averaged correlates so far with the usual one
 QT_SECOND_HUMP = 0.6          # after the end of T the joined curve rises to this share of it once more (0.01-0.1 s later): a T of two humps
 #                               (hereditary, by drugs), of which only the first was read; the QT stays as it was
-QT_T_SEEN = (5.0, 2)          # the T wave stands so many times over the error of the averaged beat in so many leads
-QT_ONE_KIND = 0.8             # premature beats are left out: the QRS of a beat averaged correlates so far with the usual one
-QT_T_OVER_TAIL = 1.5          # the T of the joined curve stands so many times over what follows it (0.04-0.22 s later), or no T is seen
-#                               in the noise and the QT stays as it was: true long QT were lost there
 QT_AVERAGED_LONGER_MS = 80.0  # it may not be longer than the beat-by-beat one by more: one spoilt lead (Chapman JS28776: 383 -> 626)
 
 
