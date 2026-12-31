@@ -394,6 +394,8 @@ QT_AVERAGED_BIAS_MS = 15.0    # one curve of all leads ends with the middle one,
 #                               shorter on sinus rhythms, 9 on long QT; the rest is a margin to the side of the long QT
 QT_AVERAGED_MIN_BEATS = 5
 QT_AVERAGED_MIN_QTC = 350.0   # ms, Fridericia: a shorter one is not a T wave but a saw tooth of a flutter (Georgia E02423): not used
+QT_BORDER_QTC = (475.0, 500.0)   # ms, Fridericia: an averaged QT between these does not take away an alert (from 500): of 6 true ones lost 3
+#                               stood there, of 54 false ones 1
 QT_LEAST_NOISE_UV = 3.0
 QT_T_SEEN = (5.0, 2)          # the T wave stands so many times over the error of the averaged beat in so many leads
 QT_ONE_KIND = 0.8             # premature beats are left out: the QRS of a beat averaged correlates so far with the usual one

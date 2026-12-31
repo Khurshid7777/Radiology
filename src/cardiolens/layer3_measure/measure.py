@@ -38,6 +38,7 @@ from cardiolens.layer3_measure.delineation import (
     P_ONSET_MIN_FRACTION,
     P_ONSET_MIN_UV,
     QT_AVERAGED_LONGER_MS,
+    QT_BORDER_QTC,
     QT_NOISY,
     envelope_floor,
     qrs_bounds_envelope,
@@ -1836,7 +1837,10 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
             paced = bool(pacing_spikes_s) and pacing_spike_coupling(list(pacing_spikes_s), [r / fs for r in rpeaks]) >= NOISE_PACED
             if QT_AVERAGED and not digitised and not page_windows and not paced:
                 averaged, noise = qt_of_averaged_beat(sig.signal, qrs_on, qrs_off, float(np.median(np.diff(rpeaks))) / fs, fs)
-                if averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS:
+                a_second = (float(np.median(np.diff(rpeaks))) / fs) ** (1 / 3)
+                border = averaged is not None and QT_BORDER_QTC[0] <= averaged / a_second < QT_BORDER_QTC[1] <= qt_tan / a_second
+                if (averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS
+                        and not border):
                     m.notes.append(f"QT {averaged:g} ms from the averaged beat, {qt_tan:g} beat by beat: noise {noise:.2f} of the T wave (D440)")
                     qt_averaged = averaged          # the windows that need a QT below keep the one beat by beat
         else:

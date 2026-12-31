@@ -94,6 +94,17 @@ def test_it_may_not_be_much_longer(monkeypatch):
         assert (_run(_signal()).measurements.intervals.qt_source == "averaged") == used
 
 
+@pytest.mark.parametrize(("beats", "averaged", "used"), [(505.0, 476.0, False), (505.0, 499.0, False), (505.0, 474.0, True),
+                                                        (505.0, 501.0, True), (499.0, 480.0, True)])
+def test_a_borderline_qt_takes_no_alert_away(monkeypatch, beats, averaged, used):
+    """QTc of both (RR 0.9 s): the averaged one between 475 and 500 leaves an alert as it is."""
+    k = 0.9 ** (1 / 3)
+    real = M.qt_multilead
+    monkeypatch.setattr(M, "qt_multilead", lambda *a, **kw: (beats * k, *real(*a, **kw)[1:]))
+    monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a: (averaged * k, 0.3))
+    assert (_run(_signal()).measurements.intervals.qt_source == "averaged") == used
+
+
 @pytest.mark.parametrize("prov", [{"digitized": True}, {"lead_windows": {ln: (0.0, 10.0) for ln in LEADS}}])
 def test_photos_and_pages_are_not_asked(monkeypatch, prov):
     monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a: pytest.fail("asked"))
