@@ -389,6 +389,7 @@ def run_pipeline(
     _af_withdrawn_by_p(sig, m, norms, findings, audit)     # D393: before the pause rule, which reads the AF name
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
+    _flutter_doubted_by_net(sig, m, norms, findings, audit)   # D440 B
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -1750,6 +1751,37 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     af.confidence = min(af.confidence, 0.5)
     af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
+
+
+FLUTTER_NET_DOUBT = True        # D440 B
+FLUTTER_NET_MIN_P = 0.05        # seen records: below it 31 of 49 false flutters, nearly all a sinus tachycardia of 130-135 whose P and T
+#                                 make two waves a beat, and 6 of 154 true ones
+
+
+def _flutter_doubted_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D440 B: a flutter is worded as a possible one when the network over the 12 leads sees neither AF nor flutter. As D427:
+    wording and confidence change, the code stays, so nothing else does. Not on photos (not measured there), nor beside an AF."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    fl = findings.by_code("atrial_flutter")
+    if (not FLUTTER_NET_DOUBT or fl is None or sig.provenance.digitized or norms.get("age_group") == "pediatric"
+            or findings.codes() & ({"paced_rhythm", *_AF_CODES} | _VT_FAMILY)):
+        return
+    p = af_net_probability(sig)
+    if p is None or not p < FLUTTER_NET_MIN_P:     # NaN keeps the flutter as it is
+        return
+    hr = m.heart_rate_bpm
+    look_ru = "сверьте зубцы P в II, III, aVF, V1: один перед каждым QRS — ритм синусовый, два и больше — трепетание"
+    look_uz = "II, III, aVF, V1 da P tishchalarini solishtiring: har bir QRS oldida bitta bo'lsa — sinus ritmi, ikki va undan ko'p — titrash"
+    if hr is not None and hr > 100 and m.rhythm_regular is True:
+        fl.label_ru = f"Возможно трепетание предсердий: регулярная тахикардия {hr:.0f}/мин, синусовая вероятнее; {look_ru}"
+        fl.label_uz = f"Bo'lmachalar titrashi bo'lishi mumkin: muntazam taxikardiya {hr:.0f}/daq, sinus taxikardiyasi ehtimoli ko'proq; {look_uz}"
+    else:
+        fl.label_ru = f"Возможно трепетание предсердий: автоматически не подтверждено; {look_ru}"
+        fl.label_uz = f"Bo'lmachalar titrashi bo'lishi mumkin: avtomatik tasdiqlanmadi; {look_uz}"
+    fl.confidence = min(fl.confidence, 0.5)
+    fl.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
+    audit.append(f"[L4] flutter worded as possible: network P(AF / flutter) {p:.3f} < {FLUTTER_NET_MIN_P:g} (D440)")
 
 
 WPW_NET = True                  # D429: on by the owner's decision: on new records 15 of 27 named (7 without), 60 % were asked
