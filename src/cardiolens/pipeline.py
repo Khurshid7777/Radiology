@@ -1892,11 +1892,11 @@ def _possible_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
     audit.append(f"[L4] possible SVT / atrial tachycardia: network p={p:.2f} >= {SVT_NET_MIN_P:g} at {hr:g}/min (D431)")
 
 
-CHILD_SVT = False               # D441: two of the conditions of the acceptance were not met; on only by the owner's word
+CHILD_SVT = True                # D441, from the rate of the AHA only: an exception by the owner. Slower attacks are not named: there two of
+#                                      three names were false (AV block with the P in the T wave, slow ventricular tachycardia)
 CHILD_SVT_RATE = (220.0, 180.0)      # under a year and older: from here an even tachycardia is a probable SVT (AHA PALS)
-CHILD_SVT_SCORE = (-0.5, 0.7)        # log-odds of the two networks from that rate on and below it. Children they had not seen (tuning
-#                                      half of ZZU-pECG): 27 of 38 SVT, 10 of 12 of the fast ones, 10 of 1435 sinus tachycardias
-CHILD_SVT_INFANT_FROM = 150.0        # under a year (the norm reaches 170-180, attacks of 150-175 were seen); older: the norm of the age
+CHILD_SVT_SCORE = -0.5               # log-odds of the two networks, for a rate that already speaks for it. Children not trained on (ZZU-pECG,
+#                                      even patients): 17 of 21 SVT of that rate, 5 of 1423 sinus tachycardias, 18 of 27 names true
 CHILD_SVT_MAD = 0.1                  # evenness by the median, so that one lost or premature beat does not hide the attack
 CHILD_AF_MAD = 0.03                  # an AF named by the rules gives way only to a rhythm as even as that (of 22 children labelled AF one
 #                                      was so even, and the rules did not name it); between the two the AF stays, nothing is named. With an accessory pathway an AF
@@ -1928,13 +1928,12 @@ def _where_the_p_is(findings: FindingSet) -> None:
 
 
 def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
-    """D441: a child's even narrow tachycardia is named supraventricular by the rate for the age and two networks together. The rate
+    """D441: a child's even tachycardia from the rate of the AHA on is named supraventricular if two networks do not deny it. The rate
     rule of adults had no counterpart: none of 40 attacks of eight children, proven by an electrophysiological study, was named.
     Not on photos (not measured there). There, and where the networks are not sure, the tachycardia of that rate says what to rule
     out. Silent beside any ventricular name; its own words ask to rule a ventricular one out, for a child's may be narrow."""
     from statistics import median
 
-    from cardiolens.layer4_findings.rules import _hr_range
     from cardiolens.ml.child_svt_check import child_svt_score
 
     age, qrs, uneven, rp = sig.patient.age_years, m.intervals.qrs_ms, m.rr_mad_cv, m.r_peaks_samples or []
@@ -1943,16 +1942,12 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
     codes = findings.codes()
     if (not CHILD_SVT or norms.get("age_group") != "pediatric" or age is None or hr is None or qrs is None or not qrs < 120
             or uneven is None or uneven > CHILD_SVT_MAD or codes & (_CHILD_SVT_SILENT | _VT_FAMILY)
-            or (uneven > CHILD_AF_MAD and codes & set(_AF_CODES))):
-        return
-    fast = hr >= CHILD_SVT_RATE[0 if age < 1 else 1]
-    span = _hr_range(norms, sig.patient)
-    if not fast and (span is None or hr < (CHILD_SVT_INFANT_FROM if age < 1 else span[1])):
+            or (uneven > CHILD_AF_MAD and codes & set(_AF_CODES)) or hr < CHILD_SVT_RATE[0 if age < 1 else 1]):
         return
     z = None if sig.provenance.digitized else child_svt_score(sig, rp, age, uneven)
-    if z is None or z < CHILD_SVT_SCORE[0 if fast else 1]:
+    if z is None or z < CHILD_SVT_SCORE:
         plain = findings.by_code("sinus_tachycardia")
-        if fast and plain is not None:
+        if plain is not None:
             plain.label_ru += ("; для ребёнка это частота наджелудочковой тахикардии — исключите её: есть ли зубец P перед каждым QRS, "
                                "меняется ли частота, не начался ли приступ внезапно")
             plain.label_uz += ("; bola uchun bu supraventrikulyar taxikardiya chastotasi — uni istisno qiling: har bir QRS oldidan P bormi, "

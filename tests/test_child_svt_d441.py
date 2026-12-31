@@ -64,8 +64,8 @@ def test_an_attack_is_named(score):
 
 @pytest.mark.parametrize(("age", "rate", "z", "named"), [
     (8.0, 205.0, -0.4, True), (8.0, 205.0, -0.6, False),            # from 180 a minute on a moderate score is enough
-    (8.0, 165.0, 0.8, True), (8.0, 165.0, 0.6, False),              # below it a sure one is asked
-    (0.5, 230.0, -0.4, True), (0.5, 205.0, -0.4, False), (0.5, 205.0, 0.8, True),    # under a year the line is 220
+    (8.0, 165.0, 9.0, False),                                       # below it nothing is named, however sure (the acceptance)
+    (0.5, 230.0, -0.4, True), (0.5, 205.0, -0.4, False), (0.5, 205.0, 9.0, False),    # under a year the line is 220
     (8.0, 205.0, None, False)])
 def test_the_rate_for_the_age_sets_the_bar(score, age, rate, z, named):
     score["z"] = z
@@ -193,14 +193,15 @@ def test_what_goes_and_what_stays(score):
 
 @pytest.mark.parametrize(("kw", "named"), [
     ({"qrs": 119.0}, True), ({"qrs": 120.0}, False), ({"qrs": None}, False), ({"uneven": 0.1}, True), ({"uneven": 0.101}, False), ({"uneven": None}, False),
-    ({"rate": 181.0, "z": 0.0}, True), ({"rate": 178.0, "z": 0.0}, False), ({"rate": 112.0, "z": 0.8}, True), ({"rate": 109.0, "z": 9.0}, False),
-    ({"rate": 222.0, "age": 0.9, "z": 0.0}, True), ({"rate": 217.0, "age": 0.9, "z": 0.0}, False), ({"rate": 200.0, "age": 1.1, "z": 0.0}, True),
-    ({"rate": 152.0, "age": 0.9, "z": 0.8}, True), ({"rate": 148.0, "age": 0.9, "z": 9.0}, False),
-    ({"rate": 152.0, "age": 2.0, "z": 0.8}, True), ({"rate": 148.0, "age": 2.0, "z": 9.0}, False)])
+    ({"rate": 181.0, "z": 0.0}, True), ({"rate": 178.0, "z": 9.0}, False), ({"rate": 112.0, "z": 9.0}, False),
+    ({"rate": 222.0, "age": 0.9, "z": 0.0}, True), ({"rate": 217.0, "age": 0.9, "z": 9.0}, False), ({"rate": 200.0, "age": 1.1, "z": 0.0}, True),
+    ({"rate": 205.0, "z": -0.5}, True), ({"rate": 205.0, "z": -0.51}, False)])
 def test_the_borders(score, kw, named):
     kw = dict(kw)
     score["z"] = kw.pop("z", 3.0)
-    assert (SVT in _rule(score, **kw).codes()) == named
+    fs = _rule(score, **kw)
+    assert (SVT in fs.codes()) == named
+    assert not (kw.get("rate", 205.0) < 180 and (score["calls"] or fs.by_code(ST).label_ru != ST))      # a slower one: neither asked nor told
 
 
 @pytest.mark.parametrize(("kw", "codes", "said"), [
