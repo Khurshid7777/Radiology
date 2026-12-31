@@ -94,7 +94,8 @@ def analyze(
     # record was read, not what the heart does: nothing is to explain them (D174).
     quality = {f.code for f in findings.findings if f.group == "quality"}
     implausible = sorted(c for c in observed - explained - benign - quality - _standalone_codes()
-                         if not c.startswith("ml_suggested_"))
+                         if not c.startswith("ml_suggested_")
+                         and not (c == "sinus_pause" and "supraventricular_tachycardia" in observed))   # D441: the pause of an AF renamed
 
     # --- Critical flags come from findings the safety layer marked (TZ §10) + rules
     critical_flags = sorted({f.code for f in findings.critical()} |

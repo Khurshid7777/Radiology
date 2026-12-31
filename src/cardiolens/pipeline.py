@@ -881,7 +881,8 @@ def run_pipeline(
 
     # D195: advice from the ticked symptoms; it only ever raises urgency.
     symptoms = sig.context.symptoms or []
-    advice = advise(symptoms, sig.context.symptom_onset, findings.codes(),
+    svt_rate = any(e.feature == "child_svt_rate" for f in findings.findings for e in f.evidence)          # D441
+    advice = advise(symptoms, sig.context.symptom_onset, findings.codes() | ({"child_svt_rate"} if svt_rate else set()),
                     {f.code: _short_label(f) for f in findings.findings}) if symptoms else []
     if report.mode == "B" and set(symptoms) & ESCALATING:
         report.mode = "escalate"
@@ -890,7 +891,7 @@ def run_pipeline(
     if report.mode == "B" and "supraventricular_tachycardia" in findings.codes():
         report.mode = "escalate"
         report.escalation_reason = "суправентрикулярная тахикардия — нужен просмотр врача"
-    elif report.mode == "B" and any(e.feature == "child_svt_rate" for f in findings.findings for e in f.evidence):
+    elif report.mode == "B" and svt_rate:
         report.mode = "escalate"
         report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
     if advice:
@@ -994,7 +995,7 @@ _IRREGULARITY_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation", "a
 
 
 IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ = "Нерегулярный ритм", "Notekis ritm"
-_IRREGULAR_DEFAULT_RU = "Нерегулярный ритм (исключить ФП)"
+_IRREGULAR_DEFAULT_RU, _IRREGULAR_DEFAULT_UZ = "Нерегулярный ритм (исключить ФП)", "Notekis ritm (BF ni istisno qilish)"
 # D390: AF / flutter already named — "(rule out AF)" next to them contradicts the report. Ectopy, sinus arrhythmia,
 # pauses or AV blocks do NOT rule AF out (review: 20 PTB-XL records with a missed AF lost the hint) — not here.
 _IRREGULARITY_EXPLAINED = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
@@ -1953,10 +1954,15 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
             plain.label_uz += ("; bola uchun bu supraventrikulyar taxikardiya chastotasi — uni istisno qiling: har bir QRS oldidan P bormi, "
                                "chastota o'zgaradimi, xuruj to'satdan boshlanmaganmi")
             plain.evidence.append(Evidence(feature="child_svt_rate", value="yes"))
-            audit.append(f"[L4] tachycardia of {hr:g}/min at {age:g} y: the rate of an SVT, the reader is told (D441)")
+            audit.append(f"[L4] tachycardia of {hr:g}/min at {age:g} y: the rate of an SVT, the reader is told; networks "
+                         + ("not asked (photo)" if sig.provenance.digitized else "gave no answer" if z is None else f"{z:.2f}") + " (D441)")
         return
     dropped = codes & _CHILD_SVT_REPLACES
     findings.findings = [f for f in findings.findings if f.code not in dropped]
+    # the spread by the median does not see a part under half of the record: an AF taken away stays a question (review)
+    uneven_line = findings.by_code("irregular_rhythm")
+    if dropped & set(_AF_CODES) and uneven_line is not None and "atrial_flutter" not in codes and uneven_line.label_ru == IRREGULAR_PLAIN_RU:
+        uneven_line.label_ru, uneven_line.label_uz = _IRREGULAR_DEFAULT_RU, _IRREGULAR_DEFAULT_UZ
     pause = findings.by_code("rr_pause_af")
     if pause is not None and "atrial_flutter" not in codes:      # no AF any more: the pause itself stays, whatever the rhythm
         ms = next((e.value for e in pause.evidence if e.feature == "max_rr_ms"), None)

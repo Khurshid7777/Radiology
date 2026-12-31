@@ -195,6 +195,8 @@ def test_what_goes_and_what_stays(score):
     ({"qrs": 119.0}, True), ({"qrs": 120.0}, False), ({"qrs": None}, False), ({"uneven": 0.1}, True), ({"uneven": 0.101}, False), ({"uneven": None}, False),
     ({"rate": 181.0, "z": 0.0}, True), ({"rate": 178.0, "z": 9.0}, False), ({"rate": 112.0, "z": 9.0}, False),
     ({"rate": 222.0, "age": 0.9, "z": 0.0}, True), ({"rate": 217.0, "age": 0.9, "z": 9.0}, False), ({"rate": 200.0, "age": 1.1, "z": 0.0}, True),
+    ({"rate": 30000 / 166}, True), ({"rate": 30000 / 167, "z": 9.0}, False),                             # 180.7 and 179.6
+    ({"rate": 30000 / 136, "age": 0.9}, True), ({"rate": 30000 / 137, "age": 0.9, "z": 9.0}, False),    # 220.6 and 219.0
     ({"rate": 205.0, "z": -0.5}, True), ({"rate": 205.0, "z": -0.51}, False)])
 def test_the_borders(score, kw, named):
     kw = dict(kw)
@@ -289,6 +291,7 @@ def test_a_long_record_is_read_by_its_first_forty_seconds():
     a, b = _child(190.0, seconds=80.0), _child(190.0, seconds=80.0)
     b.signal[:, 21000:] = np.random.default_rng(2).normal(0, 300, (12, 19000))
     rp = [int(k * 500) for k in np.arange(0.3, 39, 60 / 190.0)]
+    assert N.child_svt_score(a, rp, 8.0, 0.01) is not None
     assert N.child_svt_score(a, rp, 8.0, 0.01) == pytest.approx(N.child_svt_score(b, rp, 8.0, 0.01), abs=0.02)
 
 
@@ -363,3 +366,48 @@ def test_the_score():
     near = [row(300 + i, ["Sinus tachycardia", "Ectopic atrial tachycardia, unifocal"], True) for i in range(3)]
     assert ok(svt + sinus + normal + near)                                                                             # not counted as sinus
     assert not s.score(svt + sinus + normal, lei, adults, n + 1, 5, 20)["accepted"] and not s.score(svt + sinus + normal, lei, adults, n, 5, 21)["accepted"]
+
+
+def test_an_af_taken_away_stays_a_question(score):
+    """Review: an attack that turns into an AF for under half of the record has an even median."""
+    from cardiolens.contracts.findings import Finding, FindingSet
+
+    def uneven(codes):
+        fs = FindingSet(findings=[Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.7) for c in codes])
+        fs.findings.append(Finding(code="irregular_rhythm", group="rhythm", label_ru=P.IRREGULAR_PLAIN_RU, label_uz=P.IRREGULAR_PLAIN_UZ, confidence=0.6))
+        P._child_svt(_child(), _M(205.0), PEDIATRIC, fs, [])
+        assert SVT in fs.codes()
+        return fs.by_code("irregular_rhythm")
+    for af in ("atrial_fibrillation", "possible_atrial_fibrillation"):
+        assert "исключить ФП" in uneven([af]).label_ru and "BF ni istisno" in uneven([af]).label_uz
+    assert "ФП" not in uneven([ST]).label_ru and "ФП" not in uneven(["atrial_fibrillation", "atrial_flutter"]).label_ru
+
+
+def test_the_pause_beside_an_attack_is_no_artefact():
+    from cardiolens.contracts.findings import Finding, FindingSet
+    from cardiolens.layer5_causal.engine import _standalone_codes, analyze
+
+    def flags(*codes):
+        fs = FindingSet(findings=[Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.7) for c in codes])
+        return analyze(fs, P.load_rule_base()).implausible_flags
+    assert flags(SVT, "sinus_pause") == [] and flags("sinus_pause") == ["sinus_pause"] and "sinus_pause" not in _standalone_codes()
+
+
+@pytest.mark.parametrize("photo", [False, True])
+def test_palpitations_are_not_told_there_is_no_arrhythmia(score, photo):
+    score["z"] = -3.0
+    s = _child(205.0)
+    s.provenance.digitized, s.context.symptoms = photo, ["palpitations"]
+    r = P.run_pipeline(s, mode="A")
+    said = str(r.symptom_advice)
+    assert "исключите её" in r.findings.by_code(ST).label_ru and "аритмии нет" not in said and "как при наджелудочковой тахикардии" in said
+
+
+def test_networks_without_an_answer_are_told_apart(score, monkeypatch, caplog):
+    for z, said in ((None, "gave no answer"), (-3.0, "networks -3.00")):
+        score["z"] = z
+        assert said in str(_run(_child(205.0)).audit_log)
+    monkeypatch.undo()
+    monkeypatch.setattr(N, "median_beats", lambda *a, **k: 1 / 0)
+    assert N.child_svt_score(_child(190.0), [int(k * 500) for k in np.arange(0.3, 9.8, 60 / 190.0)], 8.0, 0.01) is None
+    assert "ZeroDivisionError" in caplog.text

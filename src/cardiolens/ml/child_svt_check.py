@@ -8,6 +8,7 @@ files nothing is named.
 """
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from cardiolens.ml import junction_check as beat
 from cardiolens.ml.af_check import network_input
 from cardiolens.ml.wpw_check import median_beats
 
+log = logging.getLogger(__name__)
 FOLDER = Path(__file__).resolve().parents[3] / "models" / "child_svt_check"
 WINDOWS = 4          # the first 40 s: a longer recording may hold the end of an attack
 RATE_ROW = 36        # of the beats' input
@@ -59,7 +61,8 @@ def child_svt_score(sig, r_peaks, age_years: float, uneven: float) -> float | No
         return None
     try:
         return _score(sig, r_peaks, age_years, uneven, long, beats)
-    except Exception:                    # an odd record: nothing named, the analysis goes on
+    except Exception as e:               # an odd record: nothing named, the analysis goes on, but not unseen
+        log.warning("child_svt_check gave no answer: %s", type(e).__name__)
         return None
 
 
