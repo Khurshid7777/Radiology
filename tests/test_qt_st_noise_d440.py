@@ -1,0 +1,150 @@
+"""D440 C: under an artefact QT is read off the averaged beat, and a STEMI alert says that the recording is noisy."""
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+import pytest
+
+import cardiolens.pipeline as P
+from cardiolens.contracts.features import Measurements, Morphology, STMeasurement
+from cardiolens.contracts.findings import Evidence, Finding, FindingSet
+from cardiolens.contracts.signal import SignalRepresentation
+from cardiolens.layer3_measure import delineation as DL
+from cardiolens.safety.critical import scan_critical
+
+M = sys.modules["cardiolens.layer3_measure.measure"]
+LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
+QRS = np.array([500, 900, 400, -700, 50, 650, -500, -800, 500, 900, 900, 700.0])
+RR = 0.9
+BEATS = np.arange(0.5, 9.9, RR)
+
+
+def _signal(t_peak=0.27, wander=0.0, noise=4.0, st=0.0, seed=1):
+    """QT = t_peak + about 2 sigma of the T wave after the onset (QRS onset 0.04 s before R)."""
+    t = np.arange(5000) / 500
+    r = np.random.default_rng(seed)
+    v = r.normal(0, noise, (12, 5000))
+    for b in BEATS:
+        v += np.outer(QRS, np.exp(-0.5 * ((t - b) / 0.012) ** 2)) + np.outer(np.abs(QRS) * 0.35, np.exp(-0.5 * ((t - b - t_peak) / 0.035) ** 2))
+        v += np.outer(st * np.isin(LEADS, ["II", "III", "aVF"]), ((t > b + 0.04) & (t < b + t_peak)).astype(float))
+    if wander:
+        e = sum(np.sin(2 * np.pi * f * t + r.uniform(0, 6)) for f in (0.35, 0.6, 0.9, 1.3)) * wander        # the leg electrode
+        v += np.outer([0, 1, 1, -0.5, -0.5, 1, *[-1 / 3] * 6], e)
+    return v
+
+
+def _run(v, age=60, **prov):
+    sig = SignalRepresentation(signal=v.astype(np.float32), sampling_rate_hz=500.0, lead_names=list(LEADS), duration_s=10.0, source="wfdb")
+    sig.patient.age_years = age
+    for k, a in prov.items():
+        setattr(sig.provenance, k, a)
+    return P.run_pipeline(sig, mode="A")
+
+
+def _averaged(v, fs=500.0, on=None, off=None):
+    on = BEATS * fs - 0.04 * fs if on is None else on
+    off = BEATS * fs + 0.04 * fs if off is None else off
+    return DL.qt_of_averaged_beat(v, on, off, RR, fs)
+
+
+def test_a_clean_record_is_measured_as_before(monkeypatch):
+    on = _run(_signal())
+    monkeypatch.setattr(M, "QT_AVERAGED", False)
+    off = _run(_signal())
+    assert on.measurements.intervals.qt_source == "tangent"
+    assert on.measurements.model_dump_json() == off.measurements.model_dump_json()
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_wander_does_not_move_the_averaged_qt(seed):
+    clean, quiet = _averaged(_signal(seed=seed))
+    noisy, loud = _averaged(_signal(wander=120.0, seed=seed))
+    assert abs(noisy - clean) <= 20 and quiet < 0.05 < loud and DL.QT_NOISY == 0.1
+
+
+def test_it_is_nearer_the_truth_than_beat_by_beat(monkeypatch):
+    truth = _run(_signal()).measurements.intervals.qt_ms
+    err = {}
+    for on in (True, False):
+        monkeypatch.setattr(M, "QT_AVERAGED", on)
+        runs = [_run(_signal(wander=160.0, seed=s)).measurements.intervals for s in range(6)]
+        err[on] = float(np.mean([abs(i.qt_ms - truth) for i in runs]))
+        assert any(i.qt_source == "averaged" for i in runs) == on
+    assert err[True] < 0.7 * err[False]
+
+
+def test_a_long_qt_stays_long_under_wander():
+    clean, _ = _averaged(_signal(t_peak=0.45))
+    noisy, _ = _averaged(_signal(t_peak=0.45, wander=120.0))
+    assert clean > 500 and abs(noisy - clean) <= 25
+
+
+@pytest.mark.parametrize(("averaged", "noise", "used"), [(400.0, 0.2, True), (400.0, 0.1, False), (None, 0.5, False), (400.0, None, False)])
+def test_when_it_is_used(monkeypatch, averaged, noise, used):
+    monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a: (averaged, noise))
+    i = _run(_signal()).measurements.intervals
+    assert (i.qt_source == "averaged") == used and (i.qt_ms == 400.0) == used
+
+
+def test_it_may_not_be_much_longer(monkeypatch):
+    qt = _run(_signal()).measurements.intervals.qt_ms
+    for more, used in ((80.0, True), (81.0, False), (-200.0, True)):
+        monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a, z=more: (qt + z, 0.3))
+        assert (_run(_signal()).measurements.intervals.qt_source == "averaged") == used
+
+
+@pytest.mark.parametrize("prov", [{"digitized": True}, {"lead_windows": {ln: (0.0, 10.0) for ln in LEADS}}])
+def test_photos_and_pages_are_not_asked(monkeypatch, prov):
+    monkeypatch.setattr(M, "qt_of_averaged_beat", lambda *a: pytest.fail("asked"))
+    _run(_signal(), **prov)
+
+
+def test_what_cannot_be_averaged():
+    v = _signal()
+    few = BEATS[:4] * 500
+    assert _averaged(v, on=few - 20, off=few + 20) == (None, None)
+    assert _averaged(np.zeros((12, 5000))) == (None, None)
+    nan = BEATS * 500 - 20
+    nan[3] = np.nan
+    assert _averaged(v, on=nan)[0] == pytest.approx(_averaged(v)[0], abs=6)
+    short, _ = _averaged(_signal(t_peak=0.13))                                    # a wave 0.13 s after R is no T wave
+    assert short is None
+
+
+def _st(errors, j=200.0, leads="II,III,aVF", ev=(), digitized=False):
+    fs = FindingSet(findings=[Finding(code="st_elevation", group="ischemia", label_ru="Элевация ST", label_uz="ST", confidence=0.8,
+                                      evidence=[Evidence(feature="leads", value=leads), *ev])])
+    m = Measurements(morphology=Morphology(st=[STMeasurement(lead=ln, j_point_uv=j, j_error_uv=e) for ln, e in zip(leads.split(","), errors, strict=True)]))
+    sig = SignalRepresentation(signal=np.zeros((1, 10), dtype=np.float32), sampling_rate_hz=500.0, lead_names=["II"], duration_s=0.02, source="wfdb")
+    sig.provenance.digitized = digitized
+    audit: list[str] = []
+    P._st_noise_words(sig, m, fs, audit)
+    return fs, m, audit
+
+
+@pytest.mark.parametrize(("errors", "said"), [((60, 60, 60), True), ((60, 41, 10), True), ((40, 40, 40), False), ((60, 10, 10), False),
+                                              ((None, None, None), False), ((None, 60, 60), True)])
+def test_the_words_come_with_the_scatter(errors, said):
+    fs, m, audit = _st(errors)
+    f = fs.findings[0]
+    assert ("сразу повторите ЭКГ" in f.label_ru) == ("darhol takrorlang" in f.label_uz) == bool(audit) == said and f.code == "st_elevation"
+    alert = scan_critical(fs, m).alerts
+    assert [a.code for a in alert] == ["st_elevation"] and ("сразу повторите ЭКГ" in alert[0].label_ru) == said
+    assert ("darhol takrorlang" in alert[0].label_uz) == said
+
+
+def test_no_words_on_photos_without_an_elevation_or_switched_off(monkeypatch):
+    assert not _st((60, 60, 60), digitized=True)[2] and not _st((60, 60, 60), j=-100.0)[2]
+    fs = FindingSet(findings=[])
+    P._st_noise_words(None, None, fs, [])
+    monkeypatch.setattr(P, "ST_NOISE_WORDS", False)
+    assert not _st((60, 60, 60))[2]
+
+
+def test_the_error_is_measured():
+    quiet, loud = (_run(_signal(st=250.0, wander=w)) for w in (0.0, 150.0))
+    e = [next(s.j_error_uv for s in r.measurements.morphology.st if s.lead == "II") for r in (quiet, loud)]
+    assert e[0] < 10 and e[1] > 30
+    assert M._error_of_median([1.0, 2.0]) is None and M._error_of_median([5.0] * 9) == 0
+    assert M._error_of_median(list(np.random.default_rng(0).normal(0, 100, 400))) == pytest.approx(1.2533 * 100 / 20, rel=0.2)

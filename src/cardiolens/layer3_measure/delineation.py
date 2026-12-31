@@ -382,3 +382,55 @@ def qt_multilead(
     target = float(np.percentile([q for q, _, _ in per_lead], T_LEAD_AGGREGATE_PERCENTILE))
     _, name, offs = min(per_lead, key=lambda t: abs(t[0] - target))
     return round(target, 1), name, offs
+
+
+# --- QT under an artefact (D440 C) -----------------------------------------------
+# The tangent is laid on every beat from a level read off 40 ms before its QRS; a wander or a moving electrode shifts that level, and
+# "QTc 500, risk of TdP" was said of one noisy sinus rhythm in twelve. Here the line through the PR segments is taken off, the beats
+# are averaged and the leads joined into one curve, each weighed by its own noise: with recorded artefacts the error of nine records
+# in ten fell from 108 to 34 ms.
+QT_NOISY = 0.1                # the error of the averaged beat, a share of the T wave (median of the leads): from here on
+QT_AVERAGED_BIAS_MS = 9.0     # one curve of all leads ends with the middle one, the site's QT is the 75th percentile of the leads
+QT_AVERAGED_MIN_BEATS = 5
+QT_AVERAGED_MIN_QTC = 350.0   # ms, Fridericia: a shorter one is not a T wave but a saw tooth of a flutter (Georgia E02423): not used
+QT_LEAST_NOISE_UV = 3.0
+QT_AVERAGED_LONGER_MS = 80.0  # it may not be longer than the beat-by-beat one by more: one spoilt lead (Chapman JS28776: 383 -> 626)
+
+
+def qt_of_averaged_beat(signal: np.ndarray, qrs_on: np.ndarray, qrs_off: np.ndarray, rr_s: float, fs: float
+                        ) -> tuple[float | None, float | None]:
+    """(QT in ms, noise as a share of the T wave); None where it cannot be told."""
+    from scipy.interpolate import PchipInterpolator
+
+    ok = np.isfinite(qrs_on) & np.isfinite(qrs_off)
+    ok[ok] &= qrs_off[ok] > qrs_on[ok]
+    on, off = np.asarray(qrs_on)[ok].astype(int), np.asarray(qrs_off)[ok].astype(int)
+    x, lo, hi = np.nan_to_num(np.asarray(signal, dtype=np.float64)), int(0.05 * fs), int(0.01 * fs)
+    before, after = int(0.1 * fs), int(min(0.7, 0.95 * rr_s) * fs)
+    at = np.unique(on[on >= lo])
+    whole = [int(o) for o in on if o >= before and o + after <= x.shape[1]]
+    if len(whole) < QT_AVERAGED_MIN_BEATS or len(at) < 2:
+        return None, None
+    level = np.stack([np.median(x[:, o - lo:o - hi], axis=1) for o in at], axis=1)
+    middle = at - (lo + hi) / 2
+    x = x - PchipInterpolator(middle, level, axis=1)(np.clip(np.arange(x.shape[1]), middle[0], middle[-1]))
+    beats = np.stack([x[:, o - before:o + after] for o in whole])
+    beat = np.median(beats, axis=0)
+    error = 1.2533 * 1.4826 * np.median(np.abs(beats - beat), axis=0) / np.sqrt(len(beats))
+    end = before + float(np.median(off - on))
+    st_t = slice(int(end + 0.04 * fs), beat.shape[1])
+    if st_t.stop - st_t.start < int(0.05 * fs):
+        return None, None
+    height, noise = np.abs(beat[:, st_t]).max(axis=1), np.median(error[:, st_t], axis=1)
+    seen = height >= T_MIN_AMP_UV
+    if not seen.any():
+        return None, None
+    beat = beat - np.median(beat[:, before - lo:before - hi], axis=1, keepdims=True)
+    curve = np.sqrt((beat ** 2 / np.maximum(noise, QT_LEAST_NOISE_UV)[:, None] ** 2).sum(axis=0))
+    curve = curve - np.median(curve[before - lo:before - hi])
+    curve *= 10 * T_MIN_AMP_UV / max(float(np.abs(curve[st_t]).max()), 1e-9)          # of no unit: its height is not judged
+    t = t_offset_tangent(np.concatenate([curve, np.zeros(int(0.3 * fs))]), before, end, rr_s, fs)
+    qt = None if t is None else round((t - before) / fs * 1000.0 + QT_AVERAGED_BIAS_MS, 1)
+    if qt is not None and qt / rr_s ** (1 / 3) < QT_AVERAGED_MIN_QTC:
+        qt = None
+    return qt, float(np.median(noise[seen] / height[seen]))

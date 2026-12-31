@@ -37,9 +37,12 @@ from cardiolens.layer3_measure.atrial import (
 from cardiolens.layer3_measure.delineation import (
     P_ONSET_MIN_FRACTION,
     P_ONSET_MIN_UV,
+    QT_AVERAGED_LONGER_MS,
+    QT_NOISY,
     envelope_floor,
     qrs_bounds_envelope,
     qt_multilead,
+    qt_of_averaged_beat,
     refine_p_onsets,
     spatial_velocity,
     terminal_qrs_sign,
@@ -734,6 +737,8 @@ def _beats_by_vote(signal: np.ndarray, rpeaks: np.ndarray, fs: float, nk,
         ok = spread(merged) <= spread(old) - VOTE_EVENER
     return (merged, len(new)) if ok else (rpeaks, 0)
 
+
+QT_AVERAGED = True            # D440 C
 
 NOISY_BEATS = True            # D440
 NOISE_BAND_HZ = (8.0, 25.0)   # the QRS band, and its level over NOISE_LEVEL_S
@@ -1827,6 +1832,11 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         if qt_tan is not None:
             qt_ms, qt_source = qt_tan, "tangent"
             t_off = t_off_tan
+            if QT_AVERAGED and not digitised and not page_windows:
+                averaged, noise = qt_of_averaged_beat(sig.signal, qrs_on, qrs_off, float(np.median(np.diff(rpeaks))) / fs, fs)
+                if averaged is not None and noise is not None and noise > QT_NOISY and averaged - qt_tan <= QT_AVERAGED_LONGER_MS:
+                    m.notes.append(f"QT {averaged:g} ms from the averaged beat, {qt_tan:g} beat by beat: noise {noise:.2f} of the T wave (D440)")
+                    qt_ms, qt_source = averaged, "averaged"
         else:
             qt_list = ([t_off[i] - qrs_on[i] for i in range(n_beats)
                         if np.isfinite(t_off[i]) and np.isfinite(qrs_on[i])]
@@ -2231,6 +2241,14 @@ def _limb_qrs_amplitude(sig: SignalRepresentation, rpeaks: np.ndarray, fs: float
     return round(float(np.median(per_lead)), 1) if per_lead else None
 
 
+def _error_of_median(values: list) -> float | None:
+    """The standard error of the median of the beats, from their scatter."""
+    if len(values) < 3:
+        return None
+    v = np.asarray(values, dtype=float)
+    return round(1.2533 * 1.4826 * float(np.median(np.abs(v - np.median(v)))) / np.sqrt(len(v)), 1)
+
+
 def _measure_st(
     sig: SignalRepresentation,
     rpeaks: np.ndarray,
@@ -2294,6 +2312,7 @@ def _measure_st(
                 qrs_net_uv=round(_qrs_amplitude(row, rpeaks[mk] if mk.any() else rpeaks, fs), 1),
                 s_depth_uv=round(float(np.median(s_vals)), 1) if s_vals else None,
                 r_height_uv=round(float(np.median(r_vals)), 1) if r_vals else None,
+                j_error_uv=_error_of_median(j_vals),
             )
         )
     m.morphology.st = st_list
