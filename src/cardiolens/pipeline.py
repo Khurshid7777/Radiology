@@ -729,6 +729,7 @@ def run_pipeline(
     if not (no_ecg or bad_units):
         _child_svt(sig, m, norms, findings, audit)       # D441: after the VF gate, which silences it
         _where_the_p_is(findings)
+        _child_wide_tachycardia(sig, m, norms, findings, audit)      # D442: after the SVT, whose own words ask for a VT
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
         if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
@@ -894,6 +895,9 @@ def run_pipeline(
     elif report.mode == "B" and svt_rate:
         report.mode = "escalate"
         report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
+    elif report.mode == "B" and "wide_qrs_tachycardia" in findings.codes():      # D442: its words say "urgently to a doctor"
+        report.mode = "escalate"
+        report.escalation_reason = "тахикардия с широкими QRS — нужен просмотр врача"
     if advice:
         audit.append(f"[symptoms] {symptoms} onset={sig.context.symptom_onset} advice={len(advice)}")
 
@@ -1988,6 +1992,50 @@ def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> N
         evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:g}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
                   Evidence(feature="child_svt_score", value=f"{z:.2f}")], confidence=0.6))
     audit.append(f"[L4] SVT of a child: {hr:g}/min at {age:g} y, networks {z:.2f}; replaced {sorted(dropped)} (D441)")
+
+
+CHILD_WIDE = True               # D442
+_CHILD_WIDE_SILENT = _VT_FAMILY | {"supraventricular_tachycardia", "atrial_flutter", "paced_rhythm", "pacemaker_said",
+                                   "poor_quality_signal", "rhythm_unread"}
+_CHILD_WIDE_REPLACES = frozenset({"sinus_tachycardia", "sinus_rhythm", "sinus_arrhythmia", "first_degree_av_block", "pr_borderline",
+                                  "short_pr"})          # read off a P that is not seen
+
+
+def _child_wide_tachycardia(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D442: D252 and D364 for a child by the child's own norms: a rate above the age's with a QRS of a block and no P in most
+    diastoles is "urgent, rule out VT", not a sinus tachycardia; beside an AF the same is asked and the AF stays. No red alert is
+    added or taken away. Unlike D252 a "conducted P" does not excuse: in 11 of 19 such VT of children a wave passed for one."""
+    from statistics import median
+
+    from cardiolens.layer4_findings.rules import _p_in_diastole
+
+    codes, rp = findings.codes(), m.r_peaks_samples or []
+    hr, qrs, span = m.heart_rate_bpm, m.intervals.qrs_ms, _hr_range(norms, sig.patient)
+    if (not CHILD_WIDE or norms.get("age_group") != "pediatric" or sig.patient.age_years is None or hr is None or qrs is None
+            or span is None or len(rp) < 3 or codes & _CHILD_WIDE_SILENT
+            or qrs < (norms.get("intervals_ms", {}).get("qrs_bbb") or 110)
+            or not min(hr, 60.0 * sig.sampling_rate_hz / max(1.0, median(b - a for a, b in pairwise(rp)))) > span[1]):
+        return
+    af = bool(codes & set(_AF_CODES))
+    if not af and _p_in_diastole(sig, m):
+        return
+    if af:
+        ru = (f"Нерегулярная тахикардия с широкими для ребёнка QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс): ФП с блокадой ножки или "
+              f"предвозбуждением либо желудочковая тахикардия — срочно покажите врачу, исключите ЖТ")
+        uz = (f"Bola uchun keng QRS li notekis taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms): oyoqcha blokadasi yoki preeksitatsiya "
+              f"(WPW) bilan BF yoki qorincha taxikardiyasi — zudlik bilan shifokorga ko'rsating, qorincha taxikardiyasini istisno qiling")
+    else:
+        ru = (f"Тахикардия с широкими для ребёнка QRS (ЧСС {hr:.0f}/мин, QRS {qrs:.0f} мс) — срочно покажите врачу: исключите "
+              f"желудочковую тахикардию")
+        uz = (f"Bola uchun keng QRS li taxikardiya (YUT {hr:.0f}/daq, QRS {qrs:.0f} ms) — zudlik bilan shifokorga ko'rsating: "
+              f"qorincha taxikardiyasini istisno qiling")
+    dropped = set() if af else codes & _CHILD_WIDE_REPLACES
+    findings.findings = [f for f in findings.findings if f.code not in dropped]
+    findings.findings.append(Finding(
+        code="wide_qrs_tachycardia", group="rhythm", label_ru=ru, label_uz=uz,
+        evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:.0f}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
+                  Evidence(feature="urgent", value="yes"), Evidence(feature="child_wide", value="af" if af else "no_p")], confidence=0.6))
+    audit.append(f"[L4] a child's tachycardia of {hr:.0f}/min with QRS {qrs:.0f} ms: urgent, rule out VT; replaced {sorted(dropped)} (D442)")
 
 
 UNREAD_ALERT = True             # D435
