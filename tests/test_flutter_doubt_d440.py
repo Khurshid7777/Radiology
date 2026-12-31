@@ -16,11 +16,13 @@ LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V
 SURE = "Трепетание предсердий, вероятно с проведением 2:1 (регулярный ритм 134/мин, волны трепетания)"
 
 
-def _run(monkeypatch, p, extra=(), hr=134.0, regular=True, digitized=False, norms=None, confidence=0.6):
+def _run(monkeypatch, p, extra=(), hr=134.0, regular=True, digitized=False, norms=None, confidence=0.6,
+         age=60, seconds=10.0, leads=LEADS):
     monkeypatch.setattr(A, "af_net_probability", lambda sig: p)
     fs = FindingSet(findings=[Finding(code="atrial_flutter", group="rhythm", label_ru=SURE, label_uz="x", confidence=confidence),
                               *(Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.7) for c in extra)])
-    sig = SimpleNamespace(provenance=SimpleNamespace(digitized=digitized))
+    sig = SimpleNamespace(provenance=SimpleNamespace(digitized=digitized), patient=SimpleNamespace(age_years=age), duration_s=seconds,
+                          lead_names=list(leads))
     audit: list[str] = []
     P._flutter_doubted_by_net(sig, SimpleNamespace(heart_rate_bpm=hr, rhythm_regular=regular), norms or {}, fs, audit)
     return fs, audit
@@ -30,7 +32,7 @@ def test_a_regular_tachycardia_is_sinus_rather_than_flutter(monkeypatch):
     fs, audit = _run(monkeypatch, 0.02)
     f = fs.findings[0]
     assert f.code == "atrial_flutter" and f.confidence == 0.5 and [(e.feature, e.value) for e in f.evidence] == [("af_net_p", "0.020")]
-    assert f.label_ru.startswith("Возможно трепетание предсердий: регулярная тахикардия 134/мин, синусовая вероятнее;")
+    assert f.label_ru.startswith("Возможно трепетание предсердий: регулярная тахикардия 134/мин, синусовая вероятнее, но трепетание 2:1 не исключено")
     assert "bo'lishi mumkin" in f.label_uz and "134/daq" in f.label_uz and "D440" in audit[0]
     assert _run(monkeypatch, 0.02, confidence=0.3)[0].findings[0].confidence == 0.3
 
@@ -38,7 +40,7 @@ def test_a_regular_tachycardia_is_sinus_rather_than_flutter(monkeypatch):
 @pytest.mark.parametrize(("hr", "regular"), [(None, True), (100.0, True), (134.0, False), (134.0, None)])
 def test_without_a_regular_tachycardia_nothing_is_said_of_sinus(monkeypatch, hr, regular):
     f = _run(monkeypatch, 0.02, hr=hr, regular=regular)[0].findings[0]
-    assert f.label_ru.startswith("Возможно трепетание предсердий: автоматически не подтверждено;") and "вероятнее" not in f.label_ru
+    assert f.label_ru.startswith("Возможно трепетание предсердий: автоматически не подтверждено, проверьте") and "вероятнее" not in f.label_ru
     assert "tasdiqlanmadi" in f.label_uz
 
 
@@ -54,6 +56,28 @@ def test_a_flutter_the_network_sees_or_no_answer(monkeypatch, p):
 def test_where_it_does_not_speak(monkeypatch, kw):
     fs, audit = _run(monkeypatch, 0.01, **kw)
     assert fs.findings[0].label_ru == SURE and not audit
+
+
+@pytest.mark.parametrize(("hr", "age", "speaks"), [(150.0, 60, True), (151.0, 60, False), (150.0, None, True), (163.0, 74, False),
+                                                   (140.0, 85, False), (135.0, 85, True), (136.0, 85, False)])
+def test_a_rate_no_sinus_node_reaches_keeps_the_flutter(monkeypatch, hr, age, speaks):
+    """Review: "sinus rather" was said of two true flutters at 163 and 167 a minute, aged 74 and 85."""
+    fs, audit = _run(monkeypatch, 0.01, hr=hr, age=age)
+    assert bool(audit) == speaks and (fs.findings[0].label_ru == SURE) != speaks
+
+
+@pytest.mark.parametrize("kw", [{"seconds": 4.0}, {"leads": ["II"]}, {"leads": LEADS[:6]}, {"leads": ["II", "aVF", "V1"]}])
+def test_too_little_to_look_at(monkeypatch, kw):
+    assert not _run(monkeypatch, 0.01, **kw)[1]
+    assert _run(monkeypatch, 0.01, leads=["ii", "III", "AVF", "v1"], seconds=5.0)[1]
+
+
+@pytest.mark.parametrize(("hr", "regular"), [(134.0, True), (80.0, True)])
+def test_one_p_wave_is_not_called_a_sinus_rhythm(monkeypatch, hr, regular):
+    """In a 2:1 flutter the second wave hides in the QRS or on the T: "one P before each QRS is sinus" would send the doctor wrong."""
+    f = _run(monkeypatch, 0.01, hr=hr, regular=regular)[0].findings[0]
+    assert "ритм синусовый" not in f.label_ru and "sinus ritmi" not in f.label_uz and "скрыт" in f.label_ru and "yashiringan" in f.label_uz
+    assert ("трепетание не исключает" in f.label_ru) == ("istisno qilmaydi" in f.label_uz) == (hr > 100)
 
 
 def test_switched_off_and_without_a_flutter(monkeypatch):

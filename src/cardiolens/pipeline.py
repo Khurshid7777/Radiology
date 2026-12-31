@@ -1756,29 +1756,42 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 FLUTTER_NET_DOUBT = True        # D440 B
 FLUTTER_NET_MIN_P = 0.05        # seen records: below it 31 of 49 false flutters, nearly all a sinus tachycardia of 130-135 whose P and T
 #                                 make two waves a beat, and 6 of 154 true ones
+FLUTTER_SINUS_MAX_BPM = 150.0   # a faster rhythm, or one over 220 - age, is hardly a sinus one: the flutter stays as it is (review: said
+#                                 at 163 and 167 a minute of two true ones; no false one was that fast)
+FLUTTER_NET_MIN_S = 4.9         # of five seconds: all four seen false ones were rightly doubted, but true ones cut to five are doubted more often (7 %)
+FLUTTER_LOOK_AT = frozenset({"II", "III", "AVF", "V1"})
 
 
 def _flutter_doubted_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D440 B: a flutter is worded as a possible one when the network over the 12 leads sees neither AF nor flutter. As D427:
-    wording and confidence change, the code stays, so nothing else does. Not on photos (not measured there), nor beside an AF."""
+    wording and confidence change, the code stays, so nothing else does. Not on photos (not measured there), nor beside an AF.
+    The text must not say that one P before each QRS is a sinus rhythm: in a 2:1 flutter the second wave hides in the QRS or the T."""
     from cardiolens.ml.af_check import af_net_probability
 
     fl = findings.by_code("atrial_flutter")
     if (not FLUTTER_NET_DOUBT or fl is None or sig.provenance.digitized or norms.get("age_group") == "pediatric"
             or findings.codes() & ({"paced_rhythm", *_AF_CODES} | _VT_FAMILY)):
         return
+    hr, age = m.heart_rate_bpm, sig.patient.age_years
+    if (hr is not None and hr > min(FLUTTER_SINUS_MAX_BPM, 220.0 - (age or 0)) or sig.duration_s < FLUTTER_NET_MIN_S
+            or not {ln.upper() for ln in sig.lead_names} >= FLUTTER_LOOK_AT):
+        return
     p = af_net_probability(sig)
     if p is None or not p < FLUTTER_NET_MIN_P:     # NaN keeps the flutter as it is
         return
-    hr = m.heart_rate_bpm
-    look_ru = "сверьте зубцы P в II, III, aVF, V1: один перед каждым QRS — ритм синусовый, два и больше — трепетание"
-    look_uz = "II, III, aVF, V1 da P tishchalarini solishtiring: har bir QRS oldida bitta bo'lsa — sinus ritmi, ikki va undan ko'p — titrash"
     if hr is not None and hr > 100 and m.rhythm_regular is True:
-        fl.label_ru = f"Возможно трепетание предсердий: регулярная тахикардия {hr:.0f}/мин, синусовая вероятнее; {look_ru}"
-        fl.label_uz = f"Bo'lmachalar titrashi bo'lishi mumkin: muntazam taxikardiya {hr:.0f}/daq, sinus taxikardiyasi ehtimoli ko'proq; {look_uz}"
+        fl.label_ru = (f"Возможно трепетание предсердий: регулярная тахикардия {hr:.0f}/мин, синусовая вероятнее, но трепетание 2:1 не "
+                       "исключено; в II, III, aVF, V1 ищите вторую волну, скрытую в QRS или на T, — один видимый зубец P трепетание не "
+                       "исключает; возможна и предсердная или другая наджелудочковая тахикардия")
+        fl.label_uz = (f"Bo'lmachalar titrashi bo'lishi mumkin: muntazam taxikardiya {hr:.0f}/daq, sinus taxikardiyasi ehtimoli ko'proq, "
+                       "lekin 2:1 titrash istisno qilinmagan; II, III, aVF, V1 da QRS yoki T ichida yashiringan ikkinchi to'lqinni "
+                       "qidiring — bitta ko'ringan P titrashni istisno qilmaydi; bo'lmacha yoki boshqa supraventrikulyar taxikardiya "
+                       "ham bo'lishi mumkin")
     else:
-        fl.label_ru = f"Возможно трепетание предсердий: автоматически не подтверждено; {look_ru}"
-        fl.label_uz = f"Bo'lmachalar titrashi bo'lishi mumkin: avtomatik tasdiqlanmadi; {look_uz}"
+        fl.label_ru = ("Возможно трепетание предсердий: автоматически не подтверждено, проверьте волны в II, III, aVF, V1 (при "
+                       "проведении 2:1 вторая скрыта в QRS или на T); возможна и предсердная тахикардия")
+        fl.label_uz = ("Bo'lmachalar titrashi bo'lishi mumkin: avtomatik tasdiqlanmadi, II, III, aVF, V1 da to'lqinlarni tekshiring (2:1 "
+                       "o'tkazilishda ikkinchisi QRS yoki T ichida yashiringan); bo'lmacha taxikardiyasi ham bo'lishi mumkin")
     fl.confidence = min(fl.confidence, 0.5)
     fl.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] flutter worded as possible: network P(AF / flutter) {p:.3f} < {FLUTTER_NET_MIN_P:g} (D440)")
