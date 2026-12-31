@@ -691,6 +691,9 @@ def run_pipeline(
         named = None if findings.codes() & FAST_RHYTHM_NAMES else name_by_rate(m, norms, sig.patient)
         if named is not None:
             findings.findings.append(named)
+    if not (no_ecg or bad_units):
+        _child_svt(sig, m, norms, findings, audit)       # D441: after the VF gate, which silences it
+        _where_the_p_is(findings)
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
         if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
@@ -843,11 +846,19 @@ def run_pipeline(
 
     # D195: advice from the ticked symptoms; it only ever raises urgency.
     symptoms = sig.context.symptoms or []
-    advice = advise(symptoms, sig.context.symptom_onset, findings.codes(),
-                    {f.code: f.label_ru for f in findings.findings}) if symptoms else []
+    svt_rate = any(e.feature == "child_svt_rate" for f in findings.findings for e in f.evidence)          # D441
+    advice = advise(symptoms, sig.context.symptom_onset, findings.codes() | ({"child_svt_rate"} if svt_rate else set()),
+                    {f.code: _short_label(f) for f in findings.findings}) if symptoms else []
     if report.mode == "B" and set(symptoms) & ESCALATING:
         report.mode = "escalate"
         report.escalation_reason = "симптомы (боль в груди или обморок) — нужен просмотр врача"
+    # D441: the false "artefact" beside every SVT was what sent it to a doctor; the mean confidence alone may let one through
+    if report.mode == "B" and "supraventricular_tachycardia" in findings.codes():
+        report.mode = "escalate"
+        report.escalation_reason = "суправентрикулярная тахикардия — нужен просмотр врача"
+    elif report.mode == "B" and svt_rate:
+        report.mode = "escalate"
+        report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
     if advice:
         audit.append(f"[symptoms] {symptoms} onset={sig.context.symptom_onset} advice={len(advice)}")
 
@@ -939,7 +950,7 @@ _IRREGULARITY_CODES = ("atrial_fibrillation", "possible_atrial_fibrillation", "a
 
 
 IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ = "Нерегулярный ритм", "Notekis ritm"
-_IRREGULAR_DEFAULT_RU = "Нерегулярный ритм (исключить ФП)"
+_IRREGULAR_DEFAULT_RU, _IRREGULAR_DEFAULT_UZ = "Нерегулярный ритм (исключить ФП)", "Notekis ritm (BF ni istisno qilish)"
 # D390: AF / flutter already named — "(rule out AF)" next to them contradicts the report. Ectopy, sinus arrhythmia,
 # pauses or AV blocks do NOT rule AF out (review: 20 PTB-XL records with a missed AF lost the hint) — not here.
 _IRREGULARITY_EXPLAINED = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",
@@ -1763,6 +1774,103 @@ def _possible_wpw(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -
         label_uz="Preeksitatsiya (WPW) ehtimoli bor — delta to'lqin" + ("ni" if no_pr else " va PR intervalini") + " tekshiring",
         evidence=[Evidence(feature="wpw_net_p", value=f"{p:.2f}")], confidence=0.5))
     audit.append(f"[L4] possible WPW: network on the median beat p={p:.2f} >= {WPW_NET_MIN_P:g} (D429)")
+
+
+CHILD_SVT = True                # D441, from the rate of the AHA only: an exception by the owner. Slower attacks are not named: there two of
+#                                      three names were false (AV block with the P in the T wave, slow ventricular tachycardia)
+CHILD_SVT_RATE = (220.0, 180.0)      # under a year and older: from here an even tachycardia is a probable SVT (AHA PALS)
+CHILD_SVT_SCORE = -0.5               # log-odds of the two networks, for a rate that already speaks for it. Children not trained on (ZZU-pECG,
+#                                      even patients): 17 of 21 SVT of that rate, 5 of 1423 sinus tachycardias, 18 of 27 names true
+CHILD_SVT_MAD = 0.1                  # evenness by the median, so that one lost or premature beat does not hide the attack
+CHILD_AF_MAD = 0.03                  # an AF named by the rules gives way only to a rhythm as even as that (of 22 children labelled AF one
+#                                      was so even, and the rules did not name it); between the two the AF stays, nothing is named. With an accessory pathway an AF
+#                                      is the danger, and the first version took one away (review)
+CHILD_WIDE_QRS_MS = 90.0             # wide for a child (AHA PALS): a ventricular tachycardia comes first
+_CHILD_SVT_SILENT = frozenset({"supraventricular_tachycardia", "paced_rhythm", "pacemaker_said", "poor_quality_signal", "rhythm_unread",
+                               "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1"})
+# read off a P wave that is not one, or named instead of the attack. A flutter stays: half of the fast ones look alike to the networks.
+_CHILD_SVT_REPLACES = frozenset({"sinus_tachycardia", "sinus_rhythm", "sinus_arrhythmia", "atrial_fibrillation",
+                                 "possible_atrial_fibrillation", "first_degree_av_block", "pr_borderline", "short_pr",
+                                 "short_qt", "left_atrial_enlargement", "right_atrial_enlargement", "ectopic_atrial_rhythm",
+                                 "qtc_unreliable_af"})
+RETROGRADE_P = ("; ищите ретроградный P: r' в конце QRS в V1, ложный S во II, III, aVF или зазубрину на ST",
+                "; retrograd P ni qidiring: V1 da QRS oxiridagi r', II, III, aVF da soxta S yoki ST dagi tishcha")
+_CHILD_SVT_CHECK = " — проверьте, есть ли P перед каждым QRS"
+
+
+def _short_label(f: Finding) -> str:
+    """The name without what to look for: quoted inside another sentence."""
+    return f.label_ru.split(RETROGRADE_P[0])[0].split(_CHILD_SVT_CHECK)[0]
+
+
+def _where_the_p_is(findings: FindingSet) -> None:
+    """D441: the kind of a re-entrant tachycardia is not named (a terminal r' in V1 was seen with a pathway too); where to look is."""
+    svt = findings.by_code("supraventricular_tachycardia")
+    if CHILD_SVT and svt is not None and RETROGRADE_P[0] not in svt.label_ru:
+        svt.label_ru += RETROGRADE_P[0]
+        svt.label_uz += RETROGRADE_P[1]
+
+
+def _child_svt(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D441: a child's even tachycardia from the rate of the AHA on is named supraventricular if two networks do not deny it. The rate
+    rule of adults had no counterpart: none of 40 attacks of eight children, proven by an electrophysiological study, was named.
+    Not on photos (not measured there). There, and where the networks are not sure, the tachycardia of that rate says what to rule
+    out. Silent beside any ventricular name; its own words ask to rule a ventricular one out, for a child's may be narrow."""
+    from statistics import median
+
+    from cardiolens.ml.child_svt_check import child_svt_score
+
+    age, qrs, uneven, rp = sig.patient.age_years, m.intervals.qrs_ms, m.rr_mad_cv, m.r_peaks_samples or []
+    # by the usual interval: a lost beat takes the mean rate below the attack's
+    hr = round(60.0 * sig.sampling_rate_hz / max(1.0, median(b - a for a, b in pairwise(rp))), 1) if len(rp) >= 3 else None
+    codes = findings.codes()
+    if (not CHILD_SVT or norms.get("age_group") != "pediatric" or age is None or hr is None or qrs is None or not qrs < 120
+            or uneven is None or uneven > CHILD_SVT_MAD or codes & (_CHILD_SVT_SILENT | _VT_FAMILY)
+            or (uneven > CHILD_AF_MAD and codes & set(_AF_CODES)) or hr < CHILD_SVT_RATE[0 if age < 1 else 1]):
+        return
+    z = None if sig.provenance.digitized else child_svt_score(sig, rp, age, uneven)
+    if z is None or z < CHILD_SVT_SCORE:
+        plain = findings.by_code("sinus_tachycardia")
+        if plain is not None:
+            plain.label_ru += ("; для ребёнка это частота наджелудочковой тахикардии — исключите её: есть ли зубец P перед каждым QRS, "
+                               "меняется ли частота, не начался ли приступ внезапно")
+            plain.label_uz += ("; bola uchun bu supraventrikulyar taxikardiya chastotasi — uni istisno qiling: har bir QRS oldidan P bormi, "
+                               "chastota o'zgaradimi, xuruj to'satdan boshlanmaganmi")
+            plain.evidence.append(Evidence(feature="child_svt_rate", value="yes"))
+            audit.append(f"[L4] tachycardia of {hr:g}/min at {age:g} y: the rate of an SVT, the reader is told; networks "
+                         + ("not asked (photo)" if sig.provenance.digitized else "gave no answer" if z is None else f"{z:.2f}") + " (D441)")
+        return
+    dropped = codes & _CHILD_SVT_REPLACES
+    findings.findings = [f for f in findings.findings if f.code not in dropped]
+    # the spread by the median does not see a part under half of the record: an AF taken away stays a question (review)
+    uneven_line = findings.by_code("irregular_rhythm")
+    if dropped & set(_AF_CODES) and uneven_line is not None and "atrial_flutter" not in codes and uneven_line.label_ru == IRREGULAR_PLAIN_RU:
+        uneven_line.label_ru, uneven_line.label_uz = _IRREGULAR_DEFAULT_RU, _IRREGULAR_DEFAULT_UZ
+    pause = findings.by_code("rr_pause_af")
+    if pause is not None and "atrial_flutter" not in codes:      # no AF any more: the pause itself stays, whatever the rhythm
+        ms = next((e.value for e in pause.evidence if e.feature == "max_rr_ms"), None)
+        pause.code = "sinus_pause"
+        pause.label_ru, pause.label_uz = (f"Пауза ритма {ms} мс", f"Ritm pauzasi {ms} ms") if ms else ("Пауза ритма", "Ritm pauzasi")
+    mean = m.heart_rate_bpm
+    apart = mean is not None and abs(mean - hr) > 0.05 * hr
+    if qrs >= CHILD_WIDE_QRS_MS:
+        first_ru, first_uz = f" — её в первую очередь: QRS {qrs:.0f} мс для ребёнка широк", f" — avvalo uni: QRS {qrs:.0f} ms bola uchun keng"
+    elif codes & {"rbbb", "lbbb", "extreme_axis", "wide_qrs_nonspecific"}:
+        first_ru, first_uz = " — её в первую очередь: форма или ось QRS изменена", " — avvalo uni: QRS shakli yoki o'qi o'zgargan"
+    else:
+        first_ru = first_uz = ""
+    findings.findings.append(Finding(
+        code="supraventricular_tachycardia", group="rhythm",
+        label_ru=(f"Похоже на суправентрикулярную тахикардию у ребёнка ({hr:g}/мин" + (f" по обычному интервалу, средняя ЧСС {mean:g}/мин" if apart else "")
+                  + ("; по оценке нейросети не синусовая)" if z >= 0 else "; частота как при ней, нейросеть не уверена)") + _CHILD_SVT_CHECK + ". Возможны АВ-узловая, с дополнительным путём, предсердная "
+                  "или из АВ-соединения; исключите трепетание предсердий 2:1 и желудочковую тахикардию" + first_ru + RETROGRADE_P[0]),
+        label_uz=(f"Bolada supraventrikulyar taxikardiyaga o'xshaydi ({hr:g}/daq" + (f" odatdagi interval bo'yicha, o'rtacha YUT {mean:g}/daq" if apart else "")
+                  + ("; neyrotarmoq bahosiga ko'ra sinus taxikardiyasi emas)" if z >= 0 else "; chastota shundagidek, neyrotarmoq ishonchsiz)") + " — har bir QRS oldidan P borligini tekshiring. AV-tugunli, qo'shimcha yo'lli, "
+                  "bo'lmacha yoki AV-birikma taxikardiyasi bo'lishi mumkin; 2:1 bo'lmachalar titrashini va qorincha taxikardiyasini istisno "
+                  "qiling" + first_uz + RETROGRADE_P[1]),
+        evidence=[Evidence(feature="heart_rate_bpm", value=f"{hr:g}"), Evidence(feature="qrs_ms", value=f"{qrs:.0f}"),
+                  Evidence(feature="child_svt_score", value=f"{z:.2f}")], confidence=0.6))
+    audit.append(f"[L4] SVT of a child: {hr:g}/min at {age:g} y, networks {z:.2f}; replaced {sorted(dropped)} (D441)")
 
 
 UNREAD_ALERT = True             # D435

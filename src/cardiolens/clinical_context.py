@@ -115,7 +115,13 @@ def advise(symptoms: list[str], onset: str | None, codes: set[str], labels: dict
                 "Hushdan ketish: normal yoki o'qilmagan EKG aritmiyani istisno qilmaydi — shifokor baholashi "
                 "kerak.", True))
 
-    if "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable and "possible_wpw" in codes:   # D429
+    if "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable and "child_svt_rate" in codes:   # D441
+        out.append(Advice(
+            "Сердцебиение, а частота на ЭКГ для ребёнка — как при наджелудочковой тахикардии: ЭКГ снята во время частого "
+            "ритма, срочно покажите её кардиологу.",
+            "Yurak urishi, EKGdagi chastota esa bola uchun supraventrikulyar taxikardiyadagidek: EKG tez ritm paytida "
+            "olingan, uni zudlik bilan kardiologga ko'rsating.", True))
+    elif "palpitations" in symptoms and not (codes & ARRHYTHMIA) and not unreadable and "possible_wpw" in codes:   # D429
         out.append(Advice(
             "Сердцебиение, а на ЭКГ возможна преэкзитация (WPW): покажите ЭКГ кардиологу. Нужна и запись во время "
             "сердцебиения (холтер или монитор).",
