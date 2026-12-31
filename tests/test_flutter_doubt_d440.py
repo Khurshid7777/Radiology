@@ -118,3 +118,31 @@ def test_only_the_words_change_in_the_whole_analysis(monkeypatch):
     assert [repr(x) for x in a.safety.alerts] == [repr(x) for x in b.safety.alerts]
     rest = [[json.loads(f.model_dump_json()) for f in r.findings.findings if f.code != "atrial_flutter"] for r in (a, b)]
     assert rest[0] == rest[1]
+
+
+def test_the_score():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("flutter_score", Path(__file__).parents[1] / "tools" / "flutter_check" / "score.py")
+    s = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(s)
+    d = "Возможно трепетание предсердий: регулярная тахикардия 134/мин, синусовая вероятнее"
+
+    def rows(n, new, dx, db="geo", old=SURE, **kw):
+        return [{"db": db, "name": f"{db}{dx}{new and new[:9]}{i}{kw}", "dx": [dx], "old": old, "new": new, "same": True, "hr": 134.0, "seconds": 10.0, **kw}
+                for i in range(n)]
+
+    def ok(*parts):
+        v = [r for p in parts for r in p]
+        return s.score(v, len(v))["accepted"]
+    false, true = rows(5, d, "427084000") + rows(5, SURE, "427084000"), rows(23, SURE, "164890007") + rows(2, d, "164890007")
+    assert ok(false, true) and not s.score(false + true)["accepted"]
+    assert not ok(false, rows(1, SURE, "1"), true) and not ok(false, true, rows(1, d, "AFLT"))
+    assert not ok(rows(20, d, "1", "chap"), rows(3, d, "1"), rows(5, SURE, "1"), true)          # outside Chapman 3 of 8
+    assert not ok(false, true, rows(1, None, "x")) and not ok(false, true, rows(1, SURE, "x", old=None))
+    assert not ok(false, true, [{**rows(1, SURE, "164890007")[0], "same": False}])
+    assert not ok(false, true, [{"db": "geo", "name": "e", "dx": [], "error": "boom"}])
+    assert not ok(false) and not ok(true) and not ok([])
+    got = s.score(false + true + rows(1, d, "426761007"), 36)
+    assert len(got["'sinus rather' said of a labelled flutter"]) == 2 and len(got["'sinus rather' said of a labelled SVT / atrial tachycardia"]) == 1
