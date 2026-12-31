@@ -162,6 +162,8 @@ def test_an_age_in_days_is_an_age(diastole):
     s = _child(200.0, None)
     P._child_wide_tachycardia(s, _M(200.0), load_norms("pediatric"), fs, [])
     assert fs.codes() == {ST}
-    s.patient.age_days = 20
-    P._child_wide_tachycardia(s, _M(200.0), load_norms("pediatric"), fs, [])
-    assert fs.codes() == {WIDE}
+    for days, rate, code in ((200, 150.0, ST), (200, 190.0, WIDE), (20, 175.0, ST), (20, 200.0, WIDE)):      # 170 and 180
+        fs = FindingSet(findings=[Finding(code=ST, group="rhythm", label_ru=ST, label_uz=ST, confidence=0.7)])
+        s.patient.age_days = days
+        P._child_wide_tachycardia(s, _M(rate), load_norms("pediatric"), fs, [])
+        assert fs.codes() == {code}

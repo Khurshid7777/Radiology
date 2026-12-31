@@ -2012,9 +2012,11 @@ def _child_wide_tachycardia(sig, m, norms: dict, findings: FindingSet, audit: li
 
     from cardiolens.layer4_findings.rules import _p_in_diastole
 
-    codes, rp = findings.codes(), m.r_peaks_samples or []
-    hr, qrs, span = m.heart_rate_bpm, m.intervals.qrs_ms, _hr_range(norms, sig.patient)
-    if (not CHILD_WIDE or norms.get("age_group") != "pediatric" or (sig.patient.age_years is None and sig.patient.age_days is None)
+    codes, rp, who = findings.codes(), m.r_peaks_samples or [], sig.patient
+    if who.age_years is None and who.age_days is not None:      # past the 30 days of the norms' own band
+        who = who.model_copy(update={"age_years": who.age_days / 365.25})
+    hr, qrs, span = m.heart_rate_bpm, m.intervals.qrs_ms, _hr_range(norms, who)
+    if (not CHILD_WIDE or norms.get("age_group") != "pediatric" or who.age_years is None
             or hr is None or qrs is None or span is None or len(rp) < 3 or codes & _CHILD_WIDE_SILENT
             or qrs < (norms.get("intervals_ms", {}).get("qrs_bbb") or 110)
             or not min(hr, 60.0 * sig.sampling_rate_hz / max(1.0, median(b - a for a, b in pairwise(rp)))) > span[1]):
