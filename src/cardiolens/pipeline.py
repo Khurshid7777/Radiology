@@ -1779,7 +1779,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 
 
 AF_MISSED = True                # D446
-AF_MISSED_MIN_P = 0.8           # seen records outside the training: 97 of 268 missed AF / flutters are over it, 19 of 13 483 others (D446)
+AF_MISSED_MIN_P = 0.6           # seen records outside the training, by the whole site: 98 of 268 missed AF / flutters hinted at, 32 of 13 483 others (D446)
 POSSIBLE_AF_FLUTTER = "possible_af_flutter"
 AF_MISSED_RU = ("Возможно трепетание или фибрилляция предсердий{hr}: автоматически не подтверждено — проверьте в II, III, aVF и V1, зубцы P это "
                 "или волны трепетания; при ровном ритме трепетание вероятнее фибрилляции")

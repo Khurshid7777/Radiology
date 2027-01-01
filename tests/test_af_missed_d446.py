@@ -74,7 +74,7 @@ def test_silent_beside_what_already_says_it_or_stands_against_it(monkeypatch, co
 
 
 def test_the_edges(monkeypatch):
-    assert P.AF_MISSED is True and P.AF_MISSED_MIN_P == 0.8 and _run(monkeypatch, 0.8)[1]
+    assert P.AF_MISSED is True and P.AF_MISSED_MIN_P == 0.6 and _run(monkeypatch, 0.6)[1]
     assert not _run(monkeypatch, 1.0, norms=load_norms("pediatric"))[1] and not _run(monkeypatch, 1.0, repeat=True)[1]
     monkeypatch.setattr(P, "AF_MISSED", False)
     assert not _run(monkeypatch, 1.0)[1]
