@@ -392,7 +392,6 @@ def run_pipeline(
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     _flutter_doubted_by_net(sig, m, norms, findings, audit)   # D440 B
-    _svt_doubted_by_net(sig, m, norms, findings, audit)    # D445
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -730,6 +729,7 @@ def run_pipeline(
             findings.findings.append(named)
     if not (no_ecg or bad_units):
         _child_svt(sig, m, norms, findings, audit)       # D441: after the VF gate, which silences it
+        _svt_doubted_by_net(sig, m, norms, findings, audit)          # D445: after the VF gate too: never beside its alert
         _where_the_p_is(findings)
         if not bad_photo:                                # D442: after the SVT, whose own words ask for a VT; no numbers off a refused page
             _child_wide_tachycardia(sig, m, norms, findings, audit)
@@ -1802,36 +1802,33 @@ def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
 
 
 SVT_DOUBT = True                # D445
-SVT_DOUBT_MAX_P = 0.3           # seen records, none of them in the network's training, with the age limit: it doubts 5 of 477 true SVT
-#                                 and 75 of 102 sinus tachycardias named SVT
-SVT_DOUBT_EVIDENCE = "svt_doubt_p"
+SVT_DOUBT_MAX_P = 0.3           # the network as shipped, on seen records outside its training, with the age limit: 2 of 127 true SVT
+#                                 and 48 of 69 sinus tachycardias named SVT are under it (D445)
+SVT_DOUBT_EVIDENCE = "svt_net_p"
 _SVT_SURE_RU = "Суправентрикулярная тахикардия (ЧСС"
-_SVT_DOUBT_CHECK = " — проверьте зубец P перед каждым QRS"
+_SVT_DOUBT_CHECK = " — проверьте зубец P: синусовый положителен в I, II, aVF и отрицателен в aVR; вторая волна P может скрываться в T"
 
 
 def _svt_doubted_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D445: above 140 a minute a regular narrow rhythm is named SVT by the rate alone; where the network over the 12 leads (D431) sees
-    a sinus one the line says so and keeps the SVT as possible. As D427: wording and confidence change, the code stays, so no alert
-    and no other rule changes. A rate over 220 - age is hardly a sinus one: the line stays as it is (5 of 477 true SVT doubted, not 13)."""
-    from cardiolens.layer4_findings.rules import _SVT_FLUTTER_NOTE_RU
+    a sinus one the line says so and keeps the SVT and the flutter as possible. As D427: wording and confidence change, the code stays,
+    so no alert and no other rule changes. The line stays as it is: over 220 - age (hardly a sinus rate; 5 of 477 true SVT doubted, not
+    13) and with no age to tell; without lead II (V1 alone: 7 of 127); beside a flutter, an AF or a ventricular rhythm the site names."""
     from cardiolens.ml.svt_check import svt_probability
 
     svt, hr, age = findings.by_code("supraventricular_tachycardia"), m.heart_rate_bpm, sig.patient.age_years
     if (not SVT_DOUBT or svt is None or not svt.label_ru.startswith(_SVT_SURE_RU) or norms.get("age_group") == "pediatric"
-            or hr is None or hr > 220.0 - (age or 0)):
+            or hr is None or age is None or hr > 220.0 - age or m.beats_by_repeat or "II" not in {ln.upper() for ln in sig.lead_names}
+            or findings.codes() & ({"atrial_flutter", "paced_rhythm", *_AF_CODES} | _VT_FAMILY)):
         return
     p = svt_probability(sig)
-    if p is None or not p < SVT_DOUBT_MAX_P:         # NaN keeps the SVT as it is
+    if p is None or not p < SVT_DOUBT_MAX_P:       # NaN keeps the SVT as it is
         return
-    flutter = _SVT_FLUTTER_NOTE_RU in svt.label_ru
-    svt.label_ru = (f"Регулярная тахикардия с узкими QRS (ЧСС {hr}/мин): вероятнее синусовая, но не "
-                    + ("исключены суправентрикулярная и трепетание предсердий 2:1" if flutter else "исключена суправентрикулярная")
-                    + _SVT_DOUBT_CHECK + (" и нет ли второй волны P, скрытой в T" if flutter else " и не началась ли она внезапно"))
+    svt.label_ru = (f"Регулярная тахикардия с узкими QRS (ЧСС {hr}/мин): вероятнее синусовая, но не исключены суправентрикулярная и "
+                    "трепетание предсердий 2:1" + _SVT_DOUBT_CHECK)
     svt.label_uz = (f"Tor QRS li muntazam taxikardiya (YUT {hr}/daq): sinus taxikardiyasi ehtimoli ko'proq, lekin supraventrikulyar "
-                    + ("taxikardiya va 2:1 bo'lmachalar titrashi istisno qilinmagan" if flutter else "taxikardiya istisno qilinmagan")
-                    + " — har bir QRS oldidan P tishchasi bormi, "
-                    + ("T ichida yashiringan ikkinchi P to'lqini yo'qmi" if flutter else "taxikardiya to'satdan boshlanmaganmi")
-                    + " — tekshiring")
+                    "taxikardiya va 2:1 bo'lmachalar titrashi istisno qilinmagan — P tishchasini tekshiring: sinus P I, II, aVF da musbat, "
+                    "aVR da manfiy; ikkinchi P to'lqini T ichida yashiringan bo'lishi mumkin")
     svt.confidence = min(svt.confidence, 0.5)
     svt.evidence.append(Evidence(feature=SVT_DOUBT_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] SVT worded as rather sinus: network P(SVT) {p:.3f} < {SVT_DOUBT_MAX_P:g} (D445)")
