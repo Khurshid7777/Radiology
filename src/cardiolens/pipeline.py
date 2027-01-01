@@ -392,6 +392,7 @@ def run_pipeline(
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     _flutter_doubted_by_net(sig, m, norms, findings, audit)   # D440 B
+    _af_missed_by_net(sig, m, norms, findings, audit)      # D446: before the pause rule, which reads the AF name
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -897,6 +898,9 @@ def run_pipeline(
         doubted = SVT_DOUBT_EVIDENCE in findings.by_code("supraventricular_tachycardia").evidence_map()
         report.escalation_reason = ("регулярная тахикардия, синусовая или суправентрикулярная" if doubted else
                                     "суправентрикулярная тахикардия") + " — нужен просмотр врача"
+    elif report.mode == "B" and "possible_atrial_fibrillation" in findings.codes():      # D446: likewise, no longer "an artefact"
+        report.mode = "escalate"
+        report.escalation_reason = "возможна фибрилляция или трепетание предсердий — нужен просмотр врача"
     elif report.mode == "B" and svt_rate:
         report.mode = "escalate"
         report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
@@ -1772,6 +1776,39 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     af.confidence = min(af.confidence, 0.5)
     af.evidence.append(Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}"))
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
+
+
+AF_MISSED = True                # D446
+AF_MISSED_MIN_P = 0.8           # seen records outside the training: 97 of 268 missed AF / flutters are over it, 19 of 13 483 others (D446)
+AF_MISSED_RU = ("Возможно трепетание или фибрилляция предсердий{hr}: автоматически не подтверждено — проверьте в II, III, aVF и V1, зубцы P это "
+                "или волны трепетания; при ровном ритме вероятнее трепетание")
+AF_MISSED_UZ = ("Bo'lmachalar titrashi yoki fibrillyatsiyasi bo'lishi mumkin{hr}: avtomatik tasdiqlanmadi — II, III, aVF va V1 da bular P "
+                "tishchalarimi yoki titrash to'lqinlarimi, tekshiring; ritm bir tekis bo'lsa, titrash ehtimoli ko'proq")
+_AF_MISSED_REPLACES = frozenset({"first_degree_av_block", "pr_borderline", "short_pr", "ectopic_atrial_rhythm"})      # read off a wave that may be no P
+_AF_MISSED_SILENT = frozenset({"paced_rhythm", "pacemaker_said", "complete_av_block", "second_degree_av_block_mobitz1", "slow_wide_escape_rhythm"})
+
+
+def _af_missed_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D446: no AF and no flutter named, but the network over the 12 leads (D426) is sure of one: the line says it is possible. A flutter with an
+    even answer of the ventricles was named a sinus rhythm in one of four (SPH). As the second path (D205): the same code, the same sinus
+    and ectopy names taken back, and the PR ones; the rate goes into the line, every alert stays. Silent beside a pacemaker, a ventricular rhythm and a named AV block."""
+    from cardiolens.ml.af_check import af_net_probability
+
+    codes = findings.codes()
+    if (not AF_MISSED or norms.get("age_group") == "pediatric" or codes & {"atrial_flutter", *_AF_CODES} or codes & _VT_FAMILY
+            or codes & _AF_MISSED_SILENT):
+        return
+    p = af_net_probability(sig)
+    if p is None or not p >= AF_MISSED_MIN_P:      # NaN adds nothing
+        return
+    gone, hr = _AF_CONTRADICTED | _AF_MISSED_REPLACES, m.heart_rate_bpm
+    dropped = sorted(codes & gone)
+    findings.findings = [f for f in findings.findings if f.code not in gone]
+    findings.findings.append(Finding(code="possible_atrial_fibrillation", group="rhythm",
+                                     label_ru=AF_MISSED_RU.format(hr="" if hr is None else f" (ЧСС {hr}/мин)"),
+                                     label_uz=AF_MISSED_UZ.format(hr="" if hr is None else f" (YUT {hr}/daq)"),
+                                     evidence=[Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")], confidence=0.5))
+    audit.append(f"[L4] possible AF / flutter: network P {p:.3f} >= {AF_MISSED_MIN_P:g}; withdrew {dropped} (D446)")
 
 
 ST_NOISE_WORDS = True           # D440 C
