@@ -344,7 +344,9 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
         if readers is not None:
             try:
                 alt = readers()
-                if not run_pipeline(alt, mode="A").findings.codes() & PHOTO_GATES:
+                read = run_pipeline(alt, mode="A")
+                if not read.findings.codes() & PHOTO_GATES and (
+                        not (page_speed or paper_speed_mm_s) or _same_rate(sig, read.measurements.heart_rate_bpm)):
                     return alt
             except ValueError:
                 pass
@@ -366,6 +368,13 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
         if not hasattr(e, "scan_journal"):
             e.scan_journal = dict(journal)
         raise
+
+
+def _same_rate(sig: SignalRepresentation, rate: float | None) -> bool:
+    """D443: the readers measure the grid themselves, and take it twofold on a sheet the scanner measured right (52 a
+    minute shown as 28). Where the speed is known, their record stands only if its rate is the scanner's within 10 %."""
+    own = run_pipeline(sig, mode="A").measurements.heart_rate_bpm
+    return bool(own and rate and abs(rate - own) <= 0.1 * own)
 
 
 def scale_from_page(result) -> tuple[float | None, float | None]:
