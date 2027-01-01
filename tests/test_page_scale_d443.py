@@ -86,6 +86,8 @@ def test_the_gain_of_the_sheets_pulse(read):
     sig, pulse = _photo(), {"speed": 25, "s_src": "header_ocr", "gain": 20, "g_src": "calibration_pulse", "printed": 20}
     out = read(_res(**pulse), sig, own=72)
     assert np.allclose(out.signal, sig.signal / 2) and out.sampling_rate_hz == sig.sampling_rate_hz
+    alone = _res(gain=20, g_src="calibration_pulse", printed=20)                     # the print checks the pulse, the speed does not
+    assert an.scale_from_page(alone) == (None, 20.0) and np.allclose(read(alone, sig).signal, sig.signal / 2)
     own = _photo(notes=["calibration: {'pulse_found': True, 'mm_per_mv': 20.0}"])
     assert np.array_equal(read(_res(**pulse), own, own=72).signal, own.signal)      # the reader measured the pulse itself
     mixed = _res(**pulse, warnings=(*IN_DOUBT, "MIXED_GAIN"))
