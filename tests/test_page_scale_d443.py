@@ -82,14 +82,22 @@ def test_the_doctors_value_goes_first(read):
 
 
 def test_the_gain_of_the_sheets_pulse(read):
-    sig = _photo()
-    out = read(_res(gain=20, g_src="calibration_pulse"), sig)
+    sig, pulse = _photo(), {"speed": 25, "s_src": "header_ocr", "gain": 20, "g_src": "calibration_pulse"}
+    out = read(_res(**pulse), sig, own=72)
     assert np.allclose(out.signal, sig.signal / 2) and out.sampling_rate_hz == sig.sampling_rate_hz
-    assert paper_speed_assumed(out.provenance)                   # the speed is still not read
     own = _photo(notes=["calibration: {'pulse_found': True, 'mm_per_mv': 20.0}"])
-    assert read(_res(gain=20, g_src="calibration_pulse"), own) is own       # the reader measured the pulse itself
-    mixed = _res(gain=20, g_src="calibration_pulse", warnings=(*IN_DOUBT, "MIXED_GAIN"))
-    assert read(mixed, sig) is sig                               # the chest leads have another
+    assert np.array_equal(read(_res(**pulse), own, own=72).signal, own.signal)      # the reader measured the pulse itself
+    mixed = _res(**pulse, warnings=(*IN_DOUBT, "MIXED_GAIN"))
+    assert np.array_equal(read(mixed, sig, own=72).signal, sig.signal)              # the chest leads have another
+
+
+@pytest.mark.parametrize("src", [None, "calibration_pulse", "user"])
+def test_a_gain_with_no_speed_read_beside_it_is_not_passed(read, src):
+    """The acceptance of D443: the square taken twice too large made the pulse of 10 mm one of 5."""
+    result = _res(50 if src else None, src, 5, "calibration_pulse")
+    assert an.scale_from_page(result) == (None, None)
+    sig = _photo()
+    assert read(result, sig) is sig
 
 
 def test_the_screen_says_where_the_scale_came_from(read):

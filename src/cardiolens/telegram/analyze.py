@@ -382,10 +382,13 @@ def _same_rate(sig: SignalRepresentation, rate: float | None) -> bool:
 def scale_from_page(result) -> tuple[float | None, float | None]:
     """D443: the speed the scanner read in the printed settings and the gain of the sheet's own pulse, for the readers that
     assume 25 and 10. A candidate (the width of the pulse, the length of the row) is a hint, not a reading: not passed.
-    With a gain of their own for the chest leads the sheet has no one gain."""
+    With a gain of their own for the chest leads the sheet has no one gain. The gain is the height of the pulse in the
+    scanner's own squares: a square taken twice too large makes a pulse of 10 mm one of 5, and where the speed was not
+    read nothing has vouched for the square (the acceptance of D443) - the gain is passed only beside a speed."""
     cal = getattr(result, "calibration", None)
     speed = cal.paper_speed_mm_s if getattr(cal, "speed_source", None) == "header_ocr" else None
-    gain = cal.gain_mm_mv if getattr(cal, "gain_source", None) == "calibration_pulse" and "MIXED_GAIN" not in (result.warnings or []) else None
+    gain = (cal.gain_mm_mv if speed and getattr(cal, "gain_source", None) == "calibration_pulse"
+            and "MIXED_GAIN" not in (result.warnings or []) else None)
     return (float(speed) if speed else None), (float(gain) if gain else None)
 
 
