@@ -63,7 +63,8 @@ def run(src: str, out: str, part: str = "0/1") -> None:
                         b = P.run_pipeline(sig, mode="B")
                     finally:
                         P.AF_MISSED = True
-                    lines = [{(f.code, f.label_ru) for f in x.findings.findings if f.code not in MAY} for x in (a, b)]
+                    plain = {P.SAME_P_RU: P.IRREGULAR_PLAIN_RU}      # D361's "AF is not confirmed": the one other line it may reword
+                    lines = [{(f.code, plain.get(f.label_ru, f.label_ru)) for f in x.findings.findings if f.code not in MAY} for x in (a, b)]
                     alerts = [sorted((z.code, z.label_ru) for z in x.safety.alerts) for x in (a, b)]
                     r.update(p=float(hint.evidence_map()["af_net_p"]), was=sorted(b.findings.codes()), same=lines[0] == lines[1],
                              alerts=alerts[0] == alerts[1], measured=a.measurements == b.measurements)

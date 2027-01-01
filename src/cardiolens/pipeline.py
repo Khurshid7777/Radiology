@@ -733,7 +733,6 @@ def run_pipeline(
         _where_the_p_is(findings)
         if not bad_photo:                                # D442: after the SVT, whose own words ask for a VT; no numbers off a refused page
             _child_wide_tachycardia(sig, m, norms, findings, audit)
-            _af_missed_by_net(sig, m, norms, findings, audit)        # D446: after everything that names a rhythm; nothing reads it
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
         if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
@@ -762,6 +761,8 @@ def run_pipeline(
                      "elektrodlarni tekshiring",
             evidence=[Evidence(feature="unanswered_spikes_s", value=f"{m.unanswered_spikes_s:.1f}")], confidence=0.7, critical=True))
         audit.append(f"[L4] pacing spikes without an answer for {m.unanswered_spikes_s} s (D439); withheld {sorted(withheld)}")
+    if not (no_ecg or bad_units or bad_photo):
+        _af_missed_by_net(sig, m, norms, findings, audit)        # D446: after all that names a rhythm or says it was not read; nothing reads it
     flat_s = max((b - a for a, b in blank_s), default=0.0)
     if NO_QRS and flat_s >= NO_QRS_MIN_S and not (no_ecg or bad_units):
         # D437: no alert, since a buffer that was not filled looks so; but it may not pass in silence
@@ -1161,6 +1162,12 @@ AF_SAME_P_SHAPE_V1 = 0.70
 AF_SAME_P_FWAVE_MAX = 0.8      # D359: visible atrial activity (f-waves or an atrial rate) keeps the AF
 
 
+SAME_P_RU = ("Нерегулярный ритм; перед большинством комплексов — одинаковый зубец P с постоянным PR: ФП не "
+             "подтверждается; вероятны экстрасистолы или синусовая аритмия — проверьте по записи")
+SAME_P_UZ = ("Notekis ritm; ko'pchilik komplekslar oldidan bir xil P tishi, PR o'zgarmas: BF tasdiqlanmaydi; "
+             "ekstrasistolalar yoki sinus aritmiyasi ehtimoli — yozuv bo'yicha tekshiring")
+
+
 def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache: dict | None = None) -> bool:
     """D358: the same P wave at a constant PR before most QRS is not atrial fibrillation (extrasystoles or sinus
     arrhythmia made the rhythm irregular); AF / possible AF is withdrawn and the irregular rhythm says so.
@@ -1183,10 +1190,7 @@ def _withdraw_af_on_same_p(sig, m, findings: FindingSet, audit: list[str], cache
         return False
     findings.findings = [x for x in findings.findings
                          if x.code not in ("atrial_fibrillation", "possible_atrial_fibrillation")]
-    ru = ("Нерегулярный ритм; перед большинством комплексов — одинаковый зубец P с постоянным PR: ФП не "
-          "подтверждается; вероятны экстрасистолы или синусовая аритмия — проверьте по записи")
-    uz = ("Notekis ritm; ko'pchilik komplekslar oldidan bir xil P tishi, PR o'zgarmas: BF tasdiqlanmaydi; "
-          "ekstrasistolalar yoki sinus aritmiyasi ehtimoli — yozuv bo'yicha tekshiring")
+    ru, uz = SAME_P_RU, SAME_P_UZ
     irr = findings.by_code("irregular_rhythm")
     if irr is not None:
         irr.label_ru, irr.label_uz = ru, uz
@@ -1779,7 +1783,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 
 
 AF_MISSED = True                # D446
-AF_MISSED_MIN_P = 0.6           # seen records outside the training, by the whole site: 98 of 268 missed AF / flutters hinted at, 32 of 13 483 others (D446)
+AF_MISSED_MIN_P = 0.6           # seen records outside the training, by the whole site: 97 of 268 missed AF / flutters hinted at, 27 of 13 483 others (D446)
 POSSIBLE_AF_FLUTTER = "possible_af_flutter"
 AF_MISSED_RU = ("Возможно трепетание или фибрилляция предсердий{hr}: автоматически не подтверждено — проверьте в II, III, aVF и V1, зубцы P это "
                 "или волны трепетания; при ровном ритме трепетание вероятнее фибрилляции")
@@ -1787,14 +1791,15 @@ AF_MISSED_UZ = ("Bo'lmachalar titrashi yoki fibrillyatsiyasi bo'lishi mumkin{hr}
                 "tishchalarimi yoki titrash to'lqinlarimi, tekshiring; ritm bir tekis bo'lsa, titrash ehtimoli fibrillyatsiyadan ko'proq")
 # an AF or a flutter already said; a pacemaker; a named AV block of a higher degree (its P waves are seen); beats that were not read
 _AF_MISSED_SILENT = frozenset({"atrial_flutter", "paced_rhythm", "pacemaker_said", "complete_av_block", "second_degree_av_block_mobitz1",
-                               "probable_av_block_2to1", "slow_wide_escape_rhythm", "poor_quality_signal", "rhythm_unread"})
+                               "probable_av_block_2to1", "slow_wide_escape_rhythm", "poor_quality_signal", "rhythm_unread",
+                               "pacing_without_answer"})
 
 
 def _af_missed_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
     """D446: no AF and no flutter named, but the network over the 12 leads (D426) is sure of one: a line of its own says it is possible. A
     flutter with an even answer of the ventricles was named a sinus rhythm in one of four (SPH). Its own code, added last, as D429: no rule or
     alert reads it, and an AV block, a pause or an ectopy named beside it stays. Only "sinus rhythm" and "sinus arrhythmia" go, their rate
-    into the line, and the words "rather not AF" (D393). Below 55 a minute it asks to rule an AV block out, as every AF does (D383)."""
+    into the line, and the words "rather not AF" (D361, D393). Below 55 a minute it asks to rule an AV block out, as every AF does (D383)."""
     from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
     from cardiolens.ml.af_check import af_net_probability
 
@@ -1802,15 +1807,18 @@ def _af_missed_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str
     if (not AF_MISSED or norms.get("age_group") == "pediatric" or m.beats_by_repeat
             or codes & ({*_AF_CODES} | _VT_FAMILY | _AF_MISSED_SILENT)):
         return
+    hr, rhythm = m.heart_rate_bpm, norms.get("rhythm", {})
+    if hr is not None and m.rhythm_regular is True and hr > rhythm.get("atrial_flutter_bpm", [240, 350])[1] / 2:
+        return                     # D434: an even rhythm over half the fastest flutter is neither a 2:1 flutter nor an AF
     p = af_net_probability(sig)
     if p is None or not p >= AF_MISSED_MIN_P:      # NaN adds nothing
         return
-    hr, slow = m.heart_rate_bpm, norms.get("rhythm", {}).get("af_slow_av_block_note_bpm")
+    slow = rhythm.get("af_slow_av_block_note_bpm")
     slow = hr is not None and slow is not None and hr < float(slow)
     findings.findings = [f for f in findings.findings if f.code not in ("sinus_rhythm", "sinus_arrhythmia")]
-    against = findings.by_code("irregular_rhythm_p_before_qrs")
-    if against is not None:
-        against.label_ru, against.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
+    for f in findings.findings:
+        if f.code == "irregular_rhythm_p_before_qrs" or f.label_ru == SAME_P_RU:
+            f.label_ru, f.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
     findings.findings.append(Finding(
         code=POSSIBLE_AF_FLUTTER, group="rhythm",
         label_ru=AF_MISSED_RU.format(hr="" if hr is None else f" (ЧСС {hr}/мин)") + (_AF_SLOW_RU if slow else ""),

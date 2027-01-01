@@ -26,10 +26,10 @@ def _f(code, ru=None):
     return Finding(code=code, group="rhythm", label_ru=ru or code, label_uz=code, confidence=0.8)
 
 
-def _run(monkeypatch, p, codes=("sinus_rhythm",), hr=63.0, norms=ADULT, repeat=False):
+def _run(monkeypatch, p, codes=("sinus_rhythm",), hr=63.0, norms=ADULT, repeat=False, even=None):
     monkeypatch.setattr(A, "af_net_probability", lambda sig: p)
     fs, audit = FindingSet(findings=[_f(c) for c in codes]), []
-    P._af_missed_by_net(None, NS(heart_rate_bpm=hr, beats_by_repeat=repeat), norms, fs, audit)
+    P._af_missed_by_net(None, NS(heart_rate_bpm=hr, beats_by_repeat=repeat, rhythm_regular=even), norms, fs, audit)
     return fs, audit
 
 
@@ -58,6 +58,22 @@ def test_rather_not_af_does_not_stand_beside_it(monkeypatch):
     assert (f.label_ru, f.label_uz) == (P.IRREGULAR_PLAIN_RU, P.IRREGULAR_PLAIN_UZ)
 
 
+def test_nor_does_the_same_p_line(monkeypatch):
+    """Review: on 14 of 149 hints "the same P before most QRS: AF is not confirmed" (D361) stood beside it; other words of that code stay."""
+    monkeypatch.setattr(A, "af_net_probability", lambda sig: 0.9)
+    for ru, after in ((P.SAME_P_RU, P.IRREGULAR_PLAIN_RU), ("Нерегулярный ритм (исключить ФП)", "Нерегулярный ритм (исключить ФП)")):
+        fs = FindingSet(findings=[_f("irregular_rhythm", ru)])
+        P._af_missed_by_net(None, NS(heart_rate_bpm=80.0, beats_by_repeat=False, rhythm_regular=False), ADULT, fs, [])
+        assert fs.by_code("irregular_rhythm").label_ru == after and CODE in fs.codes()
+    assert P.SAME_P_RU.startswith("Нерегулярный ритм; перед большинством комплексов") and P.SAME_P_RU.endswith("проверьте по записи")
+
+
+@pytest.mark.parametrize(("hr", "even", "said"), [(230.0, True, False), (175.1, True, False), (175.0, True, True), (230.0, False, True), (230.0, None, True)])
+def test_not_over_half_the_fastest_flutter_in_an_even_rhythm(monkeypatch, hr, even, said):
+    """D434; review: JS10332, a re-entrant tachycardia of 230 a minute."""
+    assert (CODE in _run(monkeypatch, 0.9, hr=hr, even=even)[0].codes()) is said
+
+
 @pytest.mark.parametrize("p", [None, float("nan"), 0.0, P.AF_MISSED_MIN_P - 0.001])
 def test_an_unsure_network_changes_nothing(monkeypatch, p):
     fs, audit = _run(monkeypatch, p)
@@ -66,7 +82,7 @@ def test_an_unsure_network_changes_nothing(monkeypatch, p):
 
 @pytest.mark.parametrize("code", ["atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter", "paced_rhythm", "pacemaker_said",
                                   "complete_av_block", "second_degree_av_block_mobitz1", "probable_av_block_2to1", "slow_wide_escape_rhythm",
-                                  "poor_quality_signal", "rhythm_unread", "ventricular_tachycardia", "ventricular_fibrillation",
+                                  "poor_quality_signal", "rhythm_unread", "pacing_without_answer", "ventricular_tachycardia", "ventricular_fibrillation",
                                   "wide_complex_tachycardia", "wide_qrs_tachycardia"])
 def test_silent_beside_what_already_says_it_or_stands_against_it(monkeypatch, code):
     fs, audit = _run(monkeypatch, 1.0, ("sinus_rhythm", code))
@@ -128,3 +144,20 @@ def test_mode_b_sends_it_to_a_doctor(monkeypatch, mode):
     monkeypatch.setattr(L6, "decide_mode", lambda requested, *a, **k: real(requested, *a, **{**k, "min_overall": 0.0}))
     r = _site(monkeypatch, 0.95, mode=mode).report
     assert (r.mode, r.escalation_reason) == (("escalate", "возможна фибрилляция или трепетание предсердий — нужен просмотр врача") if mode == "B" else ("A", r.escalation_reason))
+
+
+def test_not_on_a_photo_the_site_refused(monkeypatch):
+    from cardiolens.layer1_ingestion.strip import SCALE_CONFLICT_NOTE
+
+    monkeypatch.setattr(A, "af_net_probability", lambda sig: 0.95)
+    for note, said in (("", True), (SCALE_CONFLICT_NOTE, False)):
+        sig = generate_synthetic_ecg(heart_rate_bpm=72, seed=5, age_years=60.0)
+        sig.provenance.digitized, sig.provenance.notes = True, [note] if note else []
+        codes = P.run_pipeline(sig, mode="A").findings.codes()
+        assert (CODE in codes) is said and ("photo_unreliable" in codes) is not said
+
+
+def test_the_trial_counts_it_for_either_rhythm():
+    from cardiolens.trial import REF
+
+    assert CODE in REF["AF"] and CODE in REF["AFL"]
