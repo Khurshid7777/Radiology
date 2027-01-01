@@ -1801,7 +1801,7 @@ def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
     audit.append(f"[L4] ST elevation, its level jumps from beat to beat: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
 
 
-SVT_DOUBT = True                # D445
+SVT_DOUBT = False               # D445: not accepted: of fresh sinus tachycardias named SVT 8 of 19 corrected (half of 20 was asked); no true SVT harmed
 SVT_DOUBT_MAX_P = 0.3           # the network as shipped, on seen records outside its training, with the age limit: 2 of 127 true SVT
 #                                 and 48 of 69 sinus tachycardias named SVT are under it (D445)
 SVT_DOUBT_EVIDENCE = "svt_net_p"
@@ -1813,12 +1813,12 @@ def _svt_doubted_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[s
     """D445: above 140 a minute a regular narrow rhythm is named SVT by the rate alone; where the network over the 12 leads (D431) sees
     a sinus one the line says so and keeps the SVT and the flutter as possible. As D427: wording and confidence change, the code stays,
     so no alert and no other rule changes. The line stays as it is: over 220 - age (hardly a sinus rate; 5 of 477 true SVT doubted, not
-    13) and with no age to tell; without lead II (V1 alone: 7 of 127); beside a flutter, an AF or a ventricular rhythm the site names."""
+    13) and with no age to tell; without lead II (V1 alone: 7 of 127); on a photo (not verified there); beside a flutter, an AF or a ventricular rhythm the site names."""
     from cardiolens.ml.svt_check import svt_probability
 
     svt, hr, age = findings.by_code("supraventricular_tachycardia"), m.heart_rate_bpm, sig.patient.age_years
     if (not SVT_DOUBT or svt is None or not svt.label_ru.startswith(_SVT_SURE_RU) or norms.get("age_group") == "pediatric"
-            or hr is None or age is None or hr > 220.0 - age or m.beats_by_repeat or "II" not in {ln.upper() for ln in sig.lead_names}
+            or sig.provenance.digitized or hr is None or age is None or hr > 220.0 - age or m.beats_by_repeat or "II" not in {ln.upper() for ln in sig.lead_names}
             or findings.codes() & ({"atrial_flutter", "paced_rhythm", *_AF_CODES} | _VT_FAMILY)):
         return
     p = svt_probability(sig)

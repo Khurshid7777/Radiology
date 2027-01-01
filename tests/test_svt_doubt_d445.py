@@ -15,12 +15,17 @@ SURE = "Суправентрикулярная тахикардия (ЧСС 160/
 LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6"]
 
 
-def _run(monkeypatch, p, hr=160.0, age=40.0, ru=SURE, norms=None, confidence=0.7, leads=LEADS, beside=(), repeat=False):
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setattr(P, "SVT_DOUBT", True)
+
+
+def _run(monkeypatch, p, hr=160.0, age=40.0, ru=SURE, norms=None, confidence=0.7, leads=LEADS, beside=(), repeat=False, photo=False):
     monkeypatch.setattr(N, "svt_probability", lambda sig: p)
     f = Finding(code=SVT, group="rhythm", label_ru=ru, label_uz="uz", confidence=confidence)
     fs = FindingSet(findings=[f, *(Finding(code=c, group="rhythm", label_ru=c, label_uz=c, confidence=0.5) for c in beside)])
     audit: list[str] = []
-    P._svt_doubted_by_net(NS(patient=NS(age_years=age), lead_names=leads), NS(heart_rate_bpm=hr, beats_by_repeat=repeat), norms or {}, fs, audit)
+    P._svt_doubted_by_net(NS(patient=NS(age_years=age), lead_names=leads, provenance=NS(digitized=photo)), NS(heart_rate_bpm=hr, beats_by_repeat=repeat), norms or {}, fs, audit)
     return f, audit
 
 
@@ -38,7 +43,7 @@ def test_the_wording_changes_and_the_code_stays(monkeypatch):
 
 @pytest.mark.parametrize("kw", [
     {"p": None}, {"p": float("nan")}, {"p": P.SVT_DOUBT_MAX_P}, {"p": 0.9}, {"p": 0.0, "hr": 181.0}, {"p": 0.0, "hr": None},
-    {"p": 0.0, "age": None}, {"p": 0.0, "norms": {"age_group": "pediatric"}}, {"p": 0.0, "repeat": True},
+    {"p": 0.0, "age": None}, {"p": 0.0, "norms": {"age_group": "pediatric"}}, {"p": 0.0, "repeat": True}, {"p": 0.0, "photo": True},
     {"p": 0.0, "leads": ["V1"]}, {"p": 0.0, "leads": [x for x in LEADS if x != "II"]},
     {"p": 0.0, "ru": "Похоже на суправентрикулярную тахикардию у ребёнка"},
     *({"p": 0.0, "beside": (c,)} for c in ("atrial_flutter", "atrial_fibrillation", "possible_atrial_fibrillation", "ventricular_fibrillation",
@@ -48,8 +53,16 @@ def test_what_keeps_the_svt_as_it_is(monkeypatch, kw):
     assert f.label_ru == kw.get("ru", SURE) and f.confidence == 0.7 and not f.evidence and not audit
 
 
-def test_the_limits_are_those_accepted(monkeypatch):
-    assert P.SVT_DOUBT is True and P.SVT_DOUBT_MAX_P == 0.3
+def test_it_is_off_until_it_is_accepted():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(P.__file__).read_text(encoding="utf-8"))
+    assert [n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SVT_DOUBT"] == [False]
+
+
+def test_the_limits_are_those_of_the_acceptance(monkeypatch):
+    assert P.SVT_DOUBT_MAX_P == 0.3
     assert _run(monkeypatch, 0.0, hr=180.0)[1] and _run(monkeypatch, 0.0, leads=["ii"])[1]       # 220 - 40; the lead's name in any case
     monkeypatch.setattr(P, "SVT_DOUBT", False)
     assert not _run(monkeypatch, 0.0)[1]
