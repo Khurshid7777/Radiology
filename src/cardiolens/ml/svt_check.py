@@ -1,4 +1,5 @@
-"""Atrial and other supraventricular tachycardias against the rest (D431): a network that only adds "possible, check the P".
+"""Atrial and other supraventricular tachycardias against the rest (D431). The line it was to add ("possible, check the P") was not
+accepted and is off; D445 asks it about an SVT the rules have named by the rate.
 
 The rules name a regular narrow tachycardia of 130/min and more; a slower one, and most atrial tachycardias, were read as a
 sinus tachycardia. Same input as ``af_check``: 12 leads x 10 s at 100 Hz and a mask of where each lead is printed. Trained by

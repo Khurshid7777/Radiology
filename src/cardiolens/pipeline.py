@@ -392,6 +392,7 @@ def run_pipeline(
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     _flutter_doubted_by_net(sig, m, norms, findings, audit)   # D440 B
+    _svt_doubted_by_net(sig, m, norms, findings, audit)    # D445
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -893,7 +894,9 @@ def run_pipeline(
     # D441: the false "artefact" beside every SVT was what sent it to a doctor; the mean confidence alone may let one through
     if report.mode == "B" and "supraventricular_tachycardia" in findings.codes():
         report.mode = "escalate"
-        report.escalation_reason = "суправентрикулярная тахикардия — нужен просмотр врача"
+        doubted = SVT_DOUBT_EVIDENCE in findings.by_code("supraventricular_tachycardia").evidence_map()
+        report.escalation_reason = ("регулярная тахикардия, синусовая или суправентрикулярная" if doubted else
+                                    "суправентрикулярная тахикардия") + " — нужен просмотр врача"
     elif report.mode == "B" and svt_rate:
         report.mode = "escalate"
         report.escalation_reason = "частота наджелудочковой тахикардии у ребёнка — нужен просмотр врача"
@@ -1798,6 +1801,42 @@ def _st_noise_words(sig, m, findings: FindingSet, audit: list[str]) -> None:
     audit.append(f"[L4] ST elevation, its level jumps from beat to beat: error {share:.2f} of the elevation > {ST_NOISE_SHARE:g} (D440)")
 
 
+SVT_DOUBT = True                # D445
+SVT_DOUBT_MAX_P = 0.3           # seen records, none of them in the network's training, with the age limit: it doubts 5 of 477 true SVT
+#                                 and 75 of 102 sinus tachycardias named SVT
+SVT_DOUBT_EVIDENCE = "svt_doubt_p"
+_SVT_SURE_RU = "Суправентрикулярная тахикардия (ЧСС"
+_SVT_DOUBT_CHECK = " — проверьте зубец P перед каждым QRS"
+
+
+def _svt_doubted_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
+    """D445: above 140 a minute a regular narrow rhythm is named SVT by the rate alone; where the network over the 12 leads (D431) sees
+    a sinus one the line says so and keeps the SVT as possible. As D427: wording and confidence change, the code stays, so no alert
+    and no other rule changes. A rate over 220 - age is hardly a sinus one: the line stays as it is (5 of 477 true SVT doubted, not 13)."""
+    from cardiolens.layer4_findings.rules import _SVT_FLUTTER_NOTE_RU
+    from cardiolens.ml.svt_check import svt_probability
+
+    svt, hr, age = findings.by_code("supraventricular_tachycardia"), m.heart_rate_bpm, sig.patient.age_years
+    if (not SVT_DOUBT or svt is None or not svt.label_ru.startswith(_SVT_SURE_RU) or norms.get("age_group") == "pediatric"
+            or hr is None or hr > 220.0 - (age or 0)):
+        return
+    p = svt_probability(sig)
+    if p is None or not p < SVT_DOUBT_MAX_P:         # NaN keeps the SVT as it is
+        return
+    flutter = _SVT_FLUTTER_NOTE_RU in svt.label_ru
+    svt.label_ru = (f"Регулярная тахикардия с узкими QRS (ЧСС {hr}/мин): вероятнее синусовая, но не "
+                    + ("исключены суправентрикулярная и трепетание предсердий 2:1" if flutter else "исключена суправентрикулярная")
+                    + _SVT_DOUBT_CHECK + (" и нет ли второй волны P, скрытой в T" if flutter else " и не началась ли она внезапно"))
+    svt.label_uz = (f"Tor QRS li muntazam taxikardiya (YUT {hr}/daq): sinus taxikardiyasi ehtimoli ko'proq, lekin supraventrikulyar "
+                    + ("taxikardiya va 2:1 bo'lmachalar titrashi istisno qilinmagan" if flutter else "taxikardiya istisno qilinmagan")
+                    + " — har bir QRS oldidan P tishchasi bormi, "
+                    + ("T ichida yashiringan ikkinchi P to'lqini yo'qmi" if flutter else "taxikardiya to'satdan boshlanmaganmi")
+                    + " — tekshiring")
+    svt.confidence = min(svt.confidence, 0.5)
+    svt.evidence.append(Evidence(feature=SVT_DOUBT_EVIDENCE, value=f"{p:.3f}"))
+    audit.append(f"[L4] SVT worded as rather sinus: network P(SVT) {p:.3f} < {SVT_DOUBT_MAX_P:g} (D445)")
+
+
 FLUTTER_NET_DOUBT = False       # D440 B: not accepted (20 of 41 false ones, 21 were needed; "sinus rather" said of 4 true flutters of 121)
 FLUTTER_NET_MIN_P = 0.05        # seen records: below it 31 of 49 false flutters, nearly all a sinus tachycardia of 130-135 whose P and T
 #                                 make two waves a beat, and 6 of 154 true ones (2 with the limits below)
@@ -1923,13 +1962,13 @@ _CHILD_SVT_CHECK = " — проверьте, есть ли P перед кажд
 
 def _short_label(f: Finding) -> str:
     """The name without what to look for: quoted inside another sentence."""
-    return f.label_ru.split(RETROGRADE_P[0])[0].split(_CHILD_SVT_CHECK)[0]
+    return f.label_ru.split(RETROGRADE_P[0])[0].split(_CHILD_SVT_CHECK)[0].split(_SVT_DOUBT_CHECK)[0]
 
 
 def _where_the_p_is(findings: FindingSet) -> None:
     """D441: the kind of a re-entrant tachycardia is not named (a terminal r' in V1 was seen with a pathway too); where to look is."""
     svt = findings.by_code("supraventricular_tachycardia")
-    if CHILD_SVT and svt is not None and RETROGRADE_P[0] not in svt.label_ru:
+    if CHILD_SVT and svt is not None and RETROGRADE_P[0] not in svt.label_ru and SVT_DOUBT_EVIDENCE not in svt.evidence_map():
         svt.label_ru += RETROGRADE_P[0]
         svt.label_uz += RETROGRADE_P[1]
 
