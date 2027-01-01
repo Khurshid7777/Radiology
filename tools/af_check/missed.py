@@ -16,9 +16,9 @@ from pathlib import Path
 
 HINT = "Возможно трепетание или фибрилляция предсердий"
 AF = {"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter"}
-# what the hint may take back or reword: names read off a P, the "(rule out AF)" words, the name of a pause
-MAY = {"possible_atrial_fibrillation", "sinus_rhythm", "supraventricular_ectopy", "atrial_bigeminy", "atrial_trigeminy", "sinus_arrhythmia",
-       "first_degree_av_block", "pr_borderline", "short_pr", "ectopic_atrial_rhythm", "irregular_rhythm", "sinus_pause", "rr_pause_af"}
+# what the hint may take back or reword (D393's "rather not AF"); every other line must stay word for word
+MAY = {"possible_af_flutter", "sinus_rhythm", "sinus_arrhythmia", "irregular_rhythm_p_before_qrs"}
+BESIDE = ("first_degree_av_block", "pr_borderline", "sinus_pause", "sinus_bradycardia", "supraventricular_ectopy")
 
 
 def _load(q: dict):
@@ -79,8 +79,9 @@ def score(src: str, negatives: str, files: list[str]) -> dict:
     want = {q["name"] for q in json.loads(Path(src).read_text())}
     rows = {r["name"]: r for f in files for r in map(json.loads, Path(f).read_text().splitlines())}
     good = [r for r in rows.values() if "error" not in r]
-    sheet = [r for r in good if r["path"].endswith(".jpg")]
-    rec = [r for r in good if not r["path"].endswith(".jpg")]
+    page = (".jpg", ".png")
+    sheet = [r for r in good if r["path"].endswith(page)]
+    rec = [r for r in good if not r["path"].endswith(page)]
     # missed: labelled AF or flutter, and nothing of the kind named without the hint
     missed = [r for r in rec if r["label"] != "none" and (r["hint"] or not AF & set(r["codes"]))]
     none = [r for r in rec if r["label"] == "none"]
@@ -112,14 +113,19 @@ def score(src: str, negatives: str, files: list[str]) -> dict:
         right, wrong = share(bases["ptbxl"])[0], share(nb["ptbxl"])[0] / len(nb["ptbxl"]) * int(negatives)
         out["PTB-XL odd as it is: right, false"] = [right, round(wrong, 1)]
         c["3 a third of the hints right at PTB-XL's own shares"] = None if right + wrong == 0 else right >= (right + wrong) / 3
+    else:
+        c["3 a third of the hints right at PTB-XL's own shares"] = None
+    out["beside the hint: right, false"] = {k: [sum(k in r["codes"] for r in v) for v in ([r for r in hits if r["label"] != "none"],
+                                                                                       [r for r in hits if r["label"] == "none"])] for k in BESIDE}
     c["4 alerts, measurements and the other lines the same, errors at most 1 %, none missing"] = (
-        not out["changed more than it may"] and len(rec) >= 0.99 * sum(not r["path"].endswith(".jpg") for r in rows.values()) and not out["missing"])
+        not out["changed more than it may"] and len(rec) >= 0.99 * sum(not r["path"].endswith(page) for r in rows.values()) and not out["missing"])
+    pages = "5 pages: at most 1 % false of 100 or more, 40 % of the missed found, 10 or more"
+    c[pages] = None
     if sheet:
         read = [r for r in sheet if "photo_unreliable" not in r["codes"]]
         pos, neg = [r for r in read if r["label"] != "none"], [r for r in read if r["label"] == "none"]
-        out["pages read: found, false"] = [share(pos), share(neg)]
-        c["5 pages: at most 1 % false of 50 or more, 40 % of the missed found, 10 or more"] = None if len(neg) < 50 or len(pos) < 10 else (
-            share(neg)[0] <= max(1, 0.01 * len(neg)) and share(pos)[0] >= 0.4 * len(pos))
+        out["pages read: found, false; refused or failed"] = [share(pos), share(neg), sum(r["path"].endswith(page) for r in rows.values()) - len(read)]
+        c[pages] = None if len(neg) < 100 or len(pos) < 10 else share(neg)[0] <= 0.01 * len(neg) and share(pos)[0] >= 0.4 * len(pos)
     out["conditions"] = c
     return out
 

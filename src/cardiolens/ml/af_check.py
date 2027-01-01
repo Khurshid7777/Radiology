@@ -1,7 +1,7 @@
 """Second look at a named atrial fibrillation (D426): a small network over the 12 leads themselves.
 
-It answers one question, "AF / flutter or not", and only ever takes a name away: below ``THRESHOLD`` the AF that the RR rule
-named is withdrawn (``pipeline._af_withdrawn_by_net``). Input: 12 leads x 10 s at 100 Hz, 0.5-40 Hz, uV / 250, and a mask of
+It answers one question, "AF / flutter or not". Low, it makes a named AF a possible one (``pipeline._af_doubted_by_net``, D427; the
+withdrawal of D426 is off); high, where neither was named, it adds a hint (``pipeline._af_missed_by_net``, D446). Input: 12 leads x 10 s at 100 Hz, 0.5-40 Hz, uV / 250, and a mask of
 where each lead is printed (a page shows a lead for 2.5 or 5 s only). Trained by tools/af_check/train.py on open Chapman /
 Ningbo and CPSC-2018 records. Without onnxruntime or the model file nothing is withdrawn.
 """

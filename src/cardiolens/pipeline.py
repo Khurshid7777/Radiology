@@ -392,7 +392,6 @@ def run_pipeline(
     _af_withdrawn_by_net(sig, m, norms, findings, audit)   # D426: the last look at an AF still named
     _af_doubted_by_net(sig, norms, findings, audit)        # D427: the same look, but the AF stays
     _flutter_doubted_by_net(sig, m, norms, findings, audit)   # D440 B
-    _af_missed_by_net(sig, m, norms, findings, audit)      # D446: before the pause rule, which reads the AF name
     # Pause / dropped beat (TZ §7.1, §10) — R-peak based.
     pc = cfg.pause
     irr = findings.by_code("irregular_rhythm")     # D426: an uneven rhythm, no longer AF: a long RR is not yet a pause
@@ -734,6 +733,7 @@ def run_pipeline(
         _where_the_p_is(findings)
         if not bad_photo:                                # D442: after the SVT, whose own words ask for a VT; no numbers off a refused page
             _child_wide_tachycardia(sig, m, norms, findings, audit)
+            _af_missed_by_net(sig, m, norms, findings, audit)        # D446: after everything that names a rhythm; nothing reads it
     if m.beats_by_repeat and not (no_ecg or bad_units):
         _read_by_repeat(sig, m, norms, findings, audit)
         if m.no_qrs_s is not None and not findings.codes() & {"wide_complex_tachycardia", "ventricular_tachycardia", "ventricular_fibrillation"}:
@@ -898,7 +898,7 @@ def run_pipeline(
         doubted = SVT_DOUBT_EVIDENCE in findings.by_code("supraventricular_tachycardia").evidence_map()
         report.escalation_reason = ("регулярная тахикардия, синусовая или суправентрикулярная" if doubted else
                                     "суправентрикулярная тахикардия") + " — нужен просмотр врача"
-    elif report.mode == "B" and "possible_atrial_fibrillation" in findings.codes():      # D446: likewise, no longer "an artefact"
+    elif report.mode == "B" and findings.codes() & {"possible_atrial_fibrillation", POSSIBLE_AF_FLUTTER}:   # D446: likewise, no longer "an artefact"
         report.mode = "escalate"
         report.escalation_reason = "возможна фибрилляция или трепетание предсердий — нужен просмотр врача"
     elif report.mode == "B" and svt_rate:
@@ -1780,35 +1780,43 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
 
 AF_MISSED = True                # D446
 AF_MISSED_MIN_P = 0.8           # seen records outside the training: 97 of 268 missed AF / flutters are over it, 19 of 13 483 others (D446)
+POSSIBLE_AF_FLUTTER = "possible_af_flutter"
 AF_MISSED_RU = ("Возможно трепетание или фибрилляция предсердий{hr}: автоматически не подтверждено — проверьте в II, III, aVF и V1, зубцы P это "
-                "или волны трепетания; при ровном ритме вероятнее трепетание")
+                "или волны трепетания; при ровном ритме трепетание вероятнее фибрилляции")
 AF_MISSED_UZ = ("Bo'lmachalar titrashi yoki fibrillyatsiyasi bo'lishi mumkin{hr}: avtomatik tasdiqlanmadi — II, III, aVF va V1 da bular P "
-                "tishchalarimi yoki titrash to'lqinlarimi, tekshiring; ritm bir tekis bo'lsa, titrash ehtimoli ko'proq")
-_AF_MISSED_REPLACES = frozenset({"first_degree_av_block", "pr_borderline", "short_pr", "ectopic_atrial_rhythm"})      # read off a wave that may be no P
-_AF_MISSED_SILENT = frozenset({"paced_rhythm", "pacemaker_said", "complete_av_block", "second_degree_av_block_mobitz1", "slow_wide_escape_rhythm"})
+                "tishchalarimi yoki titrash to'lqinlarimi, tekshiring; ritm bir tekis bo'lsa, titrash ehtimoli fibrillyatsiyadan ko'proq")
+# an AF or a flutter already said; a pacemaker; a named AV block of a higher degree (its P waves are seen); beats that were not read
+_AF_MISSED_SILENT = frozenset({"atrial_flutter", "paced_rhythm", "pacemaker_said", "complete_av_block", "second_degree_av_block_mobitz1",
+                               "probable_av_block_2to1", "slow_wide_escape_rhythm", "poor_quality_signal", "rhythm_unread"})
 
 
 def _af_missed_by_net(sig, m, norms: dict, findings: FindingSet, audit: list[str]) -> None:
-    """D446: no AF and no flutter named, but the network over the 12 leads (D426) is sure of one: the line says it is possible. A flutter with an
-    even answer of the ventricles was named a sinus rhythm in one of four (SPH). As the second path (D205): the same code, the same sinus
-    and ectopy names taken back, and the PR ones; the rate goes into the line, every alert stays. Silent beside a pacemaker, a ventricular rhythm and a named AV block."""
+    """D446: no AF and no flutter named, but the network over the 12 leads (D426) is sure of one: a line of its own says it is possible. A
+    flutter with an even answer of the ventricles was named a sinus rhythm in one of four (SPH). Its own code, added last, as D429: no rule or
+    alert reads it, and an AV block, a pause or an ectopy named beside it stays. Only "sinus rhythm" and "sinus arrhythmia" go, their rate
+    into the line, and the words "rather not AF" (D393). Below 55 a minute it asks to rule an AV block out, as every AF does (D383)."""
+    from cardiolens.layer4_findings.rules import _AF_SLOW_RU, _AF_SLOW_UZ
     from cardiolens.ml.af_check import af_net_probability
 
     codes = findings.codes()
-    if (not AF_MISSED or norms.get("age_group") == "pediatric" or codes & {"atrial_flutter", *_AF_CODES} or codes & _VT_FAMILY
-            or codes & _AF_MISSED_SILENT):
+    if (not AF_MISSED or norms.get("age_group") == "pediatric" or m.beats_by_repeat
+            or codes & ({*_AF_CODES} | _VT_FAMILY | _AF_MISSED_SILENT)):
         return
     p = af_net_probability(sig)
     if p is None or not p >= AF_MISSED_MIN_P:      # NaN adds nothing
         return
-    gone, hr = _AF_CONTRADICTED | _AF_MISSED_REPLACES, m.heart_rate_bpm
-    dropped = sorted(codes & gone)
-    findings.findings = [f for f in findings.findings if f.code not in gone]
-    findings.findings.append(Finding(code="possible_atrial_fibrillation", group="rhythm",
-                                     label_ru=AF_MISSED_RU.format(hr="" if hr is None else f" (ЧСС {hr}/мин)"),
-                                     label_uz=AF_MISSED_UZ.format(hr="" if hr is None else f" (YUT {hr}/daq)"),
-                                     evidence=[Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")], confidence=0.5))
-    audit.append(f"[L4] possible AF / flutter: network P {p:.3f} >= {AF_MISSED_MIN_P:g}; withdrew {dropped} (D446)")
+    hr, slow = m.heart_rate_bpm, norms.get("rhythm", {}).get("af_slow_av_block_note_bpm")
+    slow = hr is not None and slow is not None and hr < float(slow)
+    findings.findings = [f for f in findings.findings if f.code not in ("sinus_rhythm", "sinus_arrhythmia")]
+    against = findings.by_code("irregular_rhythm_p_before_qrs")
+    if against is not None:
+        against.label_ru, against.label_uz = IRREGULAR_PLAIN_RU, IRREGULAR_PLAIN_UZ
+    findings.findings.append(Finding(
+        code=POSSIBLE_AF_FLUTTER, group="rhythm",
+        label_ru=AF_MISSED_RU.format(hr="" if hr is None else f" (ЧСС {hr}/мин)") + (_AF_SLOW_RU if slow else ""),
+        label_uz=AF_MISSED_UZ.format(hr="" if hr is None else f" (YUT {hr}/daq)") + (_AF_SLOW_UZ if slow else ""),
+        evidence=[Evidence(feature=AF_NET_EVIDENCE, value=f"{p:.3f}")], confidence=0.5))
+    audit.append(f"[L4] possible AF / flutter: network P {p:.3f} >= {AF_MISSED_MIN_P:g} (D446)")
 
 
 ST_NOISE_WORDS = True           # D440 C
