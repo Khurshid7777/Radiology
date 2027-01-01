@@ -12,9 +12,10 @@ from cardiolens.pipeline import run_pipeline
 IN_DOUBT = ("LIMB_LEADS_INCONSISTENT", "TRACE_GAPS")
 
 
-def _res(speed=None, s_src=None, gain=None, g_src=None, warnings=IN_DOUBT, status="needs_confirmation", reasons=()):
+def _res(speed=None, s_src=None, gain=None, g_src=None, printed=None, warnings=IN_DOUBT, status="needs_confirmation", reasons=()):
     cal = NS(confidence=0.9, paper_speed_mm_s=speed, speed_source=s_src, gain_mm_mv=gain, gain_source=g_src,
-             speed_candidates=[NS(value=50.0, source="calibration_pulse", confidence=0.5)])
+             speed_candidates=[NS(value=50.0, source="calibration_pulse", confidence=0.5)],
+             gain_candidates=[NS(value=float(v), source=q, confidence=0.9) for v, q in ((gain, g_src), (printed, "header_ocr")) if v])
     return NS(status=status, warnings=list(warnings), calibration=cal, reject_reasons=list(reasons), artifacts={}, header_ocr=None)
 
 
@@ -74,7 +75,7 @@ def test_a_guess_of_the_speed_is_not_passed(read, result):
 
 def test_the_doctors_value_goes_first(read):
     sig = _photo()
-    out = read(_res(50, "header_ocr", 20, "calibration_pulse", **REFUSED), sig, paper_speed_mm_s=100.0, gain_mm_mv=5.0)
+    out = read(_res(50, "header_ocr", 20, "calibration_pulse", 20, **REFUSED), sig, paper_speed_mm_s=100.0, gain_mm_mv=5.0)
     assert out.sampling_rate_hz == 4 * sig.sampling_rate_hz and np.allclose(out.signal, sig.signal * 2)
     assert out.provenance.notes == ["scale given by the user: 100 mm/s, 5 mm/mV"]
     half = read(_res(50, "header_ocr", **REFUSED), sig, gain_mm_mv=20.0)    # the doctor gave the gain only: the speed is the sheet's
@@ -82,7 +83,7 @@ def test_the_doctors_value_goes_first(read):
 
 
 def test_the_gain_of_the_sheets_pulse(read):
-    sig, pulse = _photo(), {"speed": 25, "s_src": "header_ocr", "gain": 20, "g_src": "calibration_pulse"}
+    sig, pulse = _photo(), {"speed": 25, "s_src": "header_ocr", "gain": 20, "g_src": "calibration_pulse", "printed": 20}
     out = read(_res(**pulse), sig, own=72)
     assert np.allclose(out.signal, sig.signal / 2) and out.sampling_rate_hz == sig.sampling_rate_hz
     own = _photo(notes=["calibration: {'pulse_found': True, 'mm_per_mv': 20.0}"])
@@ -91,17 +92,19 @@ def test_the_gain_of_the_sheets_pulse(read):
     assert np.array_equal(read(mixed, sig, own=72).signal, sig.signal)              # the chest leads have another
 
 
-@pytest.mark.parametrize("src", [None, "calibration_pulse", "user"])
-def test_a_gain_with_no_speed_read_beside_it_is_not_passed(read, src):
-    """The acceptance of D443: the square taken twice too large made the pulse of 10 mm one of 5."""
-    result = _res(50 if src else None, src, 5, "calibration_pulse")
-    assert an.scale_from_page(result) == (None, None)
+@pytest.mark.parametrize(("speed", "src"), [(None, None), (25, "header_ocr"), (25, "user")])
+@pytest.mark.parametrize("printed", [None, 10])
+def test_a_pulse_the_printed_settings_do_not_confirm_gives_no_gain(read, speed, src, printed):
+    """The acceptance of D443: something 5 mm high was taken for the pulse of a sheet of 10 mm/mV; the rate is right, and
+    nothing else would stop the doubled T waves."""
+    result = _res(speed, src, 5, "calibration_pulse", printed)
+    assert an.scale_from_page(result) == (25.0 if src == "header_ocr" else None, None)
     sig = _photo()
-    assert read(result, sig) is sig
+    assert np.array_equal(read(result, sig, own=72 if src == "header_ocr" else None).signal, sig.signal)
 
 
 def test_the_screen_says_where_the_scale_came_from(read):
-    info = scale_info(read(_res(50, "header_ocr", 20, "calibration_pulse", **REFUSED), _photo()).provenance, None, None)
+    info = scale_info(read(_res(50, "header_ocr", 20, "calibration_pulse", 20, **REFUSED), _photo()).provenance, None, None)
     assert (info["paper_speed_mm_s"], info["speed_source"]) == (50.0, "header_ocr")
     assert (info["gain_mm_mv"], info["gain_source"]) == (20.0, "calibration_pulse")
     info = scale_info(read(_res(50, "header_ocr", **REFUSED), _photo()).provenance, None, None)
