@@ -122,3 +122,46 @@ def test_a_scanner_record_with_no_rate_vouches_for_no_one(read, monkeypatch):
         return a
     monkeypatch.setattr(an, "run_pipeline", no_rate)
     assert "the scanner's" in read(_res(25, "header_ocr"), _photo(), own=72).provenance.notes
+
+
+def test_windows_and_joins_follow_the_speed():
+    sig = _photo()
+    sig.provenance.lead_windows, sig.provenance.discontinuities_s = {"V1": (2.5, 5.0)}, [2.5, 5.0]
+    for given in ({"paper_speed_mm_s": 50.0}, {"page_speed_mm_s": 50.0}):
+        prov = an.apply_paper_scale(sig, **{"paper_speed_mm_s": None, "gain_mm_mv": None, **given}).provenance
+        assert prov.lead_windows == {"V1": (1.25, 2.5)} and prov.discontinuities_s == [1.25, 2.5]
+    assert sig.provenance.discontinuities_s == [2.5, 5.0]
+
+
+def test_what_the_doctor_gave_is_what_the_note_says(read):
+    sig = _photo()
+    both = an.apply_paper_scale(sig, 25.0, 10.0)
+    assert both.provenance.notes == ["scale given by the user: 25 mm/s, 10 mm/mV"] and not paper_speed_assumed(both.provenance)
+    assert np.array_equal(both.signal, sig.signal) and both.sampling_rate_hz == sig.sampling_rate_hz
+    gain = an.apply_paper_scale(sig, None, 20.0)
+    assert gain.provenance.notes == ["scale given by the user: 20 mm/mV"] and paper_speed_assumed(gain.provenance)
+    mixed = an.apply_paper_scale(sig, 50.0, None, 25.0, 20.0)
+    assert mixed.provenance.notes == ["scale given by the user: 50 mm/s", "scale read off the sheet: gain=20"]
+
+
+def test_a_rate_the_two_readers_differ_on_is_not_released(read, monkeypatch):
+    import cardiolens.pipeline as pl
+    from cardiolens.contracts.findings import RATE_RELEASED
+    from cardiolens.layer1_ingestion.strip import LEADS_INCONSISTENT_NOTE, RATES_DIFFER_NOTE
+
+    out = read(_res(25, "header_ocr"), _photo(hr=48), own=72)
+    assert {LEADS_INCONSISTENT_NOTE, RATES_DIFFER_NOTE} <= set(out.provenance.notes)
+    gated = read(_res(25, "header_ocr"), _photo(hr=72, notes=[LEADS_INCONSISTENT_NOTE]), own=72)
+    assert RATES_DIFFER_NOTE not in gated.provenance.notes        # the second reader gated itself: as before the rule
+    real = pl.measure
+
+    def on_the_columns(*a, **k):
+        m = real(*a, **k)
+        m.page_beat_agreement = True
+        return m
+    monkeypatch.setattr(pl, "measure", on_the_columns)
+
+    def released(*extra):
+        sig = _photo(notes=["ecgscan", LEADS_INCONSISTENT_NOTE, *extra])
+        return [f.evidence_map().get(RATE_RELEASED) for f in run_pipeline(sig).findings.findings if f.code == "photo_unreliable"]
+    assert released() == ["72"] and released(RATES_DIFFER_NOTE) == [None]

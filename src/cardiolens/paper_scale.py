@@ -13,7 +13,7 @@ def paper_speed_assumed(prov) -> bool:
     if not prov.digitized:
         return False
     notes = prov.notes or []
-    if any(n.startswith(USER_SCALE_NOTE) or (n.startswith(PAGE_SCALE_NOTE) and " speed=" in n) for n in notes):
+    if any((n.startswith(USER_SCALE_NOTE) and " mm/s" in n) or (n.startswith(PAGE_SCALE_NOTE) and " speed=" in n) for n in notes):
         return False
     cal = next((n for n in notes if n.startswith("calibration: speed=")), None)
     return not (cal is not None and any(k in cal.split(" gain=")[0] for k in SPEED_KNOWN))

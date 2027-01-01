@@ -22,6 +22,7 @@ from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
     LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
+    RATES_DIFFER_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
     digitize_auto_to_signal,
@@ -345,9 +346,10 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
             try:
                 alt = readers()
                 read = run_pipeline(alt, mode="A")
-                if not read.findings.codes() & PHOTO_GATES and (
-                        not (page_speed or paper_speed_mm_s) or _same_rate(sig, read.measurements.heart_rate_bpm)):
-                    return alt
+                if not read.findings.codes() & PHOTO_GATES:
+                    if not (page_speed or paper_speed_mm_s) or _same_rate(sig, read.measurements.heart_rate_bpm):
+                        return alt
+                    sig.provenance.notes.append(RATES_DIFFER_NOTE)
             except ValueError:
                 pass
         sig.provenance.notes.append(SCALE_CONFLICT_NOTE if unknown else GRID_IN_TRACE_NOTE if grid
@@ -403,23 +405,24 @@ def apply_paper_scale(sig: SignalRepresentation, paper_speed_mm_s: float | None,
     if k_t:
         upd["sampling_rate_hz"] = sig.sampling_rate_hz * k_t
         upd["duration_s"] = sig.duration_s / k_t
-        w = sig.provenance.lead_windows
+        w, cuts = sig.provenance.lead_windows, sig.provenance.discontinuities_s
         prov = sig.provenance.model_copy(update={"lead_windows": None if w is None else
-                                                 {ld: (a / k_t, b / k_t) for ld, (a, b) in w.items()}})
+                                                 {ld: (a / k_t, b / k_t) for ld, (a, b) in w.items()},
+                                                 "discontinuities_s": None if cuts is None else [c / k_t for c in cuts]})
         upd["provenance"] = prov
     if k_a:
         upd["signal"] = sig.signal * np.float32(k_a)
     from_page = [w for w in (not paper_speed_mm_s and page_speed_mm_s and f"speed={page_speed_mm_s:g}",
                              not gain_mm_mv and page_gain_mm_mv and not pulse and f"gain={page_gain_mm_mv:g}") if w]
-    by_user = (paper_speed_mm_s and paper_speed_mm_s != 25) or (gain_mm_mv and gain_mm_mv != 10 and not pulse)
-    if not (k_t or k_a or from_page):
+    by_user = [w for w in (paper_speed_mm_s and f"{paper_speed_mm_s:g} mm/s", gain_mm_mv and f"{gain_mm_mv:g} mm/mV") if w]
+    if not (k_t or k_a or from_page or by_user):
         return sig
     out = sig.model_copy(update=upd)
     if "provenance" not in upd:
         out.provenance = sig.provenance.model_copy()
     out.provenance.overlay_jpeg = sig.provenance.overlay_jpeg
     if by_user:
-        notes.append(f"{USER_SCALE_NOTE}: {speed or 25:g} mm/s, {gain or 10:g} mm/mV"
+        notes.append(f"{USER_SCALE_NOTE}: {', '.join(by_user)}"
                      + (" (gain from the pulse kept)" if pulse and gain_mm_mv else ""))
     if from_page:
         notes.append(f"{PAGE_SCALE_NOTE}: {' '.join(from_page)}")
