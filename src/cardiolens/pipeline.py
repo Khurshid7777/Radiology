@@ -1782,7 +1782,7 @@ def _af_doubted_by_net(sig, norms: dict, findings: FindingSet, audit: list[str])
     audit.append(f"[L4] AF worded as possible: network P(AF / flutter) {p:.3f} < {AF_NET_MIN_P:g} (D427)")
 
 
-AF_MISSED = True                # D446
+AF_MISSED = False               # D446: not accepted: CODE-15 7 of 40 (8 were asked); in all 34 of 97 found, 4 false of 3 999, pages passed
 AF_MISSED_MIN_P = 0.6           # seen records outside the training, by the whole site: 97 of 268 missed AF / flutters hinted at, 27 of 13 483 others (D446)
 POSSIBLE_AF_FLUTTER = "possible_af_flutter"
 AF_MISSED_RU = ("Возможно трепетание или фибрилляция предсердий{hr}: автоматически не подтверждено — проверьте в II, III, aVF и V1, зубцы P это "

@@ -22,6 +22,11 @@ STAYS = ("first_degree_av_block", "pr_borderline", "sinus_pause", "sinus_bradyca
          "left_atrial_enlargement", "supraventricular_tachycardia")
 
 
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setattr(P, "AF_MISSED", True)
+
+
 def _f(code, ru=None):
     return Finding(code=code, group="rhythm", label_ru=ru or code, label_uz=code, confidence=0.8)
 
@@ -90,7 +95,7 @@ def test_silent_beside_what_already_says_it_or_stands_against_it(monkeypatch, co
 
 
 def test_the_edges(monkeypatch):
-    assert P.AF_MISSED is True and P.AF_MISSED_MIN_P == 0.6 and _run(monkeypatch, 0.6)[1]
+    assert P.AF_MISSED_MIN_P == 0.6 and _run(monkeypatch, 0.6)[1]
     assert not _run(monkeypatch, 1.0, norms=load_norms("pediatric"))[1] and not _run(monkeypatch, 1.0, repeat=True)[1]
     monkeypatch.setattr(P, "AF_MISSED", False)
     assert not _run(monkeypatch, 1.0)[1]
@@ -161,3 +166,11 @@ def test_the_trial_counts_it_for_either_rhythm():
     from cardiolens.trial import REF
 
     assert CODE in REF["AF"] and CODE in REF["AFL"]
+
+
+def test_it_is_off_until_it_is_accepted():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(P.__file__).read_text(encoding="utf-8"))
+    assert [n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "AF_MISSED"] == [False]
