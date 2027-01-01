@@ -60,6 +60,10 @@ geometry:
     max_px_per_mm: 30.0
     accept_agree: null           # variant 2: a read under the floor is taken when x and y pitches agree within this share ...
     accept_min_score: null       # ... and both comb scores reach this (SD-194: 0.03 and 0.25 under test)
+  grid_major:                    # SD-207: no usual grid found -> the 5-mm lines alone, at any photo size (a dotted 1-mm grid)
+    enabled: true
+    min_score: 0.5               # 5-mm comb score both axes must reach (owner's Medius sheet 1.17; PROVISIONAL)
+    max_px_per_mm: 30.0
   dewarp:                        # SD-204 step 2: local drift of the grid (crumpled / curved sheet) undone; OFF until accepted
     enabled: false
     min_drift_mm: 0.5            # 95th percentile of the measured drift (stand: crumpled 2.2, flat photos 1.3-1.7, scans 0.4; PROVISIONAL)
@@ -80,6 +84,7 @@ calibration:
     retry_widen_px: 5            # no pulse found: retry on the mask widened this much across and
     retry_close_px: 7            # ... with vertical gaps up to this closed (a thin, slightly slanted real pulse, SD-059)
     top_search_mm: 1.5           # SD-086: on the dark-ink retry the edges' tops may differ this much (an edge broken under the top's corner)
+    topless_min_stack: 3         # SD-207: legs in the mask, flat top only on the page: counted from this many in a column; 0 = off
     extend_max_gap_mm: 4.0       # D180: a found pulse is extended down while both edges go on, gaps up to this bridged
     edge_frac: null             # SD-106: a pulse farther than this share of its row's ink width from both ends is a complex; off: on photos it let a wrong 12x1/6x2 read pass (ecgdig 1489-v6), atlas Hampton 127 vs 126 read without it
   ocr:
@@ -108,6 +113,7 @@ calibration:
     colour_retry_frac: 0.02        # speed/gain unread and >= this share of a band coloured: read it again on the brightest channel (SD-088)
     tile_threads: 4                # SD-203 A2: OCR tiles read together (same results, same order; 1 = one by one)
     tile_overlap_mm: 30            # ... overlapping this much: a setting ("25mm/s" ~15 mm) whole in some tile (SD-087)
+    footer_retry: true             # SD-207: speed unread -> the footer once more from row_near_pitch (settings right under the last row)
     min_band_mm: 12                # ECG-Image-Kit: "25mm/s" 6 mm under the rhythm trace, 3 mm from the edge
   # Rules (SD-011, TZ §5.4):
   #  speed is established only by OCR or the user; pulse width alone -> needs_confirmation;
@@ -215,6 +221,7 @@ validate:
   lead_min_coverage: 0.8         # any lead with less coverage -> LEAD_INCOMPLETE (needs confirmation)
   rhythm_min_s: 5.0              # SD-106: no lead on the page this long (no rhythm strip, 2.5-s or 4-s columns) -> RHYTHM_STRIP_ABSENT, never ok:
                                  # atlas 3x4 pages gave atrial fibrillation on sinus rhythm from 2-4 beats a lead; null = off
+  limb_drift_s: null             # SD-207 (6): 1.0 = twelve full-width rows below limb_warn checked again without the paper's slow drift; OFF: also cleared a bad sheet (r 0.55)
   limb_warn: 0.7                 # PROVISIONAL: limb-lead consistency below -> LIMB_LEADS_INCONSISTENT (clean pages 0.83-0.86, I<->II swap 0.61)
   beat_check: true               # CardioLens beats vs page columns (D130) disagree -> BEATS_INCONSISTENT (needs confirmation)
   qrs_hump_scale: 0.667          # QRS also measured with the R' hump threshold x this (SD-057); null = off

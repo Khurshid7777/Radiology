@@ -45,7 +45,10 @@ def _on_axis(tr: Trace, fs: float, n: int) -> np.ndarray:
     return out
 
 
-def limb_consistency(traces: list[tuple[str, Trace]], fs: float, *, min_overlap_s: float = 1.0) -> Consistency:
+def limb_consistency(traces: list[tuple[str, Trace]], fs: float, *, min_overlap_s: float = 1.0,
+                     drift_s: float | None = None) -> Consistency:
+    """``drift_s`` (SD-207): the slow part of the residual (a running median this long) is left out: on rows as wide as the
+    sheet the paper's bend moves each row its own way by half a millimetre. Leads mixed up differ in every beat, not slowly."""
     if not traces:
         return Consistency(None)
     n = int(round(max(t.start_s + len(t.samples_mv) / fs for _, t in traces) * fs))
@@ -71,7 +74,14 @@ def limb_consistency(traces: list[tuple[str, Trace]], fs: float, *, min_overlap_
         # a 40 % violation on a clean page.
         rms = {ld: float(np.sqrt(np.mean(cen[ld] ** 2))) for ld in leads}
         scale = max(float(np.sqrt(rms[target] ** 2 + sum((c * rms[ld]) ** 2 for ld, c in terms.items()))), 0.05)
-        checks[name] = round(float(np.sqrt(np.mean((cen[target] - pred) ** 2)) / scale), 4)
+        res = cen[target] - pred
+        if drift_s:
+            from scipy.ndimage import median_filter
+
+            step = max(1, int(round(0.02 * fs)))        # 20 ms are enough for a drift
+            slow = median_filter(res[::step], size=max(3, int(round(drift_s * fs / step)) | 1), mode="nearest")
+            res = res - np.interp(np.arange(res.size), np.arange(slow.size) * step, slow)
+        checks[name] = round(float(np.sqrt(np.mean(res ** 2)) / scale), 4)
     if not checks:
         return Consistency(None)
     worst = max(checks.values())
