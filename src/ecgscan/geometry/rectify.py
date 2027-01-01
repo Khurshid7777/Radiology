@@ -160,7 +160,7 @@ def _warp(img: np.ndarray, m: np.ndarray, size: tuple[int, int], border) -> np.n
 def rectify(bgr: np.ndarray, *, working_px_per_mm: float, raw_grid: GridEstimate | None = None,
             max_upscale: float = 1.0, fit_px_per_mm: float | None = None,
             shear_min_deg: float | None = None, reread_tolerance: float = 0.15,
-            coarse: bool = False) -> Rectified:
+            coarse: bool = False, major_below: float | None = None) -> Rectified:
     """Area-downscale to the working scale once, then every step only *measures* on an
     intermediate image; the result is one warp by the composed matrix F * R * H (a 2-3 px
     trace stroke loses detail at every resampling).
@@ -217,6 +217,18 @@ def rectify(bgr: np.ndarray, *, working_px_per_mm: float, raw_grid: GridEstimate
                 or GridEstimate(None, None, 0.0, 0.0, "coarse", 0.0)
         else:
             g = estimate_grid(bgr_i)
+            off = [v is None or abs(v / expected - 1.0) > reread_tolerance for v in (g.px_per_mm_x, g.px_per_mm_y)]
+            if major_below is not None and (g.confidence < major_below or any(off)):
+                # SD-207: a dotted grid's 1-mm comb is weak after the warp: its pitch 8-10 % off, or a harmonic on one axis,
+                # which then kept the predicted scale (a rate of 48 for 56). The 5-mm lines near the expected scale say it,
+                # when both axes show them clearly.
+                from ecgscan.geometry.grid import estimate_coarse_grid
+
+                wide = max(reread_tolerance, 0.2)       # the warp may stretch one axis by 16-17 %; a 5-mm comb has no harmonic there
+                m5 = estimate_coarse_grid(bgr_i, min_px_per_mm=expected * (1 - wide), max_px_per_mm=expected * (1 + wide),
+                                          min_score=0.5, reread=True)
+                if m5 is not None:
+                    g, reread_tolerance = m5, wide
 
         def _axis(v: float | None) -> float | None:
             # A re-read far from the scale the photo's own grid predicts is a harmonic or the

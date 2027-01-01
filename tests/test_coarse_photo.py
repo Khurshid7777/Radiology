@@ -138,4 +138,6 @@ def test_paper_scale_corrects_the_readers_record():
     pulsed = sig.model_copy(update={"provenance": sig.provenance.model_copy(
         update={"notes": ["calibration: {'pulse_found': True, 'mm_per_mv': 20.0}"]})})
     assert np.allclose(apply_paper_scale(pulsed, None, 20.0).signal, sig.signal)
-    assert apply_paper_scale(sig, 25.0, 10.0) is sig
+    same = apply_paper_scale(sig, 25.0, 10.0)       # nothing to correct; the note says the scale was given (D443)
+    assert np.array_equal(same.signal, sig.signal) and same.sampling_rate_hz == sig.sampling_rate_hz
+    assert apply_paper_scale(sig, None, None) is sig

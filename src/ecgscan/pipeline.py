@@ -37,6 +37,7 @@ from ecgscan.calibration.pulse import (
     dark_ink,
     extend_pulses,
     find_pulses,
+    find_topless_pulses,
     grid_in_mask,
     summarize_pulses,
     widen_strokes,
@@ -56,6 +57,7 @@ from ecgscan.geometry.grid import (
     estimate_coarse_grid,
     estimate_grid,
     estimate_grid_tiled,
+    estimate_major_grid,
     scale_matches_lines,
 )
 from ecgscan.geometry.grid_net import estimate_grid_from_net, net_accepts
@@ -731,6 +733,15 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             # D170: below the floor, but the 5-mm grid gives the scale: read, never "ok".
             raw, weak_grid = coarse, False
             warnings.append("LOW_RESOLUTION_COARSE")
+        gm = g_cfg.get("grid_major") or {}
+        if coarse is None and gm.get("enabled") and (raw.px_per_mm is None or raw.confidence < q_cfg["min_grid_confidence"]):
+            # SD-207: a dotted grid (or one whose 1-mm lines give no comb) read by its 5-mm lines at full size. At the floor
+            # of confidence, as a weak grid (SD-123): never "ok" by itself, and its beats must repeat (SD-124).
+            major = estimate_major_grid(img.bgr, min_px_per_mm=float(q_cfg["min_px_per_mm"]),
+                                        max_px_per_mm=float(gm.get("max_px_per_mm", 30.0)), min_score=float(gm.get("min_score", 0.5)))
+            if major is not None:
+                raw, weak_grid = dataclasses.replace(major, confidence=q_cfg["min_grid_confidence"]), True
+                warnings.append("GRID_FROM_MAJOR")
         t = tick("grid", t)
         raw_ppm = raw.px_per_mm
         if raw_ppm is None or (coarse is None and raw.confidence < q_cfg["min_grid_confidence"]):
@@ -748,7 +759,8 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             rect = rectify(work, working_px_per_mm=float(g_cfg["working_px_per_mm"]), raw_grid=raw,
                            max_upscale=up, fit_px_per_mm=g_cfg.get("fit_px_per_mm"), coarse=coarse is not None,
                            shear_min_deg=g_cfg.get("shear_min_deg"),
-                           reread_tolerance=float(g_cfg.get("reread_tolerance", 0.15)))
+                           reread_tolerance=float(g_cfg.get("reread_tolerance", 0.15)),
+                           major_below=q_cfg["min_grid_confidence"] if gm.get("enabled") else None)
         except Exception:
             reasons.append("GRID_NOT_FOUND")
             return result("rejected", ppm=raw_ppm)
@@ -811,7 +823,17 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         # pulse there (SD-079); no pulse is then the honest answer.
         pulses = find_pulses(widen_strokes(ink, int(p_cfg["retry_widen_px"]), int(p_cfg.get("retry_close_px", 5))), ppm,
                              gray=gray)
-    if p_cfg.get("extend_max_gap_mm"):
+    stack = int(p_cfg.get("topless_min_stack") or 0)
+    if stack > 0 and len(pulses) < stack:
+        # SD-207: the legs are in the mask, the thin flat top is not. A column of three or more such pulses says more than
+        # the one or two found above (on the widened copy a QRS passed for the only pulse of a twelve-row page).
+        topless = find_topless_pulses(widen_strokes(ink, int(p_cfg.get("retry_widen_px", 5)), int(p_cfg.get("retry_close_px", 5))),
+                                      gray, ppm, min_stack=stack)
+    else:
+        topless = []
+    if topless:
+        pulses = topless        # one height all down the column: nothing to extend (it ran on into the next row's pulse, 3.8 mm below)
+    elif p_cfg.get("extend_max_gap_mm"):
         # D180: a pulse found as its top piece (edges broken further down) is extended while
         # both edges continue; the gain from a 5-mm piece of a 20-mm pulse was 4x off.
         pulses = extend_pulses(ink, pulses, ppm, max_gap_mm=float(p_cfg["extend_max_gap_mm"]))
@@ -928,13 +950,27 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
                                 min(frame.baselines[-1] + clear * frame.pitch_px, h_img - band))))
     if c_cfg["ocr"]["enabled"]:
         rec = o_cfg.get("rec_model")
-        reading = read_bands(rect.bgr, header_frac=top / h_img, footer_frac=(h_img - bottom) / h_img,
-                             min_band_px=int(4 * ppm), min_tile_px=int(o_cfg.get("tile_min_mm", 0) * ppm),
-                             overlap_px=int(o_cfg.get("tile_overlap_mm", 0) * ppm),
-                             colour_frac=float(o_cfg.get("colour_retry_frac", 0.0)),
-                             rec_model=str(repo_root() / rec) if rec else None, rec_sha256=o_cfg.get("rec_sha256"),
-                             whole_header=bool(o_cfg.get("whole_header", False)),
-                             tile_threads=int(o_cfg.get("tile_threads", 1)))
+        ocr_kw = dict(min_band_px=int(4 * ppm), min_tile_px=int(o_cfg.get("tile_min_mm", 0) * ppm),
+            overlap_px=int(o_cfg.get("tile_overlap_mm", 0) * ppm),
+            colour_frac=float(o_cfg.get("colour_retry_frac", 0.0)),
+            rec_model=str(repo_root() / rec) if rec else None, rec_sha256=o_cfg.get("rec_sha256"),
+            whole_header=bool(o_cfg.get("whole_header", False)),
+            tile_threads=int(o_cfg.get("tile_threads", 1)))
+        reading = read_bands(rect.bgr, header_frac=top / h_img, footer_frac=(h_img - bottom) / h_img, **ocr_kw)
+        close = int(frame.baselines[-1] + near * frame.pitch_px)
+        if (o_cfg.get("footer_retry") and hints.paper_speed_mm_s is None and reading.available and not reading.speeds
+                and close < bottom):
+            # SD-207: the settings printed right under the last row were cut by the band's upper edge.
+            # Blank paper is added below a low band up to a third of a tile: the detector enlarges a band's short side to
+            # 736 px, and a 5-mm band as wide as a tile took it over the scan's deadline.
+            strip = rect.bgr[close:]
+            low = max(0, ocr_kw["min_tile_px"] // 3 - strip.shape[0])
+            strip = cv2.copyMakeBorder(strip, 0, low, 0, 0, cv2.BORDER_REPLICATE)
+            again = read_bands(strip, header_frac=0.0, footer_frac=1.0, **ocr_kw)
+            if again.speeds:
+                boxes = [dataclasses.replace(b, y0=b.y0 + close, y1=b.y1 + close) for b in again.boxes]
+                reading = dataclasses.replace(reading, texts=[*reading.texts, *again.texts], boxes=[*reading.boxes, *boxes],
+                                              speeds=again.speeds, gains=reading.gains or again.gains)
         dbg.ocr_texts = reading.texts            # in-process only: may hold a name; never stored or logged
         ocr_speeds, ocr_gains = reading.speeds, reading.gains
         mixed = mixed_gain(reading.texts, c_cfg["gains_mm_mv"])
@@ -945,10 +981,15 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if narrow_filter(header, q_cfg):
                 warnings.append("NARROW_FILTER")
     t = tick("ocr", t)
+    # SD-207: twelve rows of one lead each hold as long a record as was printed, not always ten seconds.
+    one_column = not spec.rhythm and all(len(row) == 1 for row in spec.rows) and len(spec.rows) > 1
+    layout_speed = frame.implied_speed_mm_s if layout_conf >= 0.7 else None
+    if one_column and layout_speed and len(set(ocr_speeds)) == 1 and layout_speed < ocr_speeds[0]:
+        layout_speed = None
     decision = resolve(px_per_mm=ppm, grid_residual_mm=rect.residual_mm, pulse=summarize_pulses(pulses),
                        ocr_speeds=ocr_speeds, ocr_gains=ocr_gains, cfg=c_cfg,
                        pulse_width_s=spec.pulse.width_s if spec.pulse.present else None,
-                       layout_speed=frame.implied_speed_mm_s if layout_conf >= 0.7 else None,
+                       layout_speed=layout_speed,
                        user_speed=hints.paper_speed_mm_s, user_gain=hints.gain_mm_mv)
     decision.calibration.px_per_mm_x = round(raw.px_per_mm_x, 4) if raw.px_per_mm_x else None
     decision.calibration.px_per_mm_y = round(raw.px_per_mm_y, 4) if raw.px_per_mm_y else None
@@ -956,6 +997,10 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
 
     # 5. Traces: registry panels, vectorisation, validation (TZ §5.7-5.8).
     v_cfg = cfg.get("vectorize", {})
+    if one_column and decision.calibration.paper_speed_mm_s and frame.ink_x1 is not None:
+        shown_s = (frame.ink_x1 - frame.x0) / (decision.speed_for_traces * ppm)
+        if float(cfg["layout"].get("min_record_s", 3.0)) <= shown_s < cfg.get("validate", {}).get("min_page_extent", 0.8) * spec.panel_s:
+            spec = dataclasses.replace(spec, panel_s=round(shown_s, 2))
     plist = panels(spec, frame, ppm, decision.speed_for_traces)
     lab = v_cfg.get("labels") or {}
     if lab.get("enabled"):
@@ -1015,6 +1060,9 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         return result("rejected", calibration=decision.calibration, ppm=raw_ppm, contrast=contrast,
                       layout=Layout(name=layout_name, confidence=layout_conf, **mine))
     cons = limb_consistency([(r.panel.lead, r.trace) for r in readings], fs_out)
+    if one_column and val.get("limb_drift_s") and cons.score is not None and cons.score < val.get("limb_warn", 0.7):
+        # SD-207: rows as wide as the sheet: its bend, not the leads, may be what differs.
+        cons = limb_consistency([(r.panel.lead, r.trace) for r in readings], fs_out, drift_s=float(val["limb_drift_s"]))
     dbg.consistency = cons
     if cons.score is not None and cons.score < val.get("limb_warn", 0.7):
         warnings.append("LIMB_LEADS_INCONSISTENT")

@@ -1,8 +1,11 @@
 """Whether a digitised photo's time scale is the 25 mm/s default rather than read or given (D180, D403)."""
 from __future__ import annotations
 
+import re
+
 SPEED_KNOWN = ("(header_ocr)", "(user)")     # where the scanner's calibration note says the speed came from
 USER_SCALE_NOTE = "scale given by the user"   # the readers' record rescaled by apply_paper_scale (D179)
+PAGE_SCALE_NOTE = "scale read off the sheet"  # the same by what the scanner read in the settings and the pulse (D443)
 
 
 def paper_speed_assumed(prov) -> bool:
@@ -10,7 +13,7 @@ def paper_speed_assumed(prov) -> bool:
     if not prov.digitized:
         return False
     notes = prov.notes or []
-    if any(n.startswith(USER_SCALE_NOTE) for n in notes):
+    if any((n.startswith(USER_SCALE_NOTE) and " mm/s" in n) or (n.startswith(PAGE_SCALE_NOTE) and " speed=" in n) for n in notes):
         return False
     cal = next((n for n in notes if n.startswith("calibration: speed=")), None)
     return not (cal is not None and any(k in cal.split(" gain=")[0] for k in SPEED_KNOWN))
@@ -44,6 +47,12 @@ def scale_info(prov, speed_given: float | None, gain_given: float | None,
             s_part, _, g_part = cal[len("calibration: "):].partition(" gain=")
             speed, s_src = _note_value(s_part)
             gain, g_src = _note_value("gain=" + g_part.split(" px/mm=")[0])
+        page = next((n for n in (prov.notes or []) if n.startswith(PAGE_SCALE_NOTE)), None)
+        for name, value in re.findall(r"(speed|gain)=([\d.]+)", page or ""):        # D443: the second reader's record
+            if name == "speed":
+                speed, s_src = float(value), "header_ocr"
+            else:
+                gain, g_src = float(value), "calibration_pulse"
     if speed_given:
         speed, s_src = float(speed_given), "user"
     if gain_given:

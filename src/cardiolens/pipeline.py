@@ -50,6 +50,7 @@ from cardiolens.layer1_ingestion.strip import (
     GRID_IN_TRACE_NOTE,
     LAYOUT_OPEN_NOTE,
     LEADS_INCONSISTENT_NOTE,
+    RATES_DIFFER_NOTE,
     SCALE_CONFLICT_NOTE,
     SEGMENTER_FALLBACK_NOTE,
 )
@@ -892,6 +893,8 @@ def limb_only_rate(sig: SignalRepresentation, m: Measurements, other_gate: bool,
     if other_gate or not (notes and notes[0].startswith("ecgscan")):
         return None
     if lag_ms is not None and lag_ms >= max_lag_ms:
+        return None
+    if RATES_DIFFER_NOTE in notes:       # D443: the two readers' rates differ, the strip itself is in doubt
         return None
     warn = next((n for n in notes if n.startswith("warnings: ")), "")
     if "RHYTHM_INCONSISTENT" in warn or m.page_beat_agreement is not True:

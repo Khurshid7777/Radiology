@@ -33,6 +33,8 @@ SPEED_RE = re.compile(rf"{_NUM}\s*{_MM}\s*/\s*(?:sec|s|[cс][eе][kк]|[cс]){_E
 # 12390 on a red grid, SD-089). Only in the boxes joined in reading order: "mm/" then a repeated
 # "m/" (or "n/") then "s". A bare "25mm/" with no tail is not a speed.
 SPEED_SPLIT_RE = re.compile(rf"{_NUM}\s*{_MM}\s*/\s*[mnм]{{1,2}}\s*/\s*(?:s|[cс]){_END}", re.IGNORECASE)
+# SD-207: a dot-matrix "мм" printed as two blots is read "50ma/c" (Medius). Only when no speed was read otherwise.
+SPEED_BLOT_RE = re.compile(rf"(?<![\d.,])(\d{{2}}(?:[.,]\d)?)\s*[mм][aаnнuиwш]\s*/\s*(?:sec|s|[cс][eе][kк]|[cс]){_END}", re.IGNORECASE)
 GAIN_RE = re.compile(rf"{_NUM}\s*{_MM}\s*/\s*[mм][vвb]{_END}", re.IGNORECASE)
 _ZERO = re.compile(r"(?<=\d)[OoОоQ]|[OoОоQ](?=\d)")    # O, о, Q next to a digit: a misread 0
 # SD-153: "10/5 mm/mV" - limb leads at the first gain, chest leads at the second (mixed gain).
@@ -87,6 +89,8 @@ def parse_settings(texts: list[str]) -> tuple[list[float], list[float]]:
         j_speeds, j_gains = _values([" ".join(texts)], split=True)
         speeds = speeds or j_speeds
         gains = gains or j_gains
+    if not speeds:
+        speeds = [_number(v) for t in texts for v in SPEED_BLOT_RE.findall(_ZERO.sub("0", t))]
     return speeds, gains
 
 

@@ -500,6 +500,20 @@ def estimate_coarse_grid(img: np.ndarray, *, min_px_per_mm: float = 2.5, max_px_
     return GridEstimate(pitch, pitch, score, score, "tiles:5mm", round(float(np.clip(score / CONF_SCALE, 0.0, 1.0)), 3))
 
 
+def estimate_major_grid(img: np.ndarray, *, min_px_per_mm: float = 7.0, max_px_per_mm: float = 30.0, min_score: float = 0.5,
+                        page_mm: tuple[float, float] = (100.0, 450.0)) -> GridEstimate | None:
+    """SD-207: the grid of a full-size photo from its 5-mm lines alone. On a dotted grid (a dot on every 1-mm crossing) the
+    usual comb locks on harmonics, another one on each axis (17.3 x 25.9 px/mm for 8.65: 2 and 3 mm). Taken only when both
+    axes agree (``_square``) and the frame then spans a plausible width of paper; ``None`` otherwise."""
+    got = _square(_coarse_axes(img, min_px_per_mm, max_px_per_mm), min_score, first=True)
+    if got is None:
+        return None
+    px, py, sc, name = got
+    if not page_mm[0] <= max(img.shape[:2]) / float(np.sqrt(px * py)) <= page_mm[1]:
+        return None
+    return GridEstimate(px, py, sc, sc, f"{name}:5mm-major", round(float(np.clip(sc / CONF_SCALE, 0.0, 1.0)), 3))
+
+
 def estimate_grid_tiled(img: np.ndarray, *, tiles: int = 3, **kw) -> GridEstimate | None:
     """The grid of a long strip, read on ``tiles`` pieces along its long side (SD-059).
 
