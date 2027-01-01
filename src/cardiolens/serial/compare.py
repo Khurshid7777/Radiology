@@ -109,6 +109,8 @@ def compare(
                 ru, uz = "Новая возможная фибрилляция предсердий", "Yangi ehtimoliy bo'lmachalar fibrillyatsiyasi"
             result.deltas.append(SerialDelta(code, "new", ru, uz, critical=crit))
     for code in sorted(pri - cur):
+        if code == "atrial_fibrillation" and cur & {"possible_atrial_fibrillation", "possible_af_flutter"}:     # D446: possible still
+            continue
         if code in _SIGNIFICANT_NEW:
             ru_name, uz_name = _NAMES[code]
             result.deltas.append(SerialDelta(

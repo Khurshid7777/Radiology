@@ -37,7 +37,8 @@ SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "second_degree_a
                  "brugada_pattern", "wpw_preexcitation", "short_qt", "supraventricular_tachycardia", "sinus_bradycardia", "lbbb",
                  "rbbb", "possible_wpw", "wide_rhythm_unclear")
 # An arrhythmia on the record answers palpitations itself.
-ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "supraventricular_tachycardia",
+ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "possible_atrial_fibrillation", "possible_af_flutter",   # D446
+                        "supraventricular_tachycardia",
                         "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm", "wide_rhythm_unclear",
                         "ventricular_ectopy", "irregular_rhythm_p_before_qrs",   # D393: it replaces irregular_rhythm
                         "second_degree_av_block_mobitz1",   # D394: it replaces irregular_rhythm / AF

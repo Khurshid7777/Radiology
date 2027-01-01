@@ -145,6 +145,7 @@ def _standalone_codes() -> set[str]:
         "irregular_rhythm_p_before_qrs",   # D393
         "second_degree_av_block_mobitz1",  # D394
         "pacemaker_said",                  # D406: the doctor's word, not an artefact
+        "possible_atrial_fibrillation", "possible_af_flutter",    # D446: "an artefact or swapped electrodes" stood beside every one
         "possible_wpw",                    # D429: a hint of the network, not an artefact
         "supraventricular_tachycardia",    # D441: "an artefact or swapped electrodes" stood beside every one, of adults too
         "wide_rhythm_unclear", "rhythm_unread", "limited_reading", "flat_part", "pacing_without_answer",   # D435, D437, D439: what was read, and that it was not
