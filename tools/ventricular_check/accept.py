@@ -14,9 +14,11 @@ import json
 import random
 import sys
 import tarfile
+import time
 import urllib.request
 import warnings
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from pathlib import Path
 
 CHAPMAN = "https://physionet-open.s3.amazonaws.com/ecg-arrhythmia/1.0.0/"
@@ -63,14 +65,16 @@ def fetch(d: Path, workers: int) -> None:
     def one(r: dict) -> None:
         for e in (".hea", ".mat"):
             f = d / "rec" / (r["name"] + e)
-            for _ in range(5):
+            for _ in range(8):
                 if f.exists():
                     break
                 try:
                     with urllib.request.urlopen(CHAPMAN + r["folder"] + r["name"] + e, timeout=60) as resp:
-                        f.write_bytes(resp.read())
-                except OSError:
+                        body = resp.read()
+                except (OSError, HTTPException):        # a connection cut short is asked again; no half of a file is kept
+                    time.sleep(1.5)
                     continue
+                f.write_bytes(body)
     with ThreadPoolExecutor(workers) as ex:
         list(ex.map(one, [r for r in rows if "folder" in r]))
     want = {r["name"] for r in rows if "folder" not in r and not (d / "rec" / f"{r['name']}.npz").exists()}
