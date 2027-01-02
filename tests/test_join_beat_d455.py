@@ -15,6 +15,7 @@ LEADS = ["I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V
 SIX_BY_TWO = {n: (0.0, 5.0) if i < 6 else (5.0, 10.0) for i, n in enumerate(LEADS)}
 
 
+TAKEN: list[int] = []                                       # the marks the last call took away
 LOST = {n: [(4.95, 5.0)] if i < 6 else [(5.0, 5.02)] for i, n in enumerate(LEADS)}       # as the digitiser leaves a join
 
 
@@ -33,10 +34,10 @@ def _page(beats, *, windows=SIX_BY_TWO, silent=(), lost=LOST, t_wave=1.0):
     return x
 
 
-def _ask(beats, missed, *, windows=SIX_BY_TWO, lost=LOST, cuts=(), **kw):
-    """(beats put back, doubtful joins), s; ``missed``: not in the list of found beats."""
-    rp = np.array([int(b * FS) for b in beats if b not in missed])
-    put, doubt = M._beats_at_joins(_page(beats, windows=windows, lost=lost, **kw), LEADS, windows, rp, FS, lost, cuts)
+def _ask(beats, missed, *, windows=SIX_BY_TWO, lost=LOST, cuts=(), marks=(), **kw):
+    """(beats put back, doubtful joins), s; ``missed``: not in the list of found beats; ``marks``: in it beside them."""
+    rp = np.array(sorted([int(b * FS) for b in beats if b not in missed] + [int(m * FS) for m in marks]))
+    put, TAKEN[:], doubt = M._beats_at_joins(_page(beats, windows=windows, lost=lost, **kw), LEADS, windows, rp, FS, lost, cuts)
     return [5.0 if abs(r / FS - 5.0) < 0.035 else round(r / FS, 2) for r in put], doubt
 
 
@@ -60,12 +61,40 @@ def test_a_real_pause_is_left_and_named():
     assert _ask(EVEN, {5.0}, silent={5.0}) == ([], [5.0])
 
 
-def test_a_line_read_through_hides_no_beat():
-    assert _ask(EVEN, {5.0}, lost=None) == ([], [5.0])
-    short = {n: [(4.99, 5.0)] if i < 6 else [] for i, n in enumerate(LEADS)}
-    assert _ask(EVEN, {5.0}, lost=short) == ([], [5.0])
-    few = {n: [(4.95, 5.0)] for n in LEADS[:2]}                  # two leads of six
-    assert _ask(EVEN, {5.0}, lost=few) == ([], [5.0])
+def test_a_step_between_the_leads_is_no_beat():
+    """The site marked a beat at 5.01 s on a real pause: the step from II to V2 (a pause of 1.8 s read as a rhythm of 66)."""
+    assert _ask(EVEN, {5.0}, silent={5.0}, marks=[5.01]) == ([], [5.0]) and TAKEN == [int(5.01 * FS)]
+    assert _ask(EVEN, {5.0}, silent={5.0}, marks=[5.01], lost=None) == ([], [5.0]) and TAKEN == [int(5.01 * FS)]
+
+
+def test_a_mark_with_a_beat_behind_it_stays():
+    assert _ask(EVEN, {5.0}, marks=[5.01]) == ([], []) and not TAKEN                  # its T wave and the lost line
+    beats = [round(b - 0.04, 2) for b in EVEN]
+    assert _ask(beats, {4.96}, marks=[4.97], lost=None, t_wave=0.0) == ([], []) and not TAKEN     # a piece of its QRS
+
+
+def test_a_mark_in_an_uneven_rhythm_is_left_alone():
+    """Without it the interval would not be two usual ones: an early beat at the join is not asked for a proof."""
+    beats = [0.5, 1.4, 2.3, 3.2, 4.1, 6.9, 7.8, 8.7]
+    assert _ask(beats, set(), marks=[5.0], silent=set()) == ([], []) and not TAKEN
+
+
+WIDE = {n: [(4.90, 5.0)] if i < 6 else [(5.0, 5.09)] for i, n in enumerate(LEADS)}       # the whole QRS is gone
+
+
+@pytest.mark.parametrize(("told", "proof"), [
+    (WIDE, True), (None, False), ({n: [(4.985, 5.0)] for n in LEADS}, False), ({n: [(4.975, 5.0)] for n in LEADS}, True),
+    ({n: [(4.90, 5.0)] for n in LEADS[:2]}, False), ({n: [(4.90, 5.0)] for n in LEADS[:3]}, True), ({n: [(4.90, 5.0)] for n in LEADS[6:9]}, True),
+    ({n: [(4.0, 4.5)] for n in LEADS}, False)])
+def test_the_t_wave_counts_only_where_the_line_is_lost(told, proof):
+    """No piece of the QRS is left; the T is there; ``told``: what the digitiser says it lost. 20 ms in half of a column's leads."""
+    beats = np.array([int(b * FS) for b in EVEN if b != 5.0])
+    got = M._beats_at_joins(_page(EVEN, lost=WIDE), LEADS, SIX_BY_TWO, beats, FS, told)
+    assert got == (([2500], [], []) if proof else ([], [], [5.0]))
+
+
+def test_a_piece_of_the_qrs_is_proof_enough():
+    assert _ask(EVEN, {5.0}, lost=None, t_wave=0.0) == ([5.0], [])
 
 
 def test_another_wave_is_not_its_t():
@@ -77,7 +106,7 @@ def test_another_wave_is_not_its_t():
                   250 * np.exp(-0.5 * ((t - 5.15) / 0.02) ** 2)):                    # upside down, too low, elsewhere
         y = x.copy()
         y[6:] += shape
-        assert M._beats_at_joins(y, LEADS, SIX_BY_TWO, rp, FS, LOST) == ([], [5.0])
+        assert M._beats_at_joins(y, LEADS, SIX_BY_TWO, rp, FS, LOST) == ([], [], [5.0])
 
 
 def test_an_interval_of_three_seconds_stays_an_alert():
@@ -120,7 +149,7 @@ def test_photos_of_different_moments_are_not_joined_by_a_beat():
 
 
 def test_a_silent_page_is_no_error():
-    assert M._beats_at_joins(np.zeros((12, 5000)), LEADS, SIX_BY_TWO, np.array([int(b * FS) for b in EVEN if b != 5.0]), FS, LOST) == ([], [])
+    assert M._beats_at_joins(np.zeros((12, 5000)), LEADS, SIX_BY_TWO, np.array([int(b * FS) for b in EVEN if b != 5.0]), FS, LOST) == ([], [], [])
 
 
 def test_every_join_of_a_page_of_four_columns():

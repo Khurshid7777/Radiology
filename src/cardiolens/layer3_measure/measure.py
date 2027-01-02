@@ -1147,17 +1147,18 @@ def _t_after(signal: np.ndarray, rows: list[int], rp: np.ndarray, at: int, span:
 
 
 def _beats_at_joins(signal: np.ndarray, names, windows: dict, rpeaks: np.ndarray, fs: float, lost: dict | None = None,
-                    cuts=()) -> tuple[list[int], list[float]]:
-    """D455: ``(beats, doubts)``: the beats that fell on a join of the columns where no lead runs through, and the joins (s) over which
-    the interval is about two usual ones without a proof that a beat was lost.
+                    cuts=()) -> tuple[list[int], list[int], list[float]]:
+    """D455: ``(put, taken, doubts)`` for the joins of the columns where no lead runs through: the beats to put there, the marks to
+    take away from there, and the joins (s) over which the interval is about two usual ones without a proof of a beat.
 
     The digitiser loses the last 50-60 ms of a column, and a QRS there is gone from both sides: one interval of two usual ones, read
-    as a sinus rhythm of 54 for 62 with a pause. A real pause looks the same in the intervals but not on the paper: behind a lost
-    beat stands its T wave in the next column, and a piece of the line is missing. Both are asked for; an interval of 3 s is left
-    alone whatever they say, and so is a join of two photos taken at different moments (``cuts``)."""
+    as a sinus rhythm of 54 for 62 with a pause. And the step from one lead to the next was taken for a beat where there is none: a
+    real pause was hidden. The paper shows which it is: a piece of the QRS at the edge, or a lost piece of the line with the T wave
+    of the beat in the next column. Without either nothing is put and a mark found there goes. An interval of 3 s gets no beat
+    whatever they say; a join of two photos taken at different moments (``cuts``) is left alone."""
     rp = np.sort(np.asarray(rpeaks, dtype=int))
     if len(rp) < 5 or not windows:
-        return [], []
+        return [], [], []
     n = signal.shape[1]
     spans = {ln: windows.get(ln, (0.0, n / fs)) for ln in names}
     joins: list[float] = []
@@ -1165,8 +1166,6 @@ def _beats_at_joins(signal: np.ndarray, names, windows: dict, rpeaks: np.ndarray
         if (not any(a < t - JOIN_THROUGH_S and b > t + JOIN_THROUGH_S for a, b in spans.values())
                 and not any(abs(t - c) < JOIN_THROUGH_S for c in cuts) and (not joins or t - joins[-1] > JOIN_THROUGH_S)):
             joins.append(t)
-    rr = np.diff(rp)
-    usual = float(np.median(rr))
     steps = []
     for i, ln in enumerate(names):                       # the steepness of each lead inside its own column only
         a, b = (int(round(t * fs)) for t in spans[ln])
@@ -1178,35 +1177,43 @@ def _beats_at_joins(signal: np.ndarray, names, windows: dict, rpeaks: np.ndarray
     env = np.convolve(np.sum(steps, axis=0), np.ones(max(1, int(0.012 * fs))), mode="same")
     near = int(0.05 * fs)
     beat = float(np.median([env[max(0, r - near):r + near].max() for r in rp]))
-    out: list[int] = []
+    put: list[int] = []
+    taken: list[int] = []
     doubts: list[float] = []
     for t in joins:
         j = int(t * fs)
-        k = int(np.searchsorted(rp, j)) - 1
-        if beat <= 0 or not 0 <= k < len(rr):
+        marks = [int(r) for r in rp if abs(r - j) <= JOIN_NEAR_S * fs]
+        rest = np.array([r for r in rp if r not in marks])
+        rr = np.diff(rest)
+        k = int(np.searchsorted(rest, j)) - 1
+        if beat <= 0 or len(rest) < 5 or not 0 <= k < len(rr):
             continue
-        a, b = int(rp[k]), int(rp[k + 1])
+        usual = float(np.median(rr))
+        a, b = int(rest[k]), int(rest[k + 1])
         if not JOIN_GAP_RR[0] * usual <= b - a <= JOIN_GAP_RR[1] * usual:
             continue
         lo, hi = max(a + near, j - int(JOIN_SEEN_S * fs)), min(b - near, j + int(JOIN_SEEN_S * fs))
-        left = np.flatnonzero(env[lo:hi] >= JOIN_STEEP * beat) if hi > lo else np.array([], dtype=int)
-        # the middle of what is left of the QRS; of nothing, midway, if that is at the join
-        at = lo + int(round(np.average(left, weights=env[lo:hi][left]))) if left.size else (a + b) // 2
+        piece = np.flatnonzero(env[lo:hi] >= JOIN_STEEP * beat) if hi > lo else np.array([], dtype=int)
+        # the middle of what is left of the QRS; of nothing, the mark found there, or midway
+        at = (lo + int(round(np.average(piece, weights=env[lo:hi][piece]))) if piece.size else marks[0] if marks else (a + b) // 2)
         if abs(at - j) > JOIN_NEAR_S * fs or not all(JOIN_HALF_RR[0] * usual <= h <= JOIN_HALF_RR[1] * usual for h in (at - a, b - at)):
             continue
-        missing = {}
-        for side, edge in (("before", 1), ("after", 0)):
+        broken = False
+        for edge in (1, 0):
             leads = [ln for ln in names if ln in windows and abs(windows[ln][edge] - t) < JOIN_THROUGH_S]
             gone = [sum(max(0.0, min(e, t + JOIN_SEEN_S) - max(s, t - JOIN_SEEN_S)) for s, e in (lost or {}).get(ln, [])) for ln in leads]
-            missing[side] = bool(leads) and sum(g >= JOIN_LOST_S - 1e-9 for g in gone) * 2 >= len(leads)
+            broken |= bool(leads) and sum(g >= JOIN_LOST_S - 1e-9 for g in gone) * 2 >= len(leads)
         after = [i for i, ln in enumerate(names) if ln in windows and abs(windows[ln][0] - t) < JOIN_THROUGH_S]
         end = min((int(windows[names[i]][1] * fs) for i in after), default=j)
-        if (b - a < JOIN_MAX_GAP_S * fs and any(missing.values())
-                and _t_after(signal, after, rp, at, (j, min(n, end)), usual, fs)):
-            out.append(at)
+        proof = bool(piece.size) or (broken and _t_after(signal, after, rest, at, (j, min(n, end)), usual, fs))
+        if proof and marks:
+            continue                                     # found, and the page shows it
+        if proof and b - a < JOIN_MAX_GAP_S * fs:
+            put.append(at)
         else:
+            taken += marks
             doubts.append(round(t, 2))
-    return out, doubts
+    return put, taken, doubts
 
 
 def _rr_for_regularity(rr: np.ndarray) -> tuple[np.ndarray, int]:
@@ -1774,13 +1781,18 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
         rpeaks = _keep_steep_beats(sig, rpeaks, fs)
     seen_beats = rpeaks                     # the consistency of the QRS is that of the complexes the page shows
     if JOIN_BEAT and page_windows:
-        put, m.join_doubts_s = _beats_at_joins(sig.signal, sig.lead_names, page_windows, rpeaks, fs,
+        put, taken, m.join_doubts_s = _beats_at_joins(sig.signal, sig.lead_names, page_windows, rpeaks, fs,
                                                getattr(sig.provenance, "sample_mask", None), sig.provenance.discontinuities_s or ())
         m.join_beats_s = [round(r / fs, 2) for r in put]
         if put:
             rpeaks = np.unique(np.r_[rpeaks, put]).astype(int)
             m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *put})
             m.notes.append(f"{len(put)} beat(s) on the join of the page's columns put back (D455)")
+        if taken:
+            rpeaks = rpeaks[~np.isin(rpeaks, taken)]
+            m.r_peaks_recovered = [r for r in m.r_peaks_recovered or [] if r not in set(taken)]
+            seen_beats = seen_beats[~np.isin(seen_beats, taken)]
+            m.notes.append(f"{len(taken)} mark(s) on the join of the page's columns are no beat (D455)")
     if page_windows:
         m.page_beat_agreement = _page_beat_agreement(sig, page_windows, cleaned, rpeaks, fs)
         if m.page_beat_agreement is False:
