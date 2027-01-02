@@ -89,9 +89,12 @@ def render_waveform(
             ax.text(0.995, 0.92, marked[lead], transform=ax.transAxes, ha="right", va="top", fontsize=8,
                     color="#7a4f00", bbox={"boxstyle": "round,pad=0.2", "fc": "#ffe9a8", "ec": "none"})
         # R-peak markers.
+        put = result.measurements.join_beats_s                       # D455: a beat put back on the join of the columns
         for rp in result.measurements.r_peaks_samples:
             if i0 <= rp < i1:
-                ax.axvline(rp / fs, color="#1565c0", alpha=0.25, linewidth=0.6)
+                theirs = any(abs(rp / fs - t) < 0.02 for t in put)
+                ax.axvline(rp / fs, color="#b26a00" if theirs else "#1565c0", alpha=0.6 if theirs else 0.25, linewidth=0.9 if theirs else 0.6,
+                           linestyle="--" if theirs else "-")
 
     axes[-1].set_xlabel("Время, с (25 мм/с, 10 мм/мВ)", fontsize=8)
     names = [short_label(f.label_ru) for f in result.findings.findings]

@@ -145,6 +145,9 @@ class Measurements(BaseModel):
     # The subset of r_peaks_samples added from the multi-lead envelope (D75): marked at the
     # envelope peak, not the rhythm lead's R, so shape comparisons must allow a shift (D87).
     r_peaks_recovered: list[int] = Field(default_factory=list)
+    # D455, a page whose columns meet with no lead through: beats (s) put back on the join, and joins (s) where one may hide
+    join_beats_s: list[float] = Field(default_factory=list)
+    join_doubts_s: list[float] = Field(default_factory=list)
     beats_by_repeat: bool = False      # D435: found by the repeat of the whole signal: the rate holds, widths and ST do not
     no_qrs_s: float | None = None      # D437: the longest stretch, 3 s and more, without a wave of the size of a QRS in any lead
     unanswered_spikes_s: float | None = None   # D439: the longest stretch of pacing spikes without an answer of the heart

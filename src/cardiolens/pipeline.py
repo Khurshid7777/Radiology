@@ -838,6 +838,7 @@ def run_pipeline(
     hard_gate = no_ecg or bad_photo or bad_units
     _approximate_long_qt(sig, findings, audit)
     _photos_not_all_used(sig, findings, audit)
+    _column_join(m, findings, audit)                       # D455
     _pr_unstable(sig, findings, audit)
     safety = scan_critical(findings, Measurements() if hard_gate else m)
     if not quality_ok and not hard_gate:
@@ -2382,6 +2383,30 @@ def _pr_unstable(sig, findings: FindingSet, audit: list[str]) -> None:
                  "baholanmaydi",
         confidence=0.9))
     audit.append(f"[L4] PR_UNSTABLE from the scanner: withheld {dropped} (D263)")
+
+
+def _column_join(m: Measurements, findings: FindingSet, audit: list[str]) -> None:
+    """D455: where the columns of a page meet and no lead runs through, a beat may be cut in two. The doctor is told of a beat put
+    back there, and of an interval of two usual ones over the join that was left as it is."""
+    if not (m.join_beats_s or m.join_doubts_s):
+        return
+    at = ", ".join(f"{t:.1f}".replace(".", ",") for t in (m.join_beats_s or m.join_doubts_s))
+    if m.join_beats_s:
+        ru = (f"На стыке колонок листа (около {at} с) один удар виден не целиком и восстановлен по остаткам линии и зубцу T — "
+              "проверьте это место по листу")
+        uz = (f"Varaq ustunlari tutashgan joyda ({at} s atrofida) bitta zarba to'liq ko'rinmaydi, chiziq qoldig'i va T tishi bo'yicha "
+              "tiklandi — shu joyni varaqdan tekshiring")
+    else:
+        ru = (f"Длинный промежуток приходится на стык колонок листа (около {at} с): там мог потеряться удар, но это может быть и "
+              "настоящая пауза — проверьте по листу")
+        uz = (f"Uzun oraliq varaq ustunlari tutashgan joyga to'g'ri keladi ({at} s atrofida): u yerda zarba yo'qolgan yoki haqiqiy "
+              "pauza bo'lishi mumkin — varaqdan tekshiring")
+    findings.findings.append(Finding(code=COLUMN_JOIN, group="quality", label_ru=ru, label_uz=uz, confidence=0.9,
+                                     evidence=[Evidence(feature="put_back_s" if m.join_beats_s else "doubtful_s", value=at)]))
+    audit.append(f"[L3] columns join: beats put back {m.join_beats_s}, doubtful {m.join_doubts_s} (D455)")
+
+
+COLUMN_JOIN = "column_join"
 
 
 def _photos_not_all_used(sig, findings: FindingSet, audit: list[str]) -> None:
