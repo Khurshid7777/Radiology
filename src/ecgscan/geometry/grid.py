@@ -500,16 +500,16 @@ def estimate_coarse_grid(img: np.ndarray, *, min_px_per_mm: float = 2.5, max_px_
     return GridEstimate(pitch, pitch, score, score, "tiles:5mm", round(float(np.clip(score / CONF_SCALE, 0.0, 1.0)), 3))
 
 
-FOUR_FOR_FIVE = 0.15        # D450: share of its own score the comb a quarter wider keeps on both axes: 0.20-0.95 at wrong scales; at right
-#                             ones under 0.04 on black sheets (one axis alone up to 0.30), over the limit on 2 of 82 coloured: asked again
+FOUR_FOR_FIVE = 0.4         # D450: share of its own score the comb a quarter wider keeps on both axes, in grey: 0.75 and more at 46 wrong scales,
+#                             0.06 and less at 681 right ones (the channel the scale was read in: 0.12 against 0.13, no gap)
 
 
-def _four_for_five(img: np.ndarray, name: str, px: float, py: float) -> bool:
+def _four_for_five(img: np.ndarray, px: float, py: float) -> bool:
     """D450: on a black grid the 1-mm lines are nearly as dark as the 5-mm ones, and the comb settles on every fourth of them: the
     square came out 0.80 of the true one and a rate of 98 as 78. The comb a quarter wider (the true 5 mm) then fits as well, on
-    both axes; at a right scale there is nothing under it."""
+    both axes; at a right scale there is nothing under it. Asked in grey, whatever channel the scale was read in."""
     for axis, pitch in ((1, px), (0, py)):
-        spec = _spectrum(_coarse_channels(_sampled(img, axis))[name], 1)
+        spec = _spectrum(_coarse_channels(_sampled(img, axis))["gray"], 1)
         own, wider = comb_scores(spec, img.shape[axis], np.array([pitch, 1.25 * pitch]), maxed=_maxed(spec), explained=False, minor=False)
         if not wider > FOUR_FOR_FIVE * max(own, 0.0):
             return False
@@ -517,9 +517,9 @@ def _four_for_five(img: np.ndarray, name: str, px: float, py: float) -> bool:
 
 
 def without_four_for_five(img: np.ndarray, est: GridEstimate) -> GridEstimate:
-    """D450: the same of the usual comb's scale (``estimate_grid``), which settled so on 5 of 680 black sheets, long before the 5-mm
-    rule did: a rate of 77 shown as 61. Such a scale is no scale: the later searches may still find the grid."""
-    if est.px_per_mm is None or est.channel not in ("chroma", "gray") or not _four_for_five(img, est.channel, est.px_per_mm_x, est.px_per_mm_y):
+    """D450: the same of the usual comb's scale (``estimate_grid``), which settled so now and then long before the 5-mm rule did: a
+    rate of 77 shown as 61. Such a scale is no scale: the later searches may still find the grid."""
+    if est.px_per_mm is None or not _four_for_five(img, est.px_per_mm_x, est.px_per_mm_y):
         return est
     return GridEstimate(None, None, 0.0, 0.0, est.channel, 0.0)
 
@@ -533,7 +533,7 @@ def estimate_major_grid(img: np.ndarray, *, min_px_per_mm: float = 7.0, max_px_p
     if got is None:
         return None
     px, py, sc, name = got
-    if not page_mm[0] <= max(img.shape[:2]) / float(np.sqrt(px * py)) <= page_mm[1] or _four_for_five(img, name, px, py):
+    if not page_mm[0] <= max(img.shape[:2]) / float(np.sqrt(px * py)) <= page_mm[1] or _four_for_five(img, px, py):
         return None
     return GridEstimate(px, py, sc, sc, f"{name}:5mm-major", round(float(np.clip(sc / CONF_SCALE, 0.0, 1.0)), 3))
 

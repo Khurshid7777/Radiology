@@ -20,13 +20,13 @@ def _paper(ppm=11.0, minor=150, major=60, mm=(260, 180)):
 @pytest.mark.parametrize("minor", [150, 230])
 def test_four_squares_taken_for_five_are_known(minor):
     img = _paper(minor=minor)
-    assert G._four_for_five(img, "gray", 0.8 * 11, 0.8 * 11)
-    assert not G._four_for_five(img, "gray", 11.0, 11.0)
+    assert G._four_for_five(img, 0.8 * 11, 0.8 * 11)
+    assert not G._four_for_five(img, 11.0, 11.0)
 
 
 def test_both_axes_must_say_so():
     img = _paper()
-    assert not G._four_for_five(img, "gray", 0.8 * 11, 11.0) and not G._four_for_five(img, "gray", 11.0, 0.8 * 11)
+    assert not G._four_for_five(img, 0.8 * 11, 11.0) and not G._four_for_five(img, 11.0, 0.8 * 11)
 
 
 @pytest.mark.parametrize(("factor", "taken"), [(1.0, True), (0.8, False)])
@@ -38,36 +38,69 @@ def test_such_a_scale_is_not_taken(monkeypatch, factor, taken):
         assert got.px_per_mm == pytest.approx(11.0)
 
 
-@pytest.mark.parametrize(("share", "said"), [(0.14, False), (0.196, True)])
-@pytest.mark.parametrize("name", ["gray", "chroma"])
-def test_the_limit_and_the_channel(monkeypatch, name, share, said):
-    """0.196 is the smaller share of the sheet shown as 78 for 98; the channel is the one the scale was read in."""
-    asked = []
+@pytest.mark.parametrize(("shares", "said"), [((0.75, 0.75), True), ((0.06, 0.06), False), ((0.9, 0.06), False), ((0.06, 0.9), False), ((-1.0, 0.9), False)])
+def test_the_limit_and_the_channel(monkeypatch, shares, said):
+    """0.75 is the least share of a wrong scale, 0.06 the greatest of a right one; grey alone is asked."""
+    asked, left = [], list(shares)
     real = G._coarse_channels
-
-    def channels(img):
-        return {k: np.full_like(v, 1.0 if k == name else 2.0) for k, v in real(img).items()}
-    monkeypatch.setattr(G, "_coarse_channels", channels)
+    monkeypatch.setattr(G, "_coarse_channels", lambda img: {k: np.full_like(v, 1.0 if k == "gray" else 2.0) for k, v in real(img).items()})
     monkeypatch.setattr(G, "_spectrum", lambda ch, axis: asked.append(float(ch.flat[0])) or np.ones(50))
-    monkeypatch.setattr(G, "comb_scores", lambda *a, **k: np.array([2.0, 2.0 * share]))
-    assert G._four_for_five(_paper(mm=(60, 40)), name, 11.0, 11.0) is said and set(asked) == {1.0}
+    monkeypatch.setattr(G, "comb_scores", lambda *a, **k: np.array([2.0, 2.0 * left.pop(0)]))
+    assert G._four_for_five(_paper(mm=(60, 40)), 11.0, 11.0) is said and set(asked) == {1.0}
 
 
-@pytest.mark.parametrize(("channel", "wrong", "kept"), [("gray", True, False), ("chroma", True, False), ("gray", False, True), ("gray:5mm", True, True)])
-def test_the_usual_comb_is_asked_too(monkeypatch, channel, wrong, kept):
+@pytest.mark.parametrize("channel", ["gray", "chroma"])
+@pytest.mark.parametrize("wrong", [True, False])
+def test_the_usual_comb_is_asked_too(monkeypatch, channel, wrong):
     monkeypatch.setattr(G, "_four_for_five", lambda *a: wrong)
     est = G.GridEstimate(8.8, 8.8, 5.0, 5.0, channel, 0.6)
     got = G.without_four_for_five(_paper(mm=(60, 40)), est)
-    assert (got is est) is kept and (kept or (got.px_per_mm is None and got.confidence == 0.0))
+    assert (got is est) is not wrong and (not wrong or (got.px_per_mm is None and got.confidence == 0.0))
     none = G.GridEstimate(None, None, 0.0, 0.0, "gray", 0.0)
     assert G.without_four_for_five(_paper(mm=(60, 40)), none) is none
 
 
-def test_the_scanner_does_not_take_such_a_scale(monkeypatch):
-    """Whatever finds the scale of a clean page at 0.80, the page is not read by it."""
+@pytest.mark.parametrize(("x", "y", "confidence"), [(8.8, 8.8, 0.9), (8.8, 8.7, 0.31)])
+@pytest.mark.parametrize("wrong", [True, False])
+def test_the_scanner_does_not_take_such_a_scale(monkeypatch, x, y, confidence, wrong):
+    """The page is straightened by no such scale, confident or just over the floor; the
+    same scale that is right still is: without the call in ``pipeline.py``, or with it after the scale is taken, this fails."""
+    import cv2
+
     import ecgscan.pipeline as P
 
-    monkeypatch.setattr(P, "estimate_grid", lambda img, **k: G.GridEstimate(8.8, 8.8, 5.0, 5.0, "gray", 0.9))
-    cv2 = pytest.importorskip("cv2")
+    used, searched = [], []
+
+    def rectify(img, *, raw_grid, **k):
+        used.append(raw_grid.px_per_mm)
+        raise ValueError("far enough")
+    monkeypatch.setattr(P, "estimate_grid", lambda img, **k: G.GridEstimate(x, y, 5.0, 5.0, "gray", confidence))
+    monkeypatch.setattr(P, "estimate_grid_tiled", lambda img, **k: None)
+    monkeypatch.setattr(P, "estimate_major_grid", lambda img, **k: searched.append(1))
+    monkeypatch.setattr(G, "_four_for_five", lambda *a: wrong)
+    monkeypatch.setattr(P, "rectify", rectify)
     r = P.scan(cv2.imencode(".png", _paper())[1].tobytes())
-    assert r.status == "rejected" and not (r.calibration and r.calibration.px_per_mm_x and abs(r.calibration.px_per_mm_x - 8.8) < 0.5)
+    assert r.status == "rejected" and bool(used) is not wrong
+    assert bool(searched) is wrong, "the 5-mm lines are searched after a refusal, and only then"
+    assert all(u == pytest.approx(8.8, abs=0.1) for u in used)
+
+
+def test_the_image_the_scale_was_read_from_is_asked(monkeypatch):
+    """A dark page is flattened first; the better of the two reads is kept, and that image is the one to ask."""
+    import cv2
+
+    import ecgscan.pipeline as P
+
+    dark = (_paper().astype(np.float32) * 0.35).astype(np.uint8)
+    seen, asked = [], []
+
+    def estimate(img, **k):
+        seen.append(img)
+        return G.GridEstimate(8.8, 8.8, 5.0, 5.0, "gray", 0.3 + 0.2 * len(seen))      # the second read, of the photo itself, wins
+    monkeypatch.setattr(P, "estimate_grid", estimate)
+    monkeypatch.setattr(P, "without_four_for_five", lambda img, est: asked.append(img) or G.GridEstimate(None, None, 0.0, 0.0, "gray", 0.0))
+    monkeypatch.setattr(P, "estimate_grid_tiled", lambda img, **k: None)
+    monkeypatch.setattr(P, "estimate_major_grid", lambda img, **k: None)
+    P.scan(cv2.imencode(".png", dark)[1].tobytes())
+    assert len(seen) >= 2 and seen[0] is not seen[1], "the page was not flattened: the case is not tested"
+    assert asked[0] is seen[1]
