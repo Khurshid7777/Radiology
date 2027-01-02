@@ -525,9 +525,10 @@ def without_four_for_five(img: np.ndarray, est: GridEstimate) -> GridEstimate:
 
 
 def on_square_paper(est: GridEstimate) -> GridEstimate:
-    """D452: a scale whose axes differ by more than ``SQUARE_TOL`` is no scale: one of them is another lattice (the pitch of twelve
-    rows, 3.5 times the square; 0.6 of it on a yellow grid, a rate of 96 shown as 68). ``estimate_grid`` multiplies its confidence by
-    0.3 then, and full confidence came out exactly at the floor. Right scales differ by 7 % at most (835 drawn sheets, photos too)."""
+    """D452: a scale whose axes differ by more than ``SQUARE_TOL`` is not used: mostly one of them is another lattice (the pitch of
+    twelve rows, 3.5 times the square; 0.6 of it on a yellow grid, a rate of 96 shown as 68). ``estimate_grid`` multiplies its
+    confidence by 0.3 then, and full confidence came out exactly at the floor. On drawn sheets without a strong tilt right scales
+    differ by 7 % at most (835 scales of 440 sheets); both axes can be right on a page tilted over 30 degrees or squeezed: refused."""
     px, py = est.px_per_mm_x, est.px_per_mm_y
     if px is None or py is None or abs(px - py) <= SQUARE_TOL * max(px, py):
         return est

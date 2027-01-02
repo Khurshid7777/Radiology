@@ -722,7 +722,12 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
         raw = without_four_for_five(img.bgr if raw is plain else work, raw)     # D450: on the image the scale was read from
-        raw = on_square_paper(raw)                          # D452
+        # D452: a scale that would have been used, but is not the same along x and y. The 5-mm lines may still give the right one;
+        # failing them the refusal is final (GRID_NOT_SQUARE): the coarse search, or a reader of a smaller copy, makes the axes
+        # agree by force and shows a tilted page with a rate of 54 for 63.
+        not_square = raw.confidence >= q_cfg["min_grid_confidence"] and on_square_paper(raw) is not raw
+        if not_square:
+            raw = on_square_paper(raw)
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         grid_net = g_cfg.get("grid_net") or {}
@@ -733,7 +738,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if net_accepts(net, grid_net, q_cfg["min_grid_confidence"]):
                 raw, weak_grid = dataclasses.replace(net, confidence=q_cfg["min_grid_confidence"]), True
                 warnings.append("GRID_FROM_NET")
-        coarse = _coarse_grid(work, raw, cfg, original=img.bgr)
+        coarse = None if not_square else _coarse_grid(work, raw, cfg, original=img.bgr)
         if coarse is not None:
             # D170: below the floor, but the 5-mm grid gives the scale: read, never "ok".
             raw, weak_grid = coarse, False
@@ -751,6 +756,8 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         raw_ppm = raw.px_per_mm
         if raw_ppm is None or (coarse is None and raw.confidence < q_cfg["min_grid_confidence"]):
             reasons.append("GRID_NOT_FOUND")
+            if not_square:
+                reasons.append("GRID_NOT_SQUARE")
             return result("rejected", ppm=raw_ppm)
         if raw_ppm < q_cfg["min_px_per_mm"] and coarse is None:
             reasons.append("LOW_RESOLUTION")

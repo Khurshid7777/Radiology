@@ -981,7 +981,8 @@
         "PROCESSING_ERROR",
         "IMAGE_TOO_LARGE",
         "BOARD_NOT_FOUND",
-        "LIMB_LEADS_ONLY"
+        "LIMB_LEADS_ONLY",
+        "GRID_NOT_SQUARE"
       ]
     },
     "warning_code": {
