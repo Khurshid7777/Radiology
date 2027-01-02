@@ -71,3 +71,14 @@ def test_without_the_proof_it_is_refused_as_before(monkeypatch):
     monkeypatch.setattr(P, "is_six_and_strip", lambda *a: False)
     r, _ = _scan("6x2+rhythm")
     assert r.status == "rejected"
+
+
+@pytest.mark.parametrize(("speed", "said"), [(25.0, True), (25.9, True), (27.6, False), (32.4, False), (22.4, False), (50.0, True), (12.5, False), (None, False)])
+def test_the_width_of_the_page_must_agree_with_its_scale(monkeypatch, speed, said):
+    """A black grid measured a quarter too fine: the page was shown with a rate of 74 for 93."""
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setattr(S, "frame_page", lambda *a: NS(implied_speed_mm_s=speed))
+    monkeypatch.setattr(S, "_page_curves", lambda *a: np.zeros((7, 1000)))
+    monkeypatch.setattr(S, "seven_rows", lambda c: (True, 0.0, 0.0))
+    assert S.is_six_and_strip([0] * 7, None, None, 10.0, []) is said

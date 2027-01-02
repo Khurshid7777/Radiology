@@ -33,6 +33,8 @@ LIMBS = 0.5               # the limb leads' equalities hold in the right half to
 
 SEVEN_LIMBS = 0.45        # D449, the limb leads of a page of seven rows: drawn sheets and a photo 0.01-0.28, a 6x2 page with a stray row 0.60
 SEVEN_STRIP = 0.2         # and its strip against row II: 0.00-0.03, that page 0.38
+SEVEN_SPEED_TOL = 0.1     # ten seconds as wide as 25 or 50 mm/s make them: right sheets 25.0-25.9; where the square was measured wrong
+#                           (a black grid) 31-32, and the rate came out 74 for 93
 
 # (quarter, {row: factor}, {row: factor}): the two sums are one curve. Rows and quarters from 0.
 _CELL = {"II": (0, 1), "V1": (2, 0), "V5": (3, 1)}                                    # quarter and row of a strip's lead
@@ -151,7 +153,11 @@ def seven_rows(curves: np.ndarray) -> tuple[bool, float, float]:
 
 
 def is_six_and_strip(baselines: list[int], strokes: np.ndarray, pieces: np.ndarray, px_per_mm: float, pulse_right: list[int]) -> bool:
-    """``seven_rows`` of a page with these seven lines of trace (the arguments of ``which_six``)."""
+    """``seven_rows`` of a page with these seven lines of trace (the arguments of ``which_six``) whose width agrees with its scale."""
+    frame = frame_page(get_layout(SIX_AND_STRIP), baselines, strokes, px_per_mm, pulse_right, pieces)
+    if frame is None or not frame.implied_speed_mm_s or all(
+            abs(frame.implied_speed_mm_s - v) > SEVEN_SPEED_TOL * v for v in SPEEDS_MM_S[1:]):
+        return False
     curves = _page_curves(SIX_AND_STRIP, baselines, strokes, pieces, px_per_mm, pulse_right)
     return curves is not None and seven_rows(curves)[0]
 
