@@ -30,7 +30,16 @@ from cardiolens.arrhythmia.descriptive import (
     avb_2to1_finding,
     ectopic_atrial_finding,
 )
-from cardiolens.arrhythmia.vf import VF_SOFT_SHARE_MIN, detect_vf, vf_is_harmonic, vf_soft_share
+from cardiolens.arrhythmia.vf import (
+    VF_SOFT_SHARE_MIN,
+    VF_WINDOW_SHARE_MIN,
+    detect_vf,
+    even_beats,
+    vf_is_harmonic,
+    vf_soft_share,
+    vf_window_share,
+)
+from cardiolens.arrhythmia.wide_runs import wide_run_finding, wide_runs
 from cardiolens.calibration import TemperatureScaler
 from cardiolens.clinical_context import ESCALATING, Advice, advise
 from cardiolens.config import (
@@ -420,6 +429,7 @@ def run_pipeline(
             # D292: the ventricular rate is half the atrial one — the bradycardia is not sinus.
             findings.findings = [f for f in findings.findings if f.code != "sinus_bradycardia"]
     _possible_junctional(sig, m, norms, findings, audit)   # D433: after the blocks above, which silence it
+    _wide_runs(raw, sig.sampling_rate_hz, m, findings, audit)      # D454
     tc = m.qrs_template_consistency
     pc = m.qrs_partner_consistency
     # Too few complexes to judge (fewer than 3 away from the edges) is not "consistent":
@@ -433,6 +443,7 @@ def run_pipeline(
                     and not (pc is not None and pc >= cfg.quality.beat_partner_min)):
         why = ("too few QRS complexes to check their consistency" if unjudged
                else f"QRS consistency {tc} < {cfg.quality.beat_consistency_min}")
+        wide_fast = None if unjudged else _wide_and_fast_behind_the_gate(sig, m, findings.codes())      # D454
         findings.findings = [Finding(
             code="poor_quality_signal", group="quality",
             label_ru=("Сигнал непригоден для надёжной интерпретации ("
@@ -442,7 +453,7 @@ def run_pipeline(
                       + ("tekshirish uchun QRS komplekslari juda kam)" if unjudged
                          else f"QRS konsistentligi {tc})")),
             evidence=[Evidence(feature="qrs_template_consistency", value=str(tc))],
-            confidence=0.9)]
+            confidence=0.9), *([wide_fast] if wide_fast is not None else [])]
         quality_ok = False
         audit.append(f"[L2] signal disorganized ({why}) — R-peak findings withheld")
     # Digitised page: the final beats disagree with the page's column detector (D92 of the
@@ -698,15 +709,11 @@ def run_pipeline(
         findings.findings.insert(0, vf_regular_finding)
         audit.append("[L4] regular tachycardia with VF-like harmonic waves: VT / VF to exclude (D324, soft tier)")
     elif vf_soft and vf_gate:
-        findings.findings.insert(0, Finding(
-            code="ventricular_fibrillation", group="rhythm",
-            label_ru="Возможна фибрилляция желудочков / полиморфная ЖТ: хаотичные волны в части отведений — немедленно "
-                     "оцените пациента (сознание, пульс); если это не артефакт — реанимация и дефибрилляция",
-            label_uz="Qorinchalar fibrillyatsiyasi / polimorf QT bo'lishi mumkin: ayrim tarmoqlarda xaotik to'lqinlar — "
-                     "bemorni zudlik bilan baholang (hush, puls); artefakt bo'lmasa — reanimatsiya va defibrillyatsiya",
-            evidence=[Evidence(feature="vf_detector", value=f"soft: {vf_soft_share(vf_mts):.2f} of leads")],
-            confidence=0.5, critical=True))
+        findings.findings.insert(0, _possible_vf(f"{vf_soft_share(vf_mts):.2f} of leads"))
         audit.append("[L4] possible VF / polymorphic VT: soft VF tier over an AF / quality-gated window (D281)")
+    elif not vf_on and _vf_in_a_window(raw, sig.sampling_rate_hz, m, findings):
+        findings.findings.insert(0, _possible_vf("5-s window"))
+        audit.append("[L4] possible VF / polymorphic VT: VF waves in half of the leads for 5 s, no even row of beats (D454)")
     if vf_on and vf_regular:
         findings.findings.insert(0, vf_regular_finding)
         audit.append("[L4] regular tachycardia with VF-like harmonic waves: VT / VF to exclude (D324)")
@@ -720,6 +727,8 @@ def run_pipeline(
             evidence=[Evidence(feature="vf_detector", value="leakage + spectrum, raw signal")],
             confidence=0.7, critical=True))
         audit.append("[L4] ventricular fibrillation / flutter pattern on the raw signal (D204)")
+    if "ventricular_fibrillation" in findings.codes():                  # D454: one name for it, the graver one
+        findings.findings = [f for f in findings.findings if f.evidence_map().get("seen_in") != "all_leads"]
     groundless = names_without_ground(m, norms, findings.codes())      # D434: after the VF gate, which some of them open
     if groundless:
         findings.findings = [f for f in findings.findings if f.code not in groundless]
@@ -1044,6 +1053,64 @@ def _withhold_rhythm_without_strip(sig: SignalRepresentation, findings: FindingS
                              and not any(e.feature == "af_wide_note" for e in f.evidence)]
         audit.append(f"[L4] no lead >= {RHYTHM_MIN_S:.0f} s on the page (longest {longest:.1f} s): "
                      f"rhythm irregularity not assessed, withheld {dropped} (D259)")
+
+
+def _possible_vf(seen: str) -> Finding:
+    """D281 (and D454): VF waves in a part of the leads, or for a part of the time."""
+    return Finding(
+        code="ventricular_fibrillation", group="rhythm",
+        label_ru="Возможна фибрилляция желудочков / полиморфная ЖТ: хаотичные волны в части отведений — немедленно "
+                 "оцените пациента (сознание, пульс); если это не артефакт — реанимация и дефибрилляция",
+        label_uz="Qorinchalar fibrillyatsiyasi / polimorf QT bo'lishi mumkin: ayrim tarmoqlarda xaotik to'lqinlar — "
+                 "bemorni zudlik bilan baholang (hush, puls); artefakt bo'lmasa — reanimatsiya va defibrillyatsiya",
+        evidence=[Evidence(feature="vf_detector", value=f"soft: {seen}")], confidence=0.5, critical=True)
+
+
+WIDE_RUNS = VF_WINDOWS = WIDE_BEHIND_GATE = True      # D454: three ways a ventricular rhythm went by without an alert
+_D454_MIN_AGE = 15.0
+_D454_SILENT = frozenset({"ventricular_tachycardia", "wide_complex_tachycardia", "ventricular_fibrillation", "paced_rhythm", "pacemaker_said",
+                           "wpw_preexcitation"})
+_GATED_MIN_BEATS, _GATED_MIN_BPM, _GATED_MIN_QRS_MS = 8, 100.0, 120.0
+
+
+def _d454_applies(sig: SignalRepresentation, codes: set[str]) -> bool:
+    """A recording of an adult (or of no stated age), not under pacing, no ventricular rhythm named yet."""
+    age = sig.patient.age_years
+    return not (sig.provenance.digitized or sig.context.pacemaker is True or codes & _D454_SILENT
+                or (age is not None and age < _D454_MIN_AGE))
+
+
+def _wide_runs(raw: SignalRepresentation, fs: float, m: Measurements, findings: FindingSet, audit: list[str]) -> None:
+    """``raw``: the record as it came (the measuring band rounds wide and narrow beats alike); the beats are counted at ``fs``."""
+    if not WIDE_RUNS or not _d454_applies(raw, findings.codes()):
+        return
+    beats = [round(r * raw.sampling_rate_hz / fs) for r in m.r_peaks_samples or []]
+    runs = wide_runs(raw.signal, beats, raw.sampling_rate_hz, m.intervals.qrs_ms)
+    if runs:
+        findings.findings.append(wide_run_finding(runs))
+        audit.append(f"[L4] run(s) of wide beats seen in all leads (start s, beats, rate): {runs} (D454)")
+
+
+def _wide_and_fast_behind_the_gate(sig: SignalRepresentation, m: Measurements, codes: set[str]) -> Finding | None:
+    """The complexes are too unlike each other to be read, but they are many, fast and wide: a ventricular rhythm until excluded."""
+    hr, qrs = m.heart_rate_bpm, m.intervals.qrs_ms
+    if (not WIDE_BEHIND_GATE or not _d454_applies(sig, codes) or len(m.r_peaks_samples or []) < _GATED_MIN_BEATS
+            or hr is None or hr < _GATED_MIN_BPM or qrs is None or qrs < _GATED_MIN_QRS_MS):
+        return None
+    return Finding(
+        code="wide_complex_tachycardia", group="rhythm",
+        label_ru=f"Частый ритм с широкими комплексами разной формы (ЧСС около {hr:.0f}/мин, QRS около {qrs:.0f} мс), остальное по "
+                 "этой записи не прочитано — сразу оцените пациента и исключите желудочковую тахикардию",
+        label_uz=f"Turli shakldagi keng kompleksli tez ritm (YUT taxminan {hr:.0f}/daq, QRS taxminan {qrs:.0f} ms), yozuvning qolgani "
+                 "o'qilmadi — bemorni darhol baholang va ventrikulyar taxikardiyani istisno qiling",
+        evidence=[Evidence(feature="heart_rate_bpm", value=str(hr)), Evidence(feature="qrs_ms", value=str(qrs)),
+                  Evidence(feature="behind_quality_gate", value="1")], confidence=0.5, critical=True)
+
+
+def _vf_in_a_window(raw: SignalRepresentation, fs: float, m: Measurements, findings: FindingSet) -> bool:
+    codes = {f.code for f in findings.findings if f.evidence_map().get("seen_in") != "all_leads"}     # its own run does not silence it
+    return (VF_WINDOWS and _d454_applies(raw, codes) and not even_beats(m.r_peaks_samples, fs)
+            and vf_window_share(raw.signal.astype("float64"), raw.sampling_rate_hz) >= VF_WINDOW_SHARE_MIN)
 
 
 _VF_SOFT_GATES = frozenset({"atrial_fibrillation", "possible_atrial_fibrillation", "atrial_flutter",

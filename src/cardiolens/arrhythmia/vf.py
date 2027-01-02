@@ -84,6 +84,24 @@ def vf_soft_share(mts: list[dict | None]) -> float:
     return sum(lead_is_vf(m) for m in usable) / len(usable) if usable else 0.0
 
 
+VF_WINDOW_S, VF_WINDOW_STEP_S = 5.0, 2.5    # D454: a strip that falls into VF, or whose waves change, fails as a whole
+VF_WINDOW_SHARE_MIN = 0.5
+
+
+def vf_window_share(signal: np.ndarray, fs: float) -> float:
+    """D454: the largest share of the leads that show VF waves in any 5 s of the record."""
+    x = np.atleast_2d(signal)
+    n, step = int(VF_WINDOW_S * fs), int(VF_WINDOW_STEP_S * fs)
+    return max((vf_soft_share(detect_vf(x[:, a:a + n], fs)[1]) for a in range(0, x.shape[1] - n + 1, step)), default=0.0)
+
+
+def even_beats(r_peaks, fs: float) -> bool:
+    """Six beats and more in an even row: a rhythm, not fibrillation."""
+    rp = np.sort(np.asarray(r_peaks if r_peaks is not None else [], dtype=float))
+    rr = np.diff(rp) / fs
+    return rp.size >= VF_HARMONIC_MIN_BEATS and rr.mean() > 0 and float(rr.std() / rr.mean()) <= VF_HARMONIC_RR_CV_MAX
+
+
 VF_HARMONIC_MIN_BEATS = 6     # D324: a regular R train ...
 VF_HARMONIC_RR_CV_MAX = 0.08  # ... (RR spread at most this) ...
 VF_HARMONIC_TOL_HZ = 0.25     # ... with the VF leads' dominant frequency at 2x or 3x the beat rate
