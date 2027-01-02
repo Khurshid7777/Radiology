@@ -524,6 +524,16 @@ def without_four_for_five(img: np.ndarray, est: GridEstimate) -> GridEstimate:
     return GridEstimate(None, None, 0.0, 0.0, est.channel, 0.0)
 
 
+def on_square_paper(est: GridEstimate) -> GridEstimate:
+    """D452: a scale whose axes differ by more than ``SQUARE_TOL`` is no scale: one of them is another lattice (the pitch of twelve
+    rows, 3.5 times the square; 0.6 of it on a yellow grid, a rate of 96 shown as 68). ``estimate_grid`` multiplies its confidence by
+    0.3 then, and full confidence came out exactly at the floor. Right scales differ by 7 % at most (835 drawn sheets, photos too)."""
+    px, py = est.px_per_mm_x, est.px_per_mm_y
+    if px is None or py is None or abs(px - py) <= SQUARE_TOL * max(px, py):
+        return est
+    return GridEstimate(None, None, 0.0, 0.0, est.channel, 0.0)
+
+
 def estimate_major_grid(img: np.ndarray, *, min_px_per_mm: float = 7.0, max_px_per_mm: float = 30.0, min_score: float = 0.5,
                         page_mm: tuple[float, float] = (100.0, 450.0)) -> GridEstimate | None:
     """SD-207: the grid of a full-size photo from its 5-mm lines alone. On a dotted grid (a dot on every 1-mm crossing) the

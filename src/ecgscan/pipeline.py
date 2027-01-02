@@ -58,6 +58,7 @@ from ecgscan.geometry.grid import (
     estimate_grid,
     estimate_grid_tiled,
     estimate_major_grid,
+    on_square_paper,
     scale_matches_lines,
     without_four_for_five,
 )
@@ -721,6 +722,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
         raw = without_four_for_five(img.bgr if raw is plain else work, raw)     # D450: on the image the scale was read from
+        raw = on_square_paper(raw)                          # D452
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         grid_net = g_cfg.get("grid_net") or {}
