@@ -59,6 +59,7 @@ from ecgscan.geometry.grid import (
     estimate_grid_tiled,
     estimate_major_grid,
     scale_matches_lines,
+    without_four_for_five,
 )
 from ecgscan.geometry.grid_net import estimate_grid_from_net, net_accepts
 from ecgscan.geometry.rectify import Rectified, rectify, tile_residual
@@ -718,6 +719,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             tiled = estimate_grid_tiled(work, tiles=int(g_cfg.get("grid_tiles", 3)))
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
+        raw = without_four_for_five(work, raw)              # D450
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         grid_net = g_cfg.get("grid_net") or {}
