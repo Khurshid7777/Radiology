@@ -31,14 +31,15 @@ SYNCOPE_RHYTHM = frozenset({"long_qt", "short_qt", "complete_av_block", "probabl
                             "wpw_preexcitation", "possible_wpw",   # D429
                             "wide_rhythm_unclear",          # D435
                             "brugada_pattern", "wide_complex_tachycardia",
+                            "ventricular_fibrillation", "ventricular_tachycardia",       # D454: the red ones were not named here
                             "wide_qrs_tachycardia", "supraventricular_tachycardia", "lbbb", "rbbb"})
-SYNCOPE_ORDER = ("complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",   # D394
+SYNCOPE_ORDER = ("ventricular_fibrillation", "ventricular_tachycardia", "complete_av_block", "probable_av_block_2to1", "second_degree_av_block_mobitz1",   # D394
                  "wide_complex_tachycardia", "wide_qrs_tachycardia", "long_qt",
                  "brugada_pattern", "wpw_preexcitation", "short_qt", "supraventricular_tachycardia", "sinus_bradycardia", "lbbb",
                  "rbbb", "possible_wpw", "wide_rhythm_unclear")
 # An arrhythmia on the record answers palpitations itself.
 ARRHYTHMIA = frozenset({"atrial_fibrillation", "atrial_flutter", "possible_atrial_fibrillation", "possible_af_flutter",   # D446
-                        "supraventricular_tachycardia",
+                        "supraventricular_tachycardia", "ventricular_fibrillation", "ventricular_tachycardia",   # D454
                         "wide_complex_tachycardia", "wide_qrs_tachycardia", "irregular_rhythm", "wide_rhythm_unclear",
                         "ventricular_ectopy", "irregular_rhythm_p_before_qrs",   # D393: it replaces irregular_rhythm
                         "second_degree_av_block_mobitz1",   # D394: it replaces irregular_rhythm / AF
