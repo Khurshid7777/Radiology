@@ -85,7 +85,8 @@ def test_the_scanner_does_not_take_such_a_scale(monkeypatch, x, y, confidence, w
     assert all(u == pytest.approx(8.8, abs=0.1) for u in used)
 
 
-def test_the_image_the_scale_was_read_from_is_asked(monkeypatch):
+@pytest.mark.parametrize("better", [0, 1])
+def test_the_image_the_scale_was_read_from_is_asked(monkeypatch, better):
     """A dark page is flattened first; the better of the two reads is kept, and that image is the one to ask."""
     import cv2
 
@@ -96,11 +97,11 @@ def test_the_image_the_scale_was_read_from_is_asked(monkeypatch):
 
     def estimate(img, **k):
         seen.append(img)
-        return G.GridEstimate(8.8, 8.8, 5.0, 5.0, "gray", 0.3 + 0.2 * len(seen))      # the second read, of the photo itself, wins
+        return G.GridEstimate(8.8, 8.8, 5.0, 5.0, "gray", 0.7 if len(seen) - 1 == better else 0.5)      # 0: the flattened page, 1: the photo itself
     monkeypatch.setattr(P, "estimate_grid", estimate)
     monkeypatch.setattr(P, "without_four_for_five", lambda img, est: asked.append(img) or G.GridEstimate(None, None, 0.0, 0.0, "gray", 0.0))
     monkeypatch.setattr(P, "estimate_grid_tiled", lambda img, **k: None)
     monkeypatch.setattr(P, "estimate_major_grid", lambda img, **k: None)
     P.scan(cv2.imencode(".png", dark)[1].tobytes())
     assert len(seen) >= 2 and seen[0] is not seen[1], "the page was not flattened: the case is not tested"
-    assert asked[0] is seen[1]
+    assert asked[0] is seen[better]
