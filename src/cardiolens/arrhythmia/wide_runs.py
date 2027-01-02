@@ -19,8 +19,11 @@ MIN_LEADS = 6
 LIVING_UV = 50.0
 NARROW_QRS_MS = 110.0      # under it the usual beat of the record is the sample, not the narrowest one
 _SIDE_S, _WIDTH_S, _SHIFT_S, _BASE_S = 0.09, 0.12, 0.03, 0.3
-_PEAK_MIN, _PEAK_APART_S, _NEW_APART_S, _T_WAVE_MS = 0.45, 0.20, 0.24, 330.0
+_PEAK_MIN, _PEAK_APART_S, _NEW_APART_S = 0.45, 0.20, 0.24
+_T_WAVE_S, _T_WAVE_STEEP = 0.46, 0.70      # a wave so close behind a beat and so much flatter is its T, in a bundle branch block too
 _ALIKE, _TALLER, _LOWER = 0.70, 2.2, 0.3
+QUIET_MAX = 0.23           # the quiet quarter of the record against a beat: true runs to 0.21, runs made by shaking from 0.26
+SAMPLE_MIN = 3             # beats the usual one is made of: two ectopic beats of a wide rhythm are not its sample
 
 
 def _flat(x: np.ndarray, fs: float) -> np.ndarray:
@@ -72,9 +75,17 @@ def wide_runs(signal: np.ndarray, r_peaks, fs: float, qrs_ms: float | None = Non
     env = _steepness(x, rp, fs)
     peak = lambda r: float(env[max(0, r - w):r + w].max())
     usual = float(np.median([peak(r) for r in rp]))
+    if np.percentile(env, 25) > QUIET_MAX * usual:
+        return []
     found, _ = find_peaks(env, height=_PEAK_MIN * usual, distance=max(1, int(_PEAK_APART_S * fs)))
     new = {int(p) for p in found if np.min(np.abs(rp - p)) > _NEW_APART_S * fs}
     beats = np.unique(np.r_[rp, sorted(new)]).astype(int)
+    steep = {int(u): peak(int(u)) for u in beats}
+    kept: list[int] = []
+    for u in map(int, beats):
+        if not (u in new and kept and u - kept[-1] < _T_WAVE_S * fs and steep[u] < _T_WAVE_STEEP * steep[kept[-1]]):
+            kept.append(u)
+    beats = np.array(kept, dtype=int)
     beats = beats[(beats >= edge) & (beats + edge < x.shape[1])]
     if len(beats) < 5:
         return []
@@ -89,6 +100,8 @@ def wide_runs(signal: np.ndarray, r_peaks, fs: float, qrs_ms: float | None = Non
         if (alike >= 0.8).sum() >= 3:
             sample = np.flatnonzero(alike >= 0.8)
             narrow = float(np.median(width[sample]))
+    if len(sample) < SAMPLE_MIN:
+        return []
     own = _centred(np.median(shape[sample], axis=0))
     size = np.sqrt((own * own).sum(axis=1)) + 1e-9
     vote = np.empty(len(beats))
@@ -103,10 +116,6 @@ def wide_runs(signal: np.ndarray, r_peaks, fs: float, qrs_ms: float | None = Non
     wide = width >= narrow + WIDER_MS
     bad = (np.round(vote, 2) >= VOTE_MIN) & (wide | (vote >= VOTE_SURE))
     rr = np.diff(beats) / fs * 1000.0
-    for i in range(1, len(beats)):           # a wave close behind a strange beat is its T, unless it is as steep and the run goes on
-        if bad[i] and bad[i - 1] and int(beats[i]) in new and rr[i - 1] < _T_WAVE_MS and (
-                not wide[i] or ((i + 1 >= len(beats) or not bad[i + 1]) and peak(beats[i]) < 0.75 * peak(beats[i - 1]))):
-            bad[i] = False
     out, i = [], 0
     while i < len(beats):
         j = i

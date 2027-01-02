@@ -88,18 +88,41 @@ VF_WINDOW_S, VF_WINDOW_STEP_S = 5.0, 2.5    # D454: a strip that falls into VF, 
 VF_WINDOW_SHARE_MIN = 0.5
 
 
-def vf_window_share(signal: np.ndarray, fs: float) -> float:
-    """D454: the largest share of the leads that show VF waves in any 5 s of the record."""
+VF_WINDOW_MIN_BEATS = 4
+VF_COMPLEX_MIN, VF_COMPLEX_ALIKE, VF_COMPLEX_HALF_S = 6, 0.90, 0.08
+
+
+def vf_window(signal: np.ndarray, r_peaks_s, fs: float) -> float | None:
+    """D454: the second from which half of the leads show VF waves for 5 s, and no even row of beats goes on in those 5 s. What the
+    rhythm was before does not matter: a sinus rhythm of 90 that falls into VF has many even beats."""
     x = np.atleast_2d(signal)
     n, step = int(VF_WINDOW_S * fs), int(VF_WINDOW_STEP_S * fs)
-    return max((vf_soft_share(detect_vf(x[:, a:a + n], fs)[1]) for a in range(0, x.shape[1] - n + 1, step)), default=0.0)
+    for a in range(0, x.shape[1] - n + 1, step):
+        if (vf_soft_share(detect_vf(x[:, a:a + n], fs)[1]) >= VF_WINDOW_SHARE_MIN
+                and not even_beats(here := [r for r in r_peaks_s if a / fs <= r < (a + n) / fs])
+                and not same_beats(x, here, fs)):
+            return a / fs
+    return None
 
 
-def even_beats(r_peaks, fs: float) -> bool:
-    """Six beats and more in an even row: a rhythm, not fibrillation."""
-    rp = np.sort(np.asarray(r_peaks if r_peaks is not None else [], dtype=float))
-    rr = np.diff(rp) / fs
-    return rp.size >= VF_HARMONIC_MIN_BEATS and rr.mean() > 0 and float(rr.std() / rr.mean()) <= VF_HARMONIC_RR_CV_MAX
+def same_beats(x: np.ndarray, r_peaks_s, fs: float) -> bool:
+    """Six complexes and more, one like the other in all the leads together: atrial fibrillation with a bundle branch block has the
+    slow waves of VF between its beats, but VF has no complex that comes back."""
+    half = int(VF_COMPLEX_HALF_S * fs)
+    at = [int(r * fs) for r in r_peaks_s if half <= int(r * fs) < x.shape[1] - half]
+    if len(at) < VF_COMPLEX_MIN:
+        return False
+    seg = np.stack([x[:, r - half:r + half] for r in at]).astype(float)
+    seg -= seg.mean(axis=2, keepdims=True)
+    usual = np.median(seg, axis=0)
+    alike = (seg * usual).sum(axis=(1, 2)) / (np.sqrt((seg * seg).sum(axis=(1, 2)) * (usual * usual).sum()) + 1e-9)
+    return float(np.median(alike)) >= VF_COMPLEX_ALIKE
+
+
+def even_beats(r_peaks_s) -> bool:
+    """Four beats and more in an even row: a rhythm, not fibrillation."""
+    rr = np.diff(np.sort(np.asarray(r_peaks_s, dtype=float)))
+    return rr.size + 1 >= VF_WINDOW_MIN_BEATS and rr.mean() > 0 and float(rr.std() / rr.mean()) <= VF_HARMONIC_RR_CV_MAX
 
 
 VF_HARMONIC_MIN_BEATS = 6     # D324: a regular R train ...
