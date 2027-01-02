@@ -22,7 +22,7 @@ _SIDE_S, _WIDTH_S, _SHIFT_S, _BASE_S = 0.09, 0.12, 0.03, 0.3
 _PEAK_MIN, _PEAK_APART_S, _NEW_APART_S = 0.45, 0.20, 0.24
 _T_WAVE_S, _T_WAVE_STEEP = 0.46, 0.70      # a wave so close behind a beat and so much flatter is its T, in a bundle branch block too
 _ALIKE, _TALLER, _LOWER = 0.70, 2.2, 0.3
-QUIET_MAX = 0.23           # the quiet quarter of the record against a beat: true runs to 0.21, runs made by shaking from 0.26
+QUIET_MAX = 0.29           # the quiet quarter of the run itself against a usual beat; shaking for a part of the strip leaves the rest quiet
 SAMPLE_MIN = 3             # beats the usual one is made of: two ectopic beats of a wide rhythm are not its sample
 
 
@@ -75,8 +75,6 @@ def wide_runs(signal: np.ndarray, r_peaks, fs: float, qrs_ms: float | None = Non
     env = _steepness(x, rp, fs)
     peak = lambda r: float(env[max(0, r - w):r + w].max())
     usual = float(np.median([peak(r) for r in rp]))
-    if np.percentile(env, 25) > QUIET_MAX * usual:
-        return []
     found, _ = find_peaks(env, height=_PEAK_MIN * usual, distance=max(1, int(_PEAK_APART_S * fs)))
     new = {int(p) for p in found if np.min(np.abs(rp - p)) > _NEW_APART_S * fs}
     beats = np.unique(np.r_[rp, sorted(new)]).astype(int)
@@ -121,7 +119,8 @@ def wide_runs(signal: np.ndarray, r_peaks, fs: float, qrs_ms: float | None = Non
         j = i
         while j < len(beats) and bad[j]:
             j += 1
-        if j - i >= RUN_MIN_BEATS and wide[i:j].mean() >= RUN_WIDE_SHARE and rr[i:j - 1].mean() <= RUN_MAX_RR_MS:
+        if (j - i >= RUN_MIN_BEATS and wide[i:j].mean() >= RUN_WIDE_SHARE and rr[i:j - 1].mean() <= RUN_MAX_RR_MS
+                and np.percentile(env[beats[i] - w:beats[j - 1] + w], 25) <= QUIET_MAX * usual):
             out.append((round(float(beats[i] / fs), 1), j - i, round(60000.0 / float(rr[i:j - 1].mean()))))
         i = max(j, i + 1)
     return out

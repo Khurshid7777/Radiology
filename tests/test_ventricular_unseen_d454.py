@@ -171,7 +171,7 @@ def test_an_even_row_inside_the_waves_is_a_rhythm():
     assert vf_window(x, np.arange(5.1, 10.0, 0.4), FS) is None and vf_window(x, [], FS) == 5.0
 
 
-def test_a_complex_that_comes_back_is_no_fibrillation():
+def test_a_complex_that_comes_back_is_no_fibrillation(monkeypatch):
     """Atrial fibrillation with a wide QRS: slow waves between the beats, uneven beats, every beat like the other."""
     sig, rp = _into_vf()
     at = [5.3, 5.9, 6.25, 6.95, 7.3, 8.05, 8.5, 9.2]
@@ -179,6 +179,9 @@ def test_a_complex_that_comes_back_is_no_fibrillation():
     t = np.arange(wild.shape[1]) / FS
     beat = wild + sum(3000.0 * AXIS[:, None] * np.exp(-0.5 * ((t - a) / 0.02) ** 2) for a in at)
     assert same_beats(beat, at, FS) and not same_beats(wild, at, FS) and not same_beats(beat, at[:5], FS) and rp
+    monkeypatch.setattr("cardiolens.arrhythmia.vf.vf_soft_share", lambda mts: 1.0)
+    late = beat[:, 2500:]
+    assert vf_window(late, [a - 5.0 for a in at], FS) is None and vf_window(wild[:, 2500:], [a - 5.0 for a in at], FS) == 0.0
 
 
 def test_muscle_noise_is_no_fibrillation():
@@ -235,6 +238,26 @@ def test_a_run_named_before_the_gate_outlives_it(monkeypatch):
     assert "ventricular_tachycardia" in {a.code for a in r.safety.alerts}
 
 
+@pytest.mark.parametrize("how", ["photo", "child", "pacemaker"])
+def test_the_gate_drops_the_run_of_a_photo_or_a_child_as_before(monkeypatch, how):
+    _shut_gate(monkeypatch)
+    old = Finding(code="ventricular_tachycardia", group="rhythm", label_ru="", label_uz="", confidence=0.7, critical=True)
+    monkeypatch.setattr(P, "detect_ventricular_runs", lambda *a, **k: [(2, 4, 150.0)])
+    monkeypatch.setattr(P, "vt_run_finding", lambda runs: old)
+    sig = generate_synthetic_ecg(heart_rate_bpm=80.0)
+    if how == "photo":
+        sig.provenance.digitized = True
+    elif how == "child":
+        sig.patient.age_years = 8.0
+    else:
+        sig.context.pacemaker = True
+    assert "ventricular_tachycardia" not in P.run_pipeline(sig, mode="A").findings.codes()
+    monkeypatch.undo()
+    _shut_gate(monkeypatch)
+    monkeypatch.setattr(P, "detect_ventricular_runs", lambda *a, **k: [(2, 4, 150.0)])
+    assert "ventricular_tachycardia" in P.run_pipeline(generate_synthetic_ecg(heart_rate_bpm=80.0), mode="A").findings.codes()
+
+
 # ---- what the run rule must not be fooled by (the review of D454) --------------------------------------------------
 
 def _rows(beats, *, n=12):
@@ -279,17 +302,21 @@ def test_two_other_beats_are_no_sample_of_a_wide_rhythm():
     assert wide_runs(_rows(conducted + other), rp, FS, 140.0) == []
 
 
-def test_shaking_makes_no_run():
+@pytest.mark.parametrize("from_s", [0.0, 4.0, 6.0])
+def test_shaking_makes_no_run(monkeypatch, from_s):
+    """The whole strip, or a part of it: the quiet seconds before it do not vouch for the shaken ones (the second review of D454)."""
     from scipy.signal import butter, sosfiltfilt
 
-    sos = butter(2, [1, 8], "band", fs=FS, output="sos")
-    fired = 0
-    for seed in range(12):
+    sos = butter(2, [3, 7], "band", fs=FS, output="sos")
+    strips = []
+    for seed in range(14):
         sig, rp = _record(rr=0.7)
         noise = sosfiltfilt(sos, np.random.default_rng(seed).normal(size=sig.signal.shape), axis=1)
-        x = sig.signal + 400.0 * noise / noise.std(axis=1, keepdims=True)
-        fired += bool(wide_runs(x, rp, FS, 84.0))
-    assert fired == 0
+        noise[:, :int(from_s * FS)] = 0.0
+        strips.append((sig.signal + 420.0 * noise / noise[:, -500:].std(axis=1, keepdims=True), rp))
+    assert not any(wide_runs(x, rp, FS, 84.0) for x, rp in strips)
+    monkeypatch.setattr(W, "QUIET_MAX", 9.0)
+    assert any(wide_runs(x, rp, FS, 84.0) for x, rp in strips), "the case does not test the limit"
 
 
 @pytest.mark.parametrize(("leads", "seen"), [(slice(4, 12), True), (slice(5, 12), False)])

@@ -441,9 +441,10 @@ def run_pipeline(
                     and not (pc is not None and pc >= cfg.quality.beat_partner_min)):
         why = ("too few QRS complexes to check their consistency" if unjudged
                else f"QRS consistency {tc} < {cfg.quality.beat_consistency_min}")
-        # D454: a ventricular run named before the gate keeps its alert; failing it, many fast wide beats get one
-        wide_fast = findings.by_code("ventricular_tachycardia") or (
-            None if unjudged else _wide_and_fast_behind_the_gate(sig, m, findings.codes()))
+        # D454: a ventricular run named before the gate keeps its alert; failing it, many fast wide beats get one. Recordings of
+        # adults only, as the rest of D454: of a photo or a child the gate drops the run as before
+        wide_fast = (findings.by_code("ventricular_tachycardia") if _d454_applies(sig, findings.codes() - {"ventricular_tachycardia"})
+                     else None) or (None if unjudged else _wide_and_fast_behind_the_gate(sig, m, findings.codes()))
         findings.findings = [Finding(
             code="poor_quality_signal", group="quality",
             label_ru=("Сигнал непригоден для надёжной интерпретации ("
