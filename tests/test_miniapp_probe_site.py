@@ -117,7 +117,10 @@ def test_a_header_pil_cannot_read_is_never_decoded_and_opencv_has_its_own_ceilin
 
     from ecgscan.io import image_size
     from ecgscan_service.miniapp import issue_ticket, size_refusal, turn_photo
-    tif = _palette_tiff_without_colormap(20000, 20000)
+    # Pillow 13.1 weighs the declared size before it looks for the colour map: 400 MP is refused as too large there, and as an
+    # unreadable header by 13.0. 81 MP is under Pillow's own ceiling and over OpenCV's: the header alone must stop it.
+    assert size_refusal(_palette_tiff_without_colormap(20000, 20000)) in {"UNREADABLE_HEADER", "IMAGE_TOO_LARGE"}
+    tif = _palette_tiff_without_colormap(9000, 9000)
     assert len(tif) < 100_000 and image_size(tif) is None
     assert size_refusal(tif) == "UNREADABLE_HEADER"          # the scanner's form of the refusal (SD, merged in D349)
     decoded = []

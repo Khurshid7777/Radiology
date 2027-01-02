@@ -83,8 +83,12 @@ class ScannerRefusal(ValueError):
 # seconds (D423) are final: a reader that takes six rows for a 6x2 page shows aVF as V6. On a device's screen they
 # are a page of the record (D123): the screen readers name its leads and join the chest page.
 LIMB_LEADS_ONLY = "LIMB_LEADS_ONLY"
+# D452: the grid measured differently along the two sides (a strong tilt, a squeezed picture, another lattice taken for it). The
+# readers of a smaller copy take one pitch for both and show a wrong rate (54 for 63), so neither they nor the original are asked.
+GRID_NOT_SQUARE = "GRID_NOT_SQUARE"
+NOT_FOR_SCREENS = frozenset({LIMB_LEADS_ONLY, GRID_NOT_SQUARE})      # a device's screen has its own readers
 SCANNER_FINAL_REFUSALS = frozenset({"LOW_RESOLUTION", "GLARE", "BLUR", "TRACE_BROKEN", "LIMB_LEADS_INCONSISTENT",
-                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", LIMB_LEADS_ONLY})
+                                    "LOW_CONTRAST", "IMAGE_TOO_LARGE", "CALIBRATION_MISSING", *NOT_FOR_SCREENS})
 
 
 PHOTO_GATES = frozenset({"photo_unreliable", "no_ecg_signal", "amplitude_implausible"})
@@ -235,7 +239,7 @@ def digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: flo
             # the one shown.
             # D423: six limb leads seen on the enlarged copy are what the sheet has; the small original only hides them.
             last = first
-            if str(p) != str(path) and LIMB_LEADS_ONLY not in getattr(first, "codes", ()):
+            if str(p) != str(path) and not NOT_FOR_SCREENS & set(getattr(first, "codes", ())):
                 try:
                     return _digitize_photo(path, **kw)
                 except ValueError as again:
@@ -333,7 +337,7 @@ def _digitize_photo(path: str | Path | list[str | Path], *, paper_speed_mm_s: fl
                                     else SEGMENTER_FALLBACK_NOTE if fallback else LEADS_INCONSISTENT_NOTE)
         return sig
     final = [r for r in result.reject_reasons if r in SCANNER_FINAL_REFUSALS]
-    if final == [LIMB_LEADS_ONLY] and readers is not None and _is_device_screen(path):
+    if final and set(final) <= NOT_FOR_SCREENS and readers is not None and _is_device_screen(path):
         final = []
     if final or readers is None:
         text = "; ".join(scanner_text(f"reject.{r}") for r in (final or result.reject_reasons))

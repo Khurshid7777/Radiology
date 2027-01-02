@@ -58,6 +58,7 @@ from ecgscan.geometry.grid import (
     estimate_grid,
     estimate_grid_tiled,
     estimate_major_grid,
+    on_square_paper,
     scale_matches_lines,
     without_four_for_five,
 )
@@ -644,10 +645,14 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
 
     header: HeaderOcr | None = None          # the printed header's other fields, once read (S3)
 
+    not_square = False                  # D452: the grid came out different along the two sides, and was not used
+
     def result(status: str, *, calibration: Calibration | None = None, layout: Layout | None = None,
                leads=None, rhythm=None, overall: float = 0.0, ppm: float | None = None,
                contrast: float | None = None) -> ScanResult:
         nonlocal frame_qc
+        if not_square and status == "rejected":
+            reasons.append("GRID_NOT_SQUARE")      # D452: also when the 5-mm lines gave a scale and the page was refused by it later
         if qc_future is not None and frame_qc is None:
             frame_qc = qc_future.result()
         return ScanResult(
@@ -721,6 +726,12 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
         raw = without_four_for_five(img.bgr if raw is plain else work, raw)     # D450: on the image the scale was read from
+        # D452: a scale that would have been used, but is not the same along x and y. The 5-mm lines may still give the right one;
+        # failing them the refusal is final (GRID_NOT_SQUARE): the coarse search, or a reader of a smaller copy, makes the axes
+        # agree by force and shows a tilted page with a rate of 54 for 63.
+        not_square = raw.confidence >= q_cfg["min_grid_confidence"] and on_square_paper(raw) is not raw
+        if not_square:
+            raw = on_square_paper(raw)
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         grid_net = g_cfg.get("grid_net") or {}
@@ -731,7 +742,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             if net_accepts(net, grid_net, q_cfg["min_grid_confidence"]):
                 raw, weak_grid = dataclasses.replace(net, confidence=q_cfg["min_grid_confidence"]), True
                 warnings.append("GRID_FROM_NET")
-        coarse = _coarse_grid(work, raw, cfg, original=img.bgr)
+        coarse = None if not_square else _coarse_grid(work, raw, cfg, original=img.bgr)
         if coarse is not None:
             # D170: below the floor, but the 5-mm grid gives the scale: read, never "ok".
             raw, weak_grid = coarse, False
