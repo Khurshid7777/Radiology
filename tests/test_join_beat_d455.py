@@ -124,7 +124,7 @@ def test_where_the_join_is_not_asked(missed, windows):
     assert _ask(EVEN, missed, windows=windows) == ([], [])
 
 
-@pytest.mark.parametrize(("off", "asked"), [(0.05, True), (0.09, False), (-0.05, True), (-0.09, False)])
+@pytest.mark.parametrize(("off", "asked"), [(0.05, True), (0.08, True), (0.14, False), (-0.05, True), (-0.08, True), (-0.14, False)])
 def test_the_beat_must_stand_at_the_join(off, asked):
     beats = [round(b + off, 2) for b in EVEN if b + off < 9.6]
     put, doubt = _ask(beats, {round(5.0 + off, 2)})

@@ -1120,7 +1120,8 @@ DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not 
 
 JOIN_BEAT = True                       # D455: a beat cut in two by the join of the columns of a 6x2 page
 JOIN_THROUGH_S = 0.1                   # a lead printed so far on both sides runs through the join: it shows the beat itself
-JOIN_NEAR_S = 0.06                     # the lost beat stands so close to the join
+JOIN_NEAR_S = 0.06                     # a mark so close to the join is asked for its proof
+JOIN_PLACE_S = 0.10                    # the lost beat stands so close to it (at 50 ms the edge of the column still cost a beat)
 JOIN_SEEN_S = 0.10                     # where the rest of its QRS, and the lost piece of the line, are looked for
 JOIN_GAP_RR = (1.6, 2.4)               # the interval over the join, in usual ones
 JOIN_HALF_RR = (0.75, 1.30)            # ... and each of its halves
@@ -1196,7 +1197,7 @@ def _beats_at_joins(signal: np.ndarray, names, windows: dict, rpeaks: np.ndarray
         piece = np.flatnonzero(env[lo:hi] >= JOIN_STEEP * beat) if hi > lo else np.array([], dtype=int)
         # the middle of what is left of the QRS; of nothing, the mark found there, or midway
         at = (lo + int(round(np.average(piece, weights=env[lo:hi][piece]))) if piece.size else marks[0] if marks else (a + b) // 2)
-        if abs(at - j) > JOIN_NEAR_S * fs or not all(JOIN_HALF_RR[0] * usual <= h <= JOIN_HALF_RR[1] * usual for h in (at - a, b - at)):
+        if abs(at - j) > JOIN_PLACE_S * fs or not all(JOIN_HALF_RR[0] * usual <= h <= JOIN_HALF_RR[1] * usual for h in (at - a, b - at)):
             continue
         broken = False
         for edge in (1, 0):
