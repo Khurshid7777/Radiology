@@ -17,6 +17,7 @@ from ecgscan.layout.panels import frame_page
 from ecgscan.layout.registry import get_layout
 
 SIX_BY_TWO, THREE_STRIPS = "6x2", "3x4+3rhythm"
+SIX_AND_STRIP = "6x2+rhythm"
 STRIP_ORDERS = (("V1", "II", "V5"), ("II", "V1", "V5"))
 SPEEDS_MM_S = (12.5, 25.0, 50.0)
 SPEED_TOL = 0.15          # the trace ends this near the tenth second
@@ -29,6 +30,9 @@ MIN_SHARE = 0.4           # of a quarter must be readable in all the rows of an 
 FITS = 0.55               # the miss of a page's equalities (0: they hold, 1: unrelated curves, 2: opposite ones) ...
 MARGIN = 0.25             # ... and how much smaller it must be than the other page's
 LIMBS = 0.5               # the limb leads' equalities hold in the right half too (129 6x2 pages: 0.79-1.45, 134 others: 0-0.42)
+
+SEVEN_LIMBS = 0.45        # D449, the limb leads of a page of seven rows: drawn sheets and a photo 0.01-0.28, a 6x2 page with a stray row 0.60
+SEVEN_STRIP = 0.2         # and its strip against row II: 0.00-0.03, that page 0.38
 
 # (quarter, {row: factor}, {row: factor}): the two sums are one curve. Rows and quarters from 0.
 _CELL = {"II": (0, 1), "V1": (2, 0), "V5": (3, 1)}                                    # quarter and row of a strip's lead
@@ -135,12 +139,35 @@ def six_rows(curves: np.ndarray) -> SixRows:
     return SixRows(name, order if name != SIX_BY_TWO and miss < 1.0 else None, round(miss_six, 3), round(miss, 3))
 
 
+def seven_rows(curves: np.ndarray) -> tuple[bool, float, float]:
+    """D449: seven rows are a 6x2 page with a strip of lead II: the first six obey the limb leads' equalities in the left half,
+    and the seventh is row II there, both on their own (a row count alone took the pages of other formats, SD-115). The two
+    misses are returned with the answer."""
+    parts = _quarters(curves)
+    known = lambda v: [x for x in v if x is not None]
+    limbs, strip = (known(_miss(parts, e) for e in v) for v in (_SIX, [(q, {6: 1.0}, {1: 1.0}) for q in (0, 1)]))
+    miss, off = (float(np.mean(v)) if len(v) >= n else 1.0 for v, n in ((limbs, 4), (strip, 2)))
+    return miss < SEVEN_LIMBS and off < SEVEN_STRIP, round(miss, 3), round(off, 3)
+
+
+def is_six_and_strip(baselines: list[int], strokes: np.ndarray, pieces: np.ndarray, px_per_mm: float, pulse_right: list[int]) -> bool:
+    """``seven_rows`` of a page with these seven lines of trace (the arguments of ``which_six``)."""
+    curves = _page_curves(SIX_AND_STRIP, baselines, strokes, pieces, px_per_mm, pulse_right)
+    return curves is not None and seven_rows(curves)[0]
+
+
 def which_six(baselines: list[int], strokes: np.ndarray, pieces: np.ndarray, px_per_mm: float, pulse_right: list[int]) -> SixRows:
     """``six_rows`` of a page with these six lines of trace; the masks and the pulses are those ``frame_page`` takes."""
-    frame = frame_page(get_layout(THREE_STRIPS), baselines, strokes, px_per_mm, pulse_right, pieces)
+    curves = _page_curves(THREE_STRIPS, baselines, strokes, pieces, px_per_mm, pulse_right)
+    return SixRows(None, None, 1.0, 1.0) if curves is None else six_rows(curves)
+
+
+def _page_curves(layout: str, baselines: list[int], strokes: np.ndarray, pieces: np.ndarray, px_per_mm: float,
+                 pulse_right: list[int]) -> np.ndarray | None:
+    frame = frame_page(get_layout(layout), baselines, strokes, px_per_mm, pulse_right, pieces)
     if frame is None or not frame.implied_speed_mm_s:
-        return SixRows(None, None, 1.0, 1.0)
+        return None
     speed = min(SPEEDS_MM_S, key=lambda v: abs(np.log(frame.implied_speed_mm_s / v)))
     if abs(frame.implied_speed_mm_s - speed) > SPEED_TOL * speed:
         speed = frame.implied_speed_mm_s
-    return six_rows(row_curves(pieces, frame.baselines, frame.x0, px_per_mm, 4 * QUARTER_S * speed * px_per_mm))
+    return row_curves(pieces, frame.baselines, frame.x0, px_per_mm, 4 * QUARTER_S * speed * px_per_mm)

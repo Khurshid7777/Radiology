@@ -69,7 +69,7 @@ from ecgscan.layout.devices import device_profile
 from ecgscan.layout.panels import frame_page, panels, pulses_before_rows, without_feet
 from ecgscan.layout.registry import layout_name as registry_name
 from ecgscan.layout.rows import long_stroke_mask
-from ecgscan.layout.six_rows import THREE_STRIPS, which_six
+from ecgscan.layout.six_rows import SIX_AND_STRIP, THREE_STRIPS, is_six_and_strip, which_six
 from ecgscan.segmentation import TraceMask, make_segmenter
 from ecgscan.segmentation.grid_lines import drop_grid_lines, drop_labels, drop_red
 from ecgscan.validate import (
@@ -885,6 +885,10 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             near = abs(guess.pitch_mm - pitch) <= cfg["layout"]["pitch_tolerance"] * pitch
             guess = dataclasses.replace(guess, name=six.name, uncertain=guess.drift, repeats_open=False,
                                         confidence=0.4 if guess.drift else 0.9 if near else 0.8)
+    elif guess.rows == 7 and is_six_and_strip(guess.baselines, strokes, pieces, ppm, pulse_right):      # D449
+        pitch = get_layout(SIX_AND_STRIP).row_pitch_mm
+        near = guess.pitch_mm is not None and abs(guess.pitch_mm - pitch) <= cfg["layout"]["pitch_tolerance"] * pitch
+        guess = dataclasses.replace(guess, name=SIX_AND_STRIP, uncertain=guess.drift, confidence=0.4 if guess.drift else 0.9 if near else 0.8)
     dbg.rows = guess.rows
     profile = device_profile(hints.device_profile)
     profile_id = None

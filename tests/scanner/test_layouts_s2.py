@@ -69,8 +69,8 @@ def test_6x2_rhythm_is_known_but_never_proposed_by_the_detector(synth_mv):
     assert spec.name == "6x2+rhythm" and layout_name("6x2+rhythm") == "6x2+rhythm"
     assert spec.n_trace_rows == 7 and spec.record_s == 10.0 and spec.rhythm == ("II",)
     assert not spec.auto_detect and all(s.auto_detect for n, s in available_layouts().items() if n != "6x2+rhythm")
-    res = scan(_png(synth_mv, "6x2+rhythm"), debug=ScanDebug())          # no hint: seven rows, no layout offered
-    assert res.layout.name != "6x2+rhythm"
+    res = scan(_png(synth_mv, "6x2+rhythm"), debug=ScanDebug())          # no hint: named by its own curves (D449), not by the count of rows
+    assert res.layout.name == "6x2+rhythm" and res.status != "rejected"
     res = scan(_png(synth_mv, "6x2+rhythm"), hints=ScanHints(layout="6x2+1R", paper_speed_mm_s=25, gain_mm_mv=10))
     assert res.layout.name == "6x2+rhythm" and res.status != "rejected"
 
