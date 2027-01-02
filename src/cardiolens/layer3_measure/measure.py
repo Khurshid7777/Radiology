@@ -1118,6 +1118,59 @@ DROPPED_BEAT_RR_RANGE = (1.8, 2.2)   # an RR this many medians long is one misse
 DROPPED_BEAT_MAX_FRACTION = 0.25     # more such RRs than this is a rhythm, not detector loss
 
 
+JOIN_BEAT = True                       # D455: a beat cut in two by the join of the columns of a 6x2 page
+JOIN_THROUGH_S = 0.1                   # a lead printed so far on both sides runs through the join: it shows the beat itself
+JOIN_NEAR_S = 0.06                     # the lost beat stands so close to the join
+JOIN_SEEN_S = 0.10                     # where the rest of its QRS is looked for
+JOIN_GAP_RR = (1.6, 2.4)               # the interval over the join, in usual ones
+JOIN_HALF_RR = (0.75, 1.30)            # ... and each of its halves
+JOIN_STEEP = 0.35                      # of a usual beat's steepness: a piece of a QRS
+
+
+def _beats_at_joins(signal: np.ndarray, names, windows: dict, rpeaks: np.ndarray, fs: float) -> list[int]:
+    """D455: the beats that fell on a join of the columns where no lead runs through.
+
+    The digitiser loses the last 50-60 ms of a column, and a QRS there is gone from both sides: one interval of two usual ones, read
+    as a sinus rhythm of 54 for 62 with a pause. The beat is put on the piece of its QRS that is left at the edge, or midway when
+    nothing is left. A real pause exactly there cannot be told from it: the page shows no line where the beat would have been."""
+    rp = np.sort(np.asarray(rpeaks, dtype=int))
+    if len(rp) < 5 or not windows:
+        return []
+    n = signal.shape[1]
+    spans = {ln: windows.get(ln, (0.0, n / fs)) for ln in names}
+    joins = sorted({round(t, 2) for ab in spans.values() for t in ab if 0.5 < t < n / fs - 0.5})
+    joins = [t for t in joins if not any(a < t - JOIN_THROUGH_S and b > t + JOIN_THROUGH_S for a, b in spans.values())]
+    rr = np.diff(rp)
+    usual = float(np.median(rr))
+    steps = []
+    for i, ln in enumerate(names):                       # the steepness of each lead inside its own column only
+        a, b = (int(round(t * fs)) for t in spans[ln])
+        step = np.zeros(n)
+        part = np.nan_to_num(signal[i, max(0, a):min(n, b)].astype(float))
+        if part.size > 2:
+            step[max(0, a) + 1:max(0, a) + part.size] = np.abs(np.diff(part))
+        steps.append(step)
+    env = np.convolve(np.sum(steps, axis=0), np.ones(max(1, int(0.012 * fs))), mode="same")
+    near = int(0.05 * fs)
+    beat = float(np.median([env[max(0, r - near):r + near].max() for r in rp]))
+    out = []
+    for t in joins:
+        j = int(t * fs)
+        k = int(np.searchsorted(rp, j)) - 1
+        if not 0 <= k < len(rr):
+            continue
+        a, b = int(rp[k]), int(rp[k + 1])
+        if not JOIN_GAP_RR[0] * usual <= b - a <= JOIN_GAP_RR[1] * usual or abs((a + b) / 2 - j) > JOIN_NEAR_S * fs + 0.25 * usual:
+            continue
+        lo, hi = max(a + near, j - int(JOIN_SEEN_S * fs)), min(b - near, j + int(JOIN_SEEN_S * fs))
+        left = np.flatnonzero(env[lo:hi] >= JOIN_STEEP * beat) if hi > lo else np.array([], dtype=int)
+        # the middle of what is left of the QRS; of nothing, midway, if that is at the join
+        at = lo + int(round(np.average(left, weights=env[lo:hi][left]))) if left.size else (a + b) // 2
+        if abs(at - j) <= JOIN_NEAR_S * fs and all(JOIN_HALF_RR[0] * usual <= h <= JOIN_HALF_RR[1] * usual for h in (at - a, b - at)):
+            out.append(at)
+    return out
+
+
 def _rr_for_regularity(rr: np.ndarray) -> tuple[np.ndarray, int]:
     """RR series for the regularity statistic with isolated missed beats healed.
 
@@ -1681,6 +1734,12 @@ def measure(sig: SignalRepresentation, pacing_spikes_s: list[float] | None = Non
     # 35/min record read as 105/min). On so short a record a beat needs a QRS slope.
     if sig.duration_s < SHORT_RECORD_S and len(rpeaks):
         rpeaks = _keep_steep_beats(sig, rpeaks, fs)
+    if JOIN_BEAT and page_windows:
+        put = _beats_at_joins(sig.signal, sig.lead_names, page_windows, rpeaks, fs)
+        if put:
+            rpeaks = np.unique(np.r_[rpeaks, put]).astype(int)
+            m.r_peaks_recovered = sorted({*(m.r_peaks_recovered or []), *put})
+            m.notes.append(f"{len(put)} beat(s) on the join of the page's columns put back (D455)")
     if page_windows:
         m.page_beat_agreement = _page_beat_agreement(sig, page_windows, cleaned, rpeaks, fs)
         if m.page_beat_agreement is False:
