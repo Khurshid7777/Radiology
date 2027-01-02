@@ -500,6 +500,21 @@ def estimate_coarse_grid(img: np.ndarray, *, min_px_per_mm: float = 2.5, max_px_
     return GridEstimate(pitch, pitch, score, score, "tiles:5mm", round(float(np.clip(score / CONF_SCALE, 0.0, 1.0)), 3))
 
 
+FOUR_FOR_FIVE = 0.15        # D450: share of the comb's own score a comb a quarter wider keeps: right scales at most 0.10, wrong ones from 0.20
+
+
+def _four_for_five(img: np.ndarray, name: str, px: float, py: float) -> bool:
+    """D450: on a black grid the 1-mm lines are nearly as dark as the 5-mm ones, and the comb settles on every fourth of them: the
+    square came out 0.80 of the true one and a rate of 98 as 78. The comb a quarter wider (the true 5 mm) then fits as well, on
+    both axes; at a right scale there is nothing under it."""
+    for axis, pitch in ((1, px), (0, py)):
+        spec = _spectrum(_coarse_channels(_sampled(img, axis))[name], 1)
+        own, wider = comb_scores(spec, img.shape[axis], np.array([pitch, 1.25 * pitch]), maxed=_maxed(spec), explained=False, minor=False)
+        if not wider > FOUR_FOR_FIVE * max(own, 0.0):
+            return False
+    return True
+
+
 def estimate_major_grid(img: np.ndarray, *, min_px_per_mm: float = 7.0, max_px_per_mm: float = 30.0, min_score: float = 0.5,
                         page_mm: tuple[float, float] = (100.0, 450.0)) -> GridEstimate | None:
     """SD-207: the grid of a full-size photo from its 5-mm lines alone. On a dotted grid (a dot on every 1-mm crossing) the
@@ -509,7 +524,7 @@ def estimate_major_grid(img: np.ndarray, *, min_px_per_mm: float = 7.0, max_px_p
     if got is None:
         return None
     px, py, sc, name = got
-    if not page_mm[0] <= max(img.shape[:2]) / float(np.sqrt(px * py)) <= page_mm[1]:
+    if not page_mm[0] <= max(img.shape[:2]) / float(np.sqrt(px * py)) <= page_mm[1] or _four_for_five(img, name, px, py):
         return None
     return GridEstimate(px, py, sc, sc, f"{name}:5mm-major", round(float(np.clip(sc / CONF_SCALE, 0.0, 1.0)), 3))
 
