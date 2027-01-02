@@ -59,6 +59,7 @@ from ecgscan.geometry.grid import (
     estimate_grid_tiled,
     estimate_major_grid,
     scale_matches_lines,
+    without_four_for_five,
 )
 from ecgscan.geometry.grid_net import estimate_grid_from_net, net_accepts
 from ecgscan.geometry.rectify import Rectified, rectify, tile_residual
@@ -698,6 +699,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         # 1. Grid and resolution on the photo as taken (TZ §5.3).
         t = time.perf_counter()
         raw = estimate_grid(work)
+        plain = None
         if work is not img.bgr:
             # Flattening can weaken a faint grid as well: the better of the two reads is kept.
             plain = estimate_grid(img.bgr)
@@ -718,6 +720,7 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
             tiled = estimate_grid_tiled(work, tiles=int(g_cfg.get("grid_tiles", 3)))
             if tiled is not None and tiled.confidence > raw.confidence:
                 raw = tiled
+        raw = without_four_for_five(img.bgr if raw is plain else work, raw)     # D450: on the image the scale was read from
         accepted = _weak_grid(raw, q_cfg)
         weak_grid, raw = accepted is not raw, accepted
         grid_net = g_cfg.get("grid_net") or {}
