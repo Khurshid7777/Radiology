@@ -645,10 +645,14 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
 
     header: HeaderOcr | None = None          # the printed header's other fields, once read (S3)
 
+    not_square = False                  # D452: the grid came out different along the two sides, and was not used
+
     def result(status: str, *, calibration: Calibration | None = None, layout: Layout | None = None,
                leads=None, rhythm=None, overall: float = 0.0, ppm: float | None = None,
                contrast: float | None = None) -> ScanResult:
         nonlocal frame_qc
+        if not_square and status == "rejected":
+            reasons.append("GRID_NOT_SQUARE")      # D452: also when the 5-mm lines gave a scale and the page was refused by it later
         if qc_future is not None and frame_qc is None:
             frame_qc = qc_future.result()
         return ScanResult(
@@ -756,8 +760,6 @@ def _scan_once_inner(image: str | Path | bytes | list[str | Path | bytes], *, hi
         raw_ppm = raw.px_per_mm
         if raw_ppm is None or (coarse is None and raw.confidence < q_cfg["min_grid_confidence"]):
             reasons.append("GRID_NOT_FOUND")
-            if not_square:
-                reasons.append("GRID_NOT_SQUARE")
             return result("rejected", ppm=raw_ppm)
         if raw_ppm < q_cfg["min_px_per_mm"] and coarse is None:
             reasons.append("LOW_RESOLUTION")

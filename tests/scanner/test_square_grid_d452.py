@@ -60,6 +60,22 @@ def test_the_5_mm_lines_may_still_give_the_scale(monkeypatch):
     assert P.scan(_page()).status == "rejected" and {u.px_per_mm_y for u in used} == {10.1}
 
 
+def test_a_page_refused_later_keeps_the_code(monkeypatch):
+    """The 5-mm lines gave a scale and the page was refused by it: the readers of a smaller copy must not get their turn either."""
+    right = G.GridEstimate(10.0, 10.1, 1.0, 1.0, "gray:5mm-major", 0.4)
+    _stub(monkeypatch, G.GridEstimate(10.0, 5.59, 9.0, 9.0, "chroma", 0.3), major=right)
+    assert "GRID_NOT_SQUARE" in P.scan(_page()).reject_reasons                       # straightening fails
+
+    def blank(img, *, raw_grid, **k):
+        from ecgscan.geometry.rectify import Rectified
+
+        page = np.full((1900, 2700, 3), 245, np.uint8)
+        return Rectified(page, page[..., 0], 10.0, raw_grid, raw_grid, 0.0, [10.0], method="test")
+    monkeypatch.setattr(P, "rectify", blank)
+    r = P.scan(_page())                                                              # no trace, no layout
+    assert r.status == "rejected" and "GRID_NOT_SQUARE" in r.reject_reasons and "GRID_NOT_FOUND" not in r.reject_reasons
+
+
 def test_a_square_scale_is_read_by(monkeypatch):
     used, searched = _stub(monkeypatch, G.GridEstimate(10.0, 9.9, 9.0, 9.0, "chroma", 1.0), coarse="ask")
     r = P.scan(_page())
